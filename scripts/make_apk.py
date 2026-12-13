@@ -187,12 +187,15 @@ def main() -> int:
         if not os.path.isfile(keystore):
             gen_debug_keystore(keystore)
             print(f"generated debug keystore at {keystore}")
+        # `or` (not a get-default): CI passes unset secrets through as EMPTY
+        # strings, which must fall back to the debug-keystore password too.
+        ks_pass = os.environ.get("ANDROID_KEYSTORE_PASS") or "android"
         subprocess.run([
             sdk_tool("apksigner"), "sign",
             "--ks", keystore,
             # apksigner only accepts coded passwords: pass:<pw> / env:<name>
             # / file:<path> — a bare value is rejected at startup.
-            "--ks-pass", "pass:" + os.environ.get("ANDROID_KEYSTORE_PASS", "android"),
+            "--ks-pass", "pass:" + ks_pass,
             "--out", out,
             aligned,
         ], check=True)
