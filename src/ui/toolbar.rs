@@ -3,6 +3,7 @@
 
 use egui::{RichText, Vec2};
 
+use crate::ui::icons::{self, Icon};
 use crate::ui::theme::{Theme, BAR_HEIGHT, TOUCH_TARGET};
 
 /// Everything the toolbar can ask the app to do.
@@ -51,11 +52,12 @@ pub fn show(
     ui.horizontal_centered(|ui| {
         ui.add_space(4.0);
 
-        icon_button(ui, "📂", "Open (Ctrl+O)", &mut ctx, ToolbarAction::Open);
+        icon_button(ui, theme, Icon::Open, "Open (Ctrl+O)", &mut ctx, ToolbarAction::Open);
         ui.separator();
         icon_button_opt(
             ui,
-            "◀",
+            theme,
+            Icon::Prev,
             "Previous page (PgUp)",
             has_doc,
             &mut ctx,
@@ -63,7 +65,8 @@ pub fn show(
         );
         icon_button_opt(
             ui,
-            "▶",
+            theme,
+            Icon::Next,
             "Next page (PgDn)",
             has_doc,
             &mut ctx,
@@ -107,7 +110,8 @@ pub fn show(
         ui.separator();
         icon_button_opt(
             ui,
-            "＋",
+            theme,
+            Icon::Plus,
             "Zoom in (Ctrl+Plus)",
             has_doc,
             &mut ctx,
@@ -127,7 +131,8 @@ pub fn show(
         }
         icon_button_opt(
             ui,
-            "－",
+            theme,
+            Icon::Minus,
             "Zoom out (Ctrl+Minus)",
             has_doc,
             &mut ctx,
@@ -135,7 +140,8 @@ pub fn show(
         );
         icon_button_opt(
             ui,
-            "⤢",
+            theme,
+            Icon::FitWidth,
             "Fit width",
             has_doc,
             &mut ctx,
@@ -143,7 +149,8 @@ pub fn show(
         );
         icon_button_opt(
             ui,
-            "⤡",
+            theme,
+            Icon::FitPage,
             "Fit page",
             has_doc,
             &mut ctx,
@@ -152,41 +159,37 @@ pub fn show(
 
         ui.separator();
         // Toggle buttons
-        let search_label = if search_open { "✕" } else { "🔍" };
+        let search_icon = if search_open { Icon::Close } else { Icon::Search };
         let tip = if search_open {
             "Close find bar (Esc)"
         } else {
             "Find in document (Ctrl+F)"
         };
-        if ui
-            .add(
-                egui::Button::new(RichText::new(search_label).size(16.0))
-                    .fill(if search_open {
-                        theme.accent
-                    } else {
-                        egui::Color32::TRANSPARENT
-                    })
-                    .min_size(Vec2::new(TOUCH_TARGET * 0.72, TOUCH_TARGET * 0.72)),
-            )
+        let fill = if search_open { theme.accent } else { egui::Color32::TRANSPARENT };
+        if icons::button(ui, search_icon, theme.bar_text, fill, TOUCH_TARGET * 0.72, true)
             .on_hover_text(tip)
             .clicked()
         {
             (ctx.on_action)(ToolbarAction::SearchToggle(!search_open));
         }
-        if ui
-            .add(
-                egui::Button::new(RichText::new("◐").size(16.0))
-                    .min_size(Vec2::new(TOUCH_TARGET * 0.72, TOUCH_TARGET * 0.72)),
-            )
-            .on_hover_text("Light / dark theme")
-            .clicked()
+        if icons::button(
+            ui,
+            Icon::Theme,
+            theme.bar_text,
+            egui::Color32::TRANSPARENT,
+            TOUCH_TARGET * 0.72,
+            true,
+        )
+        .on_hover_text("Light / dark theme")
+        .clicked()
         {
             (ctx.on_action)(ToolbarAction::ThemeToggle);
         }
         let _ = dark;
         icon_button_opt(
             ui,
-            "🖨",
+            theme,
+            Icon::Print,
             "Print (Ctrl+P)",
             has_doc,
             &mut ctx,
@@ -194,7 +197,8 @@ pub fn show(
         );
         icon_button_opt(
             ui,
-            "🧹",
+            theme,
+            Icon::Clear,
             "Clear all ink",
             has_doc,
             &mut ctx,
@@ -214,14 +218,19 @@ pub fn show(
 
 fn icon_button(
     ui: &mut egui::Ui,
-    glyph: &str,
+    theme: &Theme,
+    icon: Icon,
     tooltip: &str,
     ctx: &mut ToolbarCtx<'_>,
     action: ToolbarAction,
 ) -> egui::Response {
-    let r = ui.add(
-        egui::Button::new(egui::RichText::new(glyph).size(16.0))
-            .min_size(Vec2::new(TOUCH_TARGET * 0.72, TOUCH_TARGET * 0.72)),
+    let r = icons::button(
+        ui,
+        icon,
+        theme.bar_text,
+        egui::Color32::TRANSPARENT,
+        TOUCH_TARGET * 0.72,
+        true,
     );
     if r.clicked() {
         (ctx.on_action)(action);
@@ -229,24 +238,28 @@ fn icon_button(
     r.on_hover_text(tooltip)
 }
 
-/// Same as [`icon_button`] but greyed out and non-clickable when `enabled`.
+/// Same as [`icon_button`] but greyed out and non-clickable when not `enabled`.
 fn icon_button_opt(
     ui: &mut egui::Ui,
-    glyph: &str,
+    theme: &Theme,
+    icon: Icon,
     tooltip: &str,
     enabled: bool,
     ctx: &mut ToolbarCtx<'_>,
     action: ToolbarAction,
 ) {
     if enabled {
-        icon_button(ui, glyph, tooltip, ctx, action);
+        icon_button(ui, theme, icon, tooltip, ctx, action);
     } else {
-        ui.add_enabled(
+        icons::button(
+            ui,
+            icon,
+            theme.bar_text,
+            egui::Color32::TRANSPARENT,
+            TOUCH_TARGET * 0.72,
             false,
-            egui::Button::new(egui::RichText::new(glyph).size(16.0))
-                .min_size(Vec2::new(TOUCH_TARGET * 0.72, TOUCH_TARGET * 0.72)),
         )
-        .on_disabled_hover_text(tooltip);
+        .on_hover_text(tooltip);
     }
 }
 

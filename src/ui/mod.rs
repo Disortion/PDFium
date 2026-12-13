@@ -10,6 +10,7 @@
 
 pub mod font;
 pub mod gestures;
+pub mod icons;
 pub mod sidebar;
 pub mod theme;
 pub mod toolbar;
