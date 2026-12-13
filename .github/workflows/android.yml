@@ -125,3 +125,65 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*.apk
+
+  install-smoke:
+    name: Install smoke test (x86_64 emulator)
+    # The v1.0.0 APK passed every artifact check yet failed to install
+    # ("package appears to be invalid" — hasCode/dex scan). Verify steps
+    # inspect the APK; only an actual install catches INSTALL_FAILED_*.
+    # This job does what the user does: adb install + launch.
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    needs: check
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install SDK bits (NDK + platform + build-tools)
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "ndk;27.0.12077973" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
+          echo "$ANDROID_HOME/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Fetch assets (fonts, icons incl. Android mipmaps)
+        run: python3 scripts/fetch_assets.py
+
+      - name: Fetch pdfium (android x64)
+        run: python3 scripts/setup_vendor.py android-x64
+
+      - name: Build x86_64 APK (debug key is fine for a smoke test)
+        run: python3 scripts/make_apk.py --target x86_64
+
+      # API-34 x86_64 image: stable, hardware-accelerated on GH runners.
+      # targetSdk 35 apps install fine on API-34 devices.
+      - name: Install + launch on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: |
+            adb install -r dist/*.apk
+            adb shell pm path io.github.disortion.pdfium
+            adb shell am start -n io.github.disortion.pdfium/android.app.NativeActivity
+            sleep 8
+            PID=$(adb shell pidof io.github.disortion.pdfium | tr -d '\r')
+            if [ -z "$PID" ]; then
+              echo "app process died after launch"
+              adb logcat -d -s PDFium:* AndroidRuntime:* DEBUG:*
+              exit 1
+            fi
+            echo "installed and running (pid $PID)"
