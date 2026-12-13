@@ -6,10 +6,11 @@
 
 use egui::{Color32, CornerRadius};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
     Light,
+    #[default]
     Dark,
     Sepia,
     Midnight,
@@ -36,12 +37,6 @@ impl Mode {
 
     pub fn is_dark(self) -> bool {
         matches!(self, Mode::Dark | Mode::Midnight)
-    }
-}
-
-impl Default for Mode {
-    fn default() -> Self {
-        Self::Dark
     }
 }
 

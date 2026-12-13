@@ -121,13 +121,14 @@ fn toolbar_row(
         // Page box: "12 / 240"
         ui.add_space(6.0);
         let input_w = 52.0;
+        let page_box_id = ui.make_persistent_id(egui::IdSalt::new("page-box"));
         if st.focus_page_box {
             st.focus_page_box = false;
-            ui.memory_mut(|m| m.request_focus(egui::Id::new("page-box")));
+            ui.memory_mut(|m| m.request_focus(page_box_id));
             st.page_input = (page + 1).to_string();
         }
         let field = egui::TextEdit::singleline(&mut st.page_input)
-            .id(egui::Id::new("page-box"))
+            .id(page_box_id)
             .desired_width(input_w)
             .hint_text("1")
             .font(egui::FontId::proportional(14.0));
@@ -147,7 +148,7 @@ fn toolbar_row(
                 (ctx.on_action)(ToolbarAction::PageEnter(page_index));
             }
             st.page_input = (page + 1).to_string();
-            ui.memory_mut(|m| m.surrender_focus(egui::Id::new("page-box")));
+            ui.memory_mut(|m| m.surrender_focus(page_box_id));
         } else if !resp.has_focus() {
             st.page_input = if pages == 0 {
                 String::new()
