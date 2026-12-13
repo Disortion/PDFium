@@ -142,6 +142,8 @@ pub struct GestureEngine {
     contacts: Vec<Contact>,
     /// A drawing tool is selected: one finger / the mouse draws.
     drawing: bool,
+    /// The active contact began on a PDF page, rather than the canvas margin.
+    draw_allowed: bool,
     /// A stroke is in progress (points live in the viewer).
     pen_active: bool,
     last_pen: Option<Pos2>,
@@ -173,6 +175,7 @@ impl GestureEngine {
             cfg,
             contacts: Vec::new(),
             drawing: false,
+            draw_allowed: true,
             pen_active: false,
             last_pen: None,
             pan: Vec2::ZERO,
@@ -199,6 +202,11 @@ impl GestureEngine {
             self.pen_active = false;
             self.last_pen = None;
         }
+    }
+
+    /// Select whether the next contact is allowed to draw.
+    pub fn set_draw_allowed(&mut self, allowed: bool) {
+        self.draw_allowed = allowed;
     }
 
     /// Feed an egui event; returns gestures to act on this frame.
@@ -244,7 +252,7 @@ impl GestureEngine {
                                 self.down_time = Some(time);
                                 self.moved_since_down = false;
                                 self.long_press_fired = false;
-                                if self.drawing {
+                                if self.drawing && self.draw_allowed {
                                     self.pen_active = true;
                                     self.last_pen = Some(*pos);
                                     out.push(Gesture::PenDown {
@@ -366,7 +374,7 @@ impl GestureEngine {
                 self.down_time = Some(time);
                 self.moved_since_down = false;
                 self.long_press_fired = false;
-                if self.drawing {
+                if self.drawing && self.draw_allowed {
                     self.pen_active = true;
                     self.last_pen = Some(*pos);
                     out.push(Gesture::PenDown {
@@ -493,6 +501,21 @@ mod tests {
         assert!(evs
             .iter()
             .any(|e| matches!(e, Gesture::Tap { double: false, .. })));
+    }
+
+    #[test]
+    fn drawing_mode_pans_when_contact_starts_outside_page() {
+        let mut g = engine();
+        g.set_drawing(true);
+        g.set_draw_allowed(false);
+        let start = Pos2::new(20.0, 100.0);
+        let evs = g.on_event(&touch(1, egui::TouchPhase::Start, (start.x, start.y)), 0.0);
+        assert!(!evs.iter().any(|e| matches!(e, Gesture::PenDown { .. })));
+
+        g.on_frame(Some(start), 0.0);
+        g.on_event(&touch(1, egui::TouchPhase::Move, (30.0, 120.0)), 0.05);
+        let evs = g.on_frame(Some(Pos2::new(30.0, 120.0)), 0.05);
+        assert!(evs.iter().any(|e| matches!(e, Gesture::Pan(_))));
     }
 
     #[test]

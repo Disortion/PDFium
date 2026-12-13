@@ -7,8 +7,8 @@
 //! * The UI thread only ever *schedules* renders (a flume channel) and
 //!   *blits* finished RGBA buffers — zero pdfium calls on the UI thread
 //!   after a page's first paint.
-//! * A small LRU caps memory (default 256 MiB of RGBA). Eviction happens on
-//!   the worker side so the UI never stalls on a free().
+//! * An LRU caps cached RGBA tiles; the app configures a 32 MiB budget.
+//!   Eviction happens on the worker side so the UI never stalls on a free().
 //! * Scales are snapped to a ladder (½, ⅔, 1, 1½, 2 …) so a tile rendered
 //!   for zoom 1.00 also serves 1.03 without a re-render.
 

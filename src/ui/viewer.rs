@@ -252,6 +252,13 @@ impl Viewer {
         self.layout.page_at_y(y).map(|lp| lp.index)
     }
 
+    fn point_on_page(&self, p: Pos2, canvas: Rect) -> bool {
+        self.layout
+            .pages
+            .iter()
+            .any(|page| self.page_screen_rect(page, canvas).contains(p))
+    }
+
     /// Draw + interact. Returns user-visible events (currently none; all
     /// handled internally).
     pub fn ui(&mut self, ui: &mut egui::Ui, theme: &Theme) {
@@ -448,6 +455,10 @@ impl Viewer {
         for ev in &events {
             if !event_in_canvas(ev, canvas) {
                 continue;
+            }
+            if let Some(pos) = event_start_pos(ev) {
+                self.gestures
+                    .set_draw_allowed(self.point_on_page(pos, canvas));
             }
             for g in self.gestures.on_event(ev, time) {
                 self.apply_gesture(g, &response, canvas);
@@ -650,6 +661,23 @@ fn event_in_canvas(ev: &egui::Event, canvas: Rect) -> bool {
     }
 }
 
+fn event_start_pos(ev: &egui::Event) -> Option<Pos2> {
+    match ev {
+        egui::Event::Touch {
+            phase: egui::TouchPhase::Start,
+            pos,
+            ..
+        }
+        | egui::Event::PointerButton {
+            pressed: true,
+            button: egui::PointerButton::Primary,
+            pos,
+            ..
+        } => Some(*pos),
+        _ => None,
+    }
+}
+
 fn dist_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
     let ab = b - a;
     let len2 = ab.length_sq();
@@ -720,6 +748,26 @@ mod tests {
         assert!((b.1 - a.1 - 50.0).abs() < 0.01);
         let back = v.doc_to_screen(b.0, b.1, canvas);
         assert!((back.x - 100.0).abs() < 0.01 && (back.y - 100.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn page_hit_test_excludes_gray_canvas_margin() {
+        let mut v = Viewer::new(64 << 20);
+        v.layout = PageLayout::from_infos(
+            &[crate::core::document::PageInfo {
+                width_pt: 200.0,
+                height_pt: 300.0,
+                rotation: 0,
+            }],
+            1.0,
+            Default::default(),
+            24.0,
+            12.0,
+        );
+        let canvas = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 500.0));
+
+        assert!(v.point_on_page(Pos2::new(200.0, 100.0), canvas));
+        assert!(!v.point_on_page(Pos2::new(99.0, 100.0), canvas));
     }
 
     #[test]
