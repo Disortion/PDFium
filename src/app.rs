@@ -185,6 +185,10 @@ impl App {
         }
     }
 
+    pub fn set_status_message(&mut self, message: String) {
+        self.status_message = message;
+    }
+
     fn open_path(&mut self, path: std::path::PathBuf, engine: Arc<Pdfium>) {
         match Document::open(engine.as_ref(), &path) {
             Ok(doc) => {

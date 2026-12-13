@@ -32,8 +32,11 @@ APK (lib/arm64-v8a/)
      from the package's own directory — exactly the "library beside the
      binary" model used on desktop;
    - if the app was launched from a file manager / share sheet, streams the
-     PDF out of the `content://` URI through the Java `ContentResolver`
-     into persistent app-private storage, then opens it like a normal file;
+     PDF from its URI through the Java `ContentResolver` into persistent
+     app-private storage, then opens it like a normal file;
+   - streams the PDF directly to disk to avoid holding another full copy in
+     memory. External opens use a new NativeActivity instance because the
+     built-in NativeActivity does not expose `onNewIntent` to the Rust loop;
    - runs the same egui app as desktop via `eframe::run_native` with
      `NativeOptions.android_app`.
 4. Everything after that is the platform-agnostic code in `src/app.rs`:

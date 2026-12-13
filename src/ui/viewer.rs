@@ -103,6 +103,9 @@ impl Viewer {
         doc: crate::core::document::Document,
         workers: usize,
     ) {
+        if let Some(pool) = self.pool.take() {
+            pool.set_wanted_tiles(HashSet::new());
+        }
         self.cache.clear();
         self.textures.clear();
         self.inflight.clear();
@@ -137,12 +140,9 @@ impl Viewer {
     }
 
     pub fn close(&mut self) {
-        if let Some(pool) = &self.pool {
-            for _ in 0..4 {
-                pool.submit(Job::Drain);
-            }
+        if let Some(pool) = self.pool.take() {
+            pool.set_wanted_tiles(HashSet::new());
         }
-        self.pool = None;
         self.doc = None;
         self.cache.clear();
         self.textures.clear();
@@ -270,10 +270,10 @@ impl Viewer {
     }
 
     fn point_on_page(&self, p: Pos2, canvas: Rect) -> bool {
+        let (x, y) = self.screen_to_doc(p, canvas);
         self.layout
-            .pages
-            .iter()
-            .any(|page| self.page_screen_rect(page, canvas).contains(p))
+            .page_at_y(y)
+            .is_some_and(|page| (0.0..=page.width).contains(&x))
     }
 
     /// Draw + interact. Returns user-visible events (currently none; all
@@ -337,13 +337,16 @@ impl Viewer {
         let (vy0, vy1) = (self.scroll_top - 40.0, self.scroll_top + view_h_doc + 40.0);
 
         let ctx = ui.ctx().clone();
-        let render_zoom = (self.zoom_display * ctx.pixels_per_point()).min(4.0);
-        let mut to_schedule: Vec<Job> = Vec::new();
-        for page in &self.layout.pages {
-            if page.top > vy1 || page.top + page.height < vy0 {
+        let render_zoom = (self.zoom * ctx.pixels_per_point()).min(4.0);
+        self.cache.purge_far_scales(tile::snap_scale(render_zoom));
+        let mut to_schedule: Vec<(f32, Job)> = Vec::new();
+        let mut wanted_tiles = HashSet::new();
+        for page_index in self.layout.visible_range(vy0, vy1) {
+            let page = &self.layout.pages[page_index];
+            let rect = self.page_screen_rect(page, canvas);
+            if !rect.intersects(canvas) {
                 continue;
             }
-            let rect = self.page_screen_rect(page, canvas);
             // Paper + shadow
             ui.painter()
                 .rect_filled(rect.expand(1.0), 2.0, theme.page_shadow);
@@ -355,17 +358,34 @@ impl Viewer {
             let pi = &doc.pages[page.index];
             let grid =
                 tile::PageTileGrid::new(page.index as u32, pi.width_pt, pi.height_pt, render_zoom);
-            for key in grid.all_tiles() {
+            let visible_keys = if pi.rotation == 90 || pi.rotation == 270 {
+                grid.all_tiles()
+            } else {
+                let visible = rect.intersect(canvas);
+                let raster_per_screen = grid.scale / self.zoom_display;
+                let x0 = ((visible.left() - rect.left()) * raster_per_screen)
+                    .floor()
+                    .max(0.0) as u32;
+                let y0 = ((visible.top() - rect.top()) * raster_per_screen)
+                    .floor()
+                    .max(0.0) as u32;
+                let x1 = (((visible.right() - rect.left()) * raster_per_screen).ceil() as u32)
+                    .saturating_sub(1)
+                    .min(grid.w.saturating_sub(1));
+                let y1 = (((visible.bottom() - rect.top()) * raster_per_screen).ceil() as u32)
+                    .saturating_sub(1)
+                    .min(grid.h.saturating_sub(1));
+                grid.tiles_in(x0, y0, x1, y1)
+            };
+            for key in visible_keys {
                 let t_rect = tile_screen_rect(&grid, &key, rect.min, self.zoom_display);
-                if !t_rect.intersects(canvas) {
-                    continue;
-                }
                 match self.cache.get(&key) {
                     Some(t) => {
                         let id = tile_texture(&mut self.textures, &ctx, &t);
                         paint_tile(ui, id, t_rect);
                     }
                     None => {
+                        wanted_tiles.insert(key);
                         // Placeholder: cached coarser tiles that cover this
                         // area, each drawn at its own (different) rect.
                         let (ox, oy) = key.origin();
@@ -401,11 +421,14 @@ impl Viewer {
                         }
                         if !self.inflight.contains(&key) {
                             self.inflight.insert(key);
-                            to_schedule.push(Job::Render {
-                                key,
-                                page_w: grid.w,
-                                page_h: grid.h,
-                            });
+                            to_schedule.push((
+                                t_rect.center().distance_sq(canvas.center()),
+                                Job::Render {
+                                    key,
+                                    page_w: grid.w,
+                                    page_h: grid.h,
+                                },
+                            ));
                         }
                     }
                 }
@@ -435,10 +458,22 @@ impl Viewer {
         // Drop textures of tiles the cache has evicted.
         self.textures.retain(|k, _| self.cache.get(k).is_some());
 
-        // Submit after painting so first frame shows placeholders immediately.
+        // Keep only current viewport work; queued jobs that have gone stale
+        // are skipped by workers, leaving them free for the latest position.
+        self.inflight.retain(|key| wanted_tiles.contains(key));
+
+        // Submit nearest tiles first so the viewport fills before nearby pages.
         if let Some(pool) = &self.pool {
-            for job in to_schedule {
-                pool.submit(job);
+            pool.set_wanted_tiles(wanted_tiles);
+            to_schedule.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for (_, job) in to_schedule {
+                let key = match &job {
+                    Job::Render { key, .. } => *key,
+                    Job::Drain => continue,
+                };
+                if !pool.submit(job) {
+                    self.inflight.remove(&key);
+                }
             }
         }
 

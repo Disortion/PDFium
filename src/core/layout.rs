@@ -8,6 +8,8 @@
 //! * *screen space* — document space scaled by `zoom` and offset by the
 //!   scroll position.
 
+use std::ops::Range;
+
 /// Read-only geometry produced by [`PageLayout::compute`].
 #[derive(Debug, Clone)]
 pub struct LaidOutPage {
@@ -97,9 +99,26 @@ impl PageLayout {
     /// Which page (if any) contains this document-space y? Returns the page
     /// whose band contains y, ignoring the gap between pages.
     pub fn page_at_y(&self, y: f32) -> Option<&LaidOutPage> {
+        let index = self
+            .pages
+            .partition_point(|page| page.top + page.height < y);
         self.pages
-            .iter()
-            .find(|p| y >= p.top && y <= p.top + p.height)
+            .get(index)
+            .filter(|page| y >= page.top && y <= page.top + page.height)
+    }
+
+    /// Indices of pages that overlap a document-space vertical interval.
+    pub fn visible_range(&self, top: f32, bottom: f32) -> Range<usize> {
+        let (top, bottom) = if top <= bottom {
+            (top, bottom)
+        } else {
+            (bottom, top)
+        };
+        let start = self
+            .pages
+            .partition_point(|page| page.top + page.height < top);
+        let end = self.pages.partition_point(|page| page.top <= bottom);
+        start.min(end)..end
     }
 
     /// Index of the page whose band most overlaps [`top`, `bottom`] —
@@ -108,8 +127,30 @@ impl PageLayout {
         if self.pages.is_empty() {
             return None;
         }
-        let (best, _) = self
-            .pages
+        let (top, bottom) = if top <= bottom {
+            (top, bottom)
+        } else {
+            (bottom, top)
+        };
+        let range = self.visible_range(top, bottom);
+        if range.is_empty() {
+            let center = (top + bottom) * 0.5;
+            let next = self.pages.partition_point(|page| page.top < center);
+            return Some(if next == 0 {
+                self.pages[0].index
+            } else if next == self.pages.len() {
+                self.pages[next - 1].index
+            } else {
+                let before = &self.pages[next - 1];
+                let after = &self.pages[next];
+                if center - (before.top + before.height) <= after.top - center {
+                    before.index
+                } else {
+                    after.index
+                }
+            });
+        }
+        let (best, _) = self.pages[range]
             .iter()
             .map(|p| {
                 let a = p.top.min(bottom).max(0.0).min(p.top + p.height);
@@ -201,6 +242,8 @@ mod tests {
         assert_eq!(l.page_at_y(20.0).map(|p| p.index), Some(0));
         assert_eq!(l.page_at_y(860.0).map(|p| p.index), None); // inside the 12px gap
         assert_eq!(l.dominant_page(0.0, 100.0), Some(0));
+        assert_eq!(l.visible_range(850.0, 866.0), 0..2);
+        assert_eq!(l.visible_range(100.0, 10.0), 0..1);
     }
 
     #[test]
@@ -214,5 +257,21 @@ mod tests {
         // 90° rotation swaps axes for layout purposes
         assert!((l.pages[0].width - 595.0).abs() < 1e-4);
         assert!((l.pages[0].height - 842.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn visible_range_stays_small_for_large_documents() {
+        let infos = vec![
+            PageInfo {
+                width_pt: 612.0,
+                height_pt: 792.0,
+                rotation: 0,
+            };
+            10_000
+        ];
+        let l = PageLayout::from_infos(&infos, 1.0, PageArrangement::Single, 24.0, 12.0);
+        let range = l.visible_range(4_020_000.0, 4_021_000.0);
+        assert!(range.len() <= 3, "visible page range was {range:?}");
+        assert!(range.contains(&5_000));
     }
 }

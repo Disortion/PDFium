@@ -20,8 +20,9 @@
 //! * pdfium (`libpdfium.so`) is loaded from the APK's own
 //!   `applicationInfo.nativeLibraryDir`, exactly like the desktop loads it
 //!   from beside the exe — no extractNativeLibs, no admin, no root.
+use std::io::Write;
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use jni::objects::{JObject, JString};
 use jni::sys::jobject;
@@ -33,8 +34,9 @@ use crate::core::library;
 /// Package id from the manifest; used for the Settings deep-link URI.
 const PACKAGE: &str = "io.github.disortion.pdfium";
 
-/// Kept so UI code (a different thread) can make JNI calls on demand.
-static APP: OnceLock<android_activity::AndroidApp> = OnceLock::new();
+/// Active activities, newest last, so UI code can make JNI calls on demand.
+/// NativeActivity creates another instance for each external PDF open.
+static APP: OnceLock<Mutex<Vec<android_activity::AndroidApp>>> = OnceLock::new();
 
 /// Called by the `android-activity` crate on the app's main-loop thread
 /// each time an Activity instance is created.
@@ -65,14 +67,27 @@ fn android_main(app: android_activity::AndroidApp) {
         }
     }));
 
-    let _ = APP.set(app.clone());
+    let activity_ptr = app.activity_as_ptr();
+    APP.get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .unwrap()
+        .push(app.clone());
 
     // Tell the loader where the APK keeps its native libraries.
     library::set_android_native_dir(guess_native_library_dir(&app));
 
     // Fold the launch intent's PDF (if any) into persistent app storage,
     // where the rest of the app treats it like a normal file.
-    let start_file = cache_intent_pdf(&app);
+    let (start_file, import_error) = match cache_intent_pdf(&app) {
+        Ok(path) => (path, None),
+        Err(error) => {
+            log::error!("Could not import PDF from Android intent: {error}");
+            (
+                None,
+                Some(format!("Could not open PDF from file app: {error}")),
+            )
+        }
+    };
 
     let mut options = app::native_options();
     options.android_app = Some(app);
@@ -80,7 +95,12 @@ fn android_main(app: android_activity::AndroidApp) {
         "PDFium",
         options,
         Box::new(move |cc| match app::bootstrap(start_file, cc) {
-            Ok(a) => Ok(Box::new(a) as Box<dyn eframe::App>),
+            Ok(mut a) => {
+                if let Some(error) = import_error {
+                    a.set_status_message(error);
+                }
+                Ok(Box::new(a) as Box<dyn eframe::App>)
+            }
             Err(e) => {
                 // Never hard-exit on Android: the process may host other
                 // components; show the reason instead.
@@ -92,6 +112,12 @@ fn android_main(app: android_activity::AndroidApp) {
         }),
     ) {
         log::error!("eframe::run_native failed: {err}");
+    }
+    if let Some(activities) = APP.get() {
+        activities
+            .lock()
+            .unwrap()
+            .retain(|activity| activity.activity_as_ptr() != activity_ptr);
     }
 }
 
@@ -129,16 +155,18 @@ fn guess_native_library_dir(app: &android_activity::AndroidApp) -> Option<PathBu
 
 /// Copy the PDF referenced by the launch intent into persistent app storage.
 ///
-/// Android hands third-party apps `content://` URIs; those cannot be
-/// `open`ed directly, so we stream them through the Java
-/// ContentResolver (openInputStream → read loop → private file). We do not
-/// hold any reference open afterwards, so the document stays readable by
-/// the render pool exactly like a desktop file.
-fn cache_intent_pdf(app: &android_activity::AndroidApp) -> Option<PathBuf> {
+/// Android usually hands third-party apps `content://` URIs; those cannot
+/// be `open`ed directly, so we stream them through the Java ContentResolver
+/// (openInputStream → read loop → private file). We do not hold any
+/// reference open afterwards, so the document stays readable by the render
+/// pool exactly like a desktop file.
+fn cache_intent_pdf(app: &android_activity::AndroidApp) -> Result<Option<PathBuf>, String> {
     let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
     let activity = app.activity_as_ptr() as jobject;
-    let dest = imported_files_dir(app)?;
-    vm.attach_current_thread(
+    let dest = imported_files_dir(app)
+        .ok_or_else(|| "could not create persistent app storage".to_owned())?;
+    let mut partial_path = None;
+    let result = vm.attach_current_thread(
         |env| -> Result<Option<PathBuf>, Box<dyn std::error::Error>> {
             let activity = unsafe { env.as_cast_raw::<JObject>(&activity)? };
             let activity = activity.as_ref();
@@ -150,6 +178,20 @@ fn cache_intent_pdf(app: &android_activity::AndroidApp) -> Option<PathBuf> {
                     &[],
                 )?
                 .l()?;
+            let action = env
+                .call_method(
+                    &intent,
+                    jni_str!("getAction"),
+                    jni_sig!("()Ljava/lang/String;"),
+                    &[],
+                )?
+                .l()?;
+            let action = if action.is_null() {
+                String::new()
+            } else {
+                let action = unsafe { env.as_cast_raw::<JString>(&action)? };
+                action.try_to_string(env)?.to_string()
+            };
             let mut uri = env
                 .call_method(
                     &intent,
@@ -170,8 +212,42 @@ fn cache_intent_pdf(app: &android_activity::AndroidApp) -> Option<PathBuf> {
                     .l()?;
             }
             if uri.is_null() {
-                return Ok(None); // plain launcher start, nothing to open
+                let clip = env
+                    .call_method(
+                        &intent,
+                        jni_str!("getClipData"),
+                        jni_sig!("()Landroid/content/ClipData;"),
+                        &[],
+                    )?
+                    .l()?;
+                if !clip.is_null() {
+                    let item = env
+                        .call_method(
+                            &clip,
+                            jni_str!("getItemAt"),
+                            jni_sig!("(I)Landroid/content/ClipData$Item;"),
+                            &[0i32.into()],
+                        )?
+                        .l()?;
+                    if !item.is_null() {
+                        uri = env
+                            .call_method(
+                                &item,
+                                jni_str!("getUri"),
+                                jni_sig!("()Landroid/net/Uri;"),
+                                &[],
+                            )?
+                            .l()?;
+                    }
+                }
             }
+            if uri.is_null() {
+                if action == "android.intent.action.MAIN" || action.is_empty() {
+                    return Ok(None);
+                }
+                return Err(format!("intent action {action} did not include a PDF URI").into());
+            }
+            log::info!("Importing Android PDF from intent action {action}");
             let resolver = env
                 .call_method(
                     activity,
@@ -190,7 +266,7 @@ fn cache_intent_pdf(app: &android_activity::AndroidApp) -> Option<PathBuf> {
                 )?
                 .l()?;
             if stream.is_null() {
-                return Ok(None); // provider refused; fall back to the empty app
+                return Err("the file provider returned no readable stream".into());
             }
             let buffered = env.new_object(
                 jni_str!("java/io/BufferedInputStream"),
@@ -198,7 +274,17 @@ fn cache_intent_pdf(app: &android_activity::AndroidApp) -> Option<PathBuf> {
                 &[(&stream).into(), 65536i32.into()],
             )?;
             let buffer = env.byte_array_from_slice(&[0u8; 64 * 1024][..])?;
-            let mut out: Vec<u8> = Vec::with_capacity(1 << 20);
+            let name = format!(
+                "intent-{}.pdf",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos()
+            );
+            let path = dest.join(&name);
+            partial_path = Some(path.clone());
+            let mut out = std::fs::File::create(&path)?;
+            let mut total_bytes = 0usize;
             loop {
                 let n: i32 = env
                     .call_method(
@@ -208,41 +294,48 @@ fn cache_intent_pdf(app: &android_activity::AndroidApp) -> Option<PathBuf> {
                         &[(&buffer).into()],
                     )?
                     .i()?;
-                if n <= 0 {
+                if n < 0 {
                     break;
                 }
-                // JNI bytes are i8; PDF bytes are u8 — identical bit pattern.
+                if n == 0 {
+                    continue;
+                }
                 let mut chunk = vec![0i8; n as usize];
                 buffer.get_region(env, 0, &mut chunk)?;
-                let chunk: Vec<u8> = unsafe { std::mem::transmute(chunk) };
-                out.extend_from_slice(&chunk);
-                if out.len() > 256 * 1024 * 1024 {
+                let chunk: Vec<u8> = chunk.into_iter().map(|byte| byte as u8).collect();
+                total_bytes += chunk.len();
+                if total_bytes > 256 * 1024 * 1024 {
                     return Err("intent PDF exceeds 256 MB".into());
                 }
+                out.write_all(&chunk)?;
             }
             let _ = env.call_method(&buffered, jni_str!("close"), jni_sig!("()V"), &[]);
-            if out.is_empty() {
-                return Ok(None);
+            if total_bytes == 0 {
+                return Err("the file provider returned an empty file".into());
             }
-            let name = format!(
-                "intent-{}.pdf",
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_secs()
-            );
-            let path = dest.join(&name);
-            std::fs::write(&path, &out)?;
             log::info!(
                 "intent PDF copied to {} ({} KB)",
                 path.display(),
-                out.len() / 1024
+                total_bytes / 1024
             );
             Ok(Some(path))
         },
-    )
-    .ok()
-    .flatten()
+    );
+    match result {
+        Ok(Ok(path)) => Ok(path),
+        Ok(Err(error)) => {
+            if let Some(path) = partial_path {
+                let _ = std::fs::remove_file(path);
+            }
+            Err(error.to_string())
+        }
+        Err(error) => {
+            if let Some(path) = partial_path {
+                let _ = std::fs::remove_file(path);
+            }
+            Err(error.to_string())
+        }
+    }
 }
 
 /// Persistent private storage for PDFs opened through Android intents.
@@ -267,7 +360,9 @@ fn imported_files_dir(app: &android_activity::AndroidApp) -> Option<PathBuf> {
 /// * API 29 and below: `READ_EXTERNAL_STORAGE` (legacy storage is enabled in
 ///   the manifest, so that permission alone exposes shared folders).
 pub fn storage_access_granted() -> bool {
-    let Some(app) = APP.get() else { return false };
+    let Some(app) = current_app() else {
+        return false;
+    };
     let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
     let activity = app.activity_as_ptr() as jobject;
     vm.attach_current_thread(|env| -> Result<bool, jni::errors::Error> {
@@ -317,7 +412,7 @@ pub fn request_storage_access() {
 }
 
 fn sdk_int() -> Option<i32> {
-    let app = APP.get()?;
+    let app = current_app()?;
     let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
     vm.attach_current_thread(|env| -> Result<i32, jni::errors::Error> {
         env.get_static_field(
@@ -332,7 +427,9 @@ fn sdk_int() -> Option<i32> {
 
 /// `startActivity(new Intent(action, Uri.parse("package:<ours>")))`.
 fn start_settings(action: &str) -> bool {
-    let Some(app) = APP.get() else { return false };
+    let Some(app) = current_app() else {
+        return false;
+    };
     let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
     let activity = app.activity_as_ptr() as jobject;
     vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
@@ -369,4 +466,9 @@ fn start_settings(action: &str) -> bool {
         Ok(())
     })
     .is_ok()
+}
+
+fn current_app() -> Option<android_activity::AndroidApp> {
+    APP.get()
+        .and_then(|activities| activities.lock().ok()?.last().cloned())
 }
