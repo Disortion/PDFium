@@ -44,11 +44,32 @@ pub fn show(
     pages: usize,
     zoom: f32,
     search_open: bool,
-    dark: bool,
+    _dark: bool,
     has_doc: bool,
     mut ctx: ToolbarCtx<'_>,
 ) {
-    ui.set_min_height(BAR_HEIGHT);
+    // The bar is wider than a phone screen: let it pan sideways (touch-drag
+    // or wheel) with the scroll bar hidden, instead of clipping the buttons.
+    egui::ScrollArea::horizontal()
+        .id_salt("toolbar-scroll")
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .show(ui, |ui| {
+            ui.set_min_height(BAR_HEIGHT);
+            toolbar_row(ui, theme, st, pages, zoom, search_open, has_doc, &mut ctx);
+        });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn toolbar_row(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    st: &mut ToolbarState,
+    pages: usize,
+    zoom: f32,
+    search_open: bool,
+    has_doc: bool,
+    ctx: &mut ToolbarCtx<'_>,
+) {
     ui.horizontal_centered(|ui| {
         ui.add_space(4.0);
 
@@ -57,7 +78,7 @@ pub fn show(
             theme,
             Icon::Open,
             "Open (Ctrl+O)",
-            &mut ctx,
+            ctx,
             ToolbarAction::Open,
         );
         ui.separator();
@@ -67,7 +88,7 @@ pub fn show(
             Icon::Prev,
             "Previous page (PgUp)",
             has_doc,
-            &mut ctx,
+            ctx,
             ToolbarAction::PrevPage,
         );
         icon_button_opt(
@@ -76,7 +97,7 @@ pub fn show(
             Icon::Next,
             "Next page (PgDn)",
             has_doc,
-            &mut ctx,
+            ctx,
             ToolbarAction::NextPage,
         );
 
@@ -121,7 +142,7 @@ pub fn show(
             Icon::Plus,
             "Zoom in (Ctrl+Plus)",
             has_doc,
-            &mut ctx,
+            ctx,
             ToolbarAction::ZoomIn,
         );
         // Live zoom %; click resets to 100%.
@@ -142,7 +163,7 @@ pub fn show(
             Icon::Minus,
             "Zoom out (Ctrl+Minus)",
             has_doc,
-            &mut ctx,
+            ctx,
             ToolbarAction::ZoomOut,
         );
         icon_button_opt(
@@ -151,7 +172,7 @@ pub fn show(
             Icon::FitWidth,
             "Fit width",
             has_doc,
-            &mut ctx,
+            ctx,
             ToolbarAction::FitWidth,
         );
         icon_button_opt(
@@ -160,7 +181,7 @@ pub fn show(
             Icon::FitPage,
             "Fit page",
             has_doc,
-            &mut ctx,
+            ctx,
             ToolbarAction::FitPage,
         );
 
@@ -207,14 +228,13 @@ pub fn show(
         {
             (ctx.on_action)(ToolbarAction::ThemeToggle);
         }
-        let _ = dark;
         icon_button_opt(
             ui,
             theme,
             Icon::Print,
             "Print (Ctrl+P)",
             has_doc,
-            &mut ctx,
+            ctx,
             ToolbarAction::Print,
         );
         icon_button_opt(
@@ -223,18 +243,19 @@ pub fn show(
             Icon::Clear,
             "Clear all ink",
             has_doc,
-            &mut ctx,
+            ctx,
             ToolbarAction::InkClear,
         );
 
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(
-                RichText::new("PDFium")
-                    .color(theme.bar_text_muted)
-                    .size(14.0)
-                    .strong(),
-            );
-        });
+        // Plain label: a right-to-left layout has no "right edge" inside a
+        // horizontally scrolling (unbounded-width) area.
+        ui.add_space(12.0);
+        ui.label(
+            RichText::new("PDFium")
+                .color(theme.bar_text_muted)
+                .size(14.0)
+                .strong(),
+        );
     });
 }
 

@@ -97,9 +97,16 @@ and file managers.
   on Android 15+). It is loaded with `dlopen` from `nativeLibraryDir` at
   runtime; nothing links against it at build time, keeping the app updatable
   without root.
-- **Storage.** No storage permission is requested or needed: PDFs arrive as
-  `content://` URIs through intents and are streamed into the app's private
-  cache dir via `ContentResolver.openInputStream`.
+- **Storage.** PDFs opened via "Open with → PDFium" arrive as `content://`
+  URIs and are streamed into the app's private cache dir (no permission).
+  The in-app browser (toolbar → Open) lists real folders, which needs
+  storage access: *All files access* on Android 11+, the *Storage*
+  permission on Android 10 and below (`requestLegacyExternalStorage`).
+  Both are granted on a Settings page the app opens for you
+  (`platform_android::request_storage_access`); the browser polls until the
+  grant lands, because a pure-native app has no `onActivityResult`. Note
+  that Google Play restricts `MANAGE_EXTERNAL_STORAGE`; for a store release
+  switch to the Storage Access Framework (needs a small Java helper).
 - **Threading.** Same model as desktop: the UI thread only paints; tiles
   render on a worker pool (`core::render`); pdfium itself is called from
   Rust under the same one-handle-per-document discipline. `android_main`

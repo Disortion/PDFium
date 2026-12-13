@@ -6,6 +6,7 @@
 use crate::core::document::Document;
 use crate::core::library;
 use crate::search;
+use crate::ui::filepicker::FilePicker;
 use crate::ui::font as uifont;
 use crate::ui::sidebar::{SidebarEvent, SidebarState};
 use crate::ui::theme::{Mode, Theme};
@@ -133,6 +134,7 @@ pub struct App {
     search_open: bool,
     settings: Settings,
     status_message: String,
+    picker: FilePicker,
     find_debounce: f64,
     find_rx: Option<flume::Receiver<Vec<search::SearchHit>>>,
 }
@@ -151,6 +153,7 @@ impl App {
             search_open: settings.sidebar_open,
             settings,
             status_message: String::new(),
+            picker: FilePicker::default(),
             find_debounce: 0.0,
             find_rx: None,
         }
@@ -310,11 +313,19 @@ impl App {
                     });
             }
 
+            let mut picked: Option<std::path::PathBuf> = None;
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(self.theme.canvas_bg))
                 .show(ui, |ui| {
-                    self.viewer.ui(ui, &self.theme);
+                    if self.picker.is_open() {
+                        picked = self.picker.ui(ui, &self.theme);
+                    } else {
+                        self.viewer.ui(ui, &self.theme);
+                    }
                 });
+            if let Some(p) = picked {
+                self.open_path(p, self.engine.clone());
+            }
 
             if !self.status_message.is_empty() {
                 egui::Window::new("status")
@@ -373,12 +384,18 @@ impl App {
     fn apply_action(&mut self, a: ToolbarAction) {
         match a {
             ToolbarAction::Open => {
-                if let Some(f) = pick_file() {
+                if cfg!(target_os = "android") {
+                    // No native dialog reachable from a pure-native app:
+                    // use the in-app browser.
+                    let start = self
+                        .settings
+                        .last_dir
+                        .as_deref()
+                        .map(std::path::PathBuf::from)
+                        .unwrap_or_else(crate::storage::start_dir);
+                    self.picker.open(start);
+                } else if let Some(f) = pick_file() {
                     self.open_path(f, self.engine.clone());
-                } else if cfg!(target_os = "android") {
-                    self.status_message = "In-app picker isn't available on Android yet. \
-                        Open a PDF from your Files app / Chrome with \"Open with → PDFium\"."
-                        .to_owned();
                 }
             }
             ToolbarAction::Print => print_current(self),
