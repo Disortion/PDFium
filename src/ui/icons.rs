@@ -33,7 +33,11 @@ pub fn button(
     size: f32,
     enabled: bool,
 ) -> Response {
-    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), sense);
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
@@ -45,7 +49,11 @@ pub fn button(
             fill
         };
         p.rect_filled(rect, 6.0, bg);
-        let c = if enabled { color } else { color.gamma_multiply(0.35) };
+        let c = if enabled {
+            color
+        } else {
+            color.gamma_multiply(0.35)
+        };
         paint(ui, icon, rect.center(), size * 0.30, c);
     }
     resp
@@ -111,8 +119,18 @@ pub fn paint(ui: &Ui, icon: Icon, c: Pos2, s: f32, col: Color32) {
             p.add(Shape::convex_polygon(pts, col, Stroke::NONE));
         }
         Icon::Print => {
-            poly(vec![q(-1.0, -0.15), q(1.0, -0.15), q(1.0, 0.65), q(-1.0, 0.65)]);
-            poly(vec![q(-0.6, -0.95), q(0.6, -0.95), q(0.6, -0.15), q(-0.6, -0.15)]);
+            poly(vec![
+                q(-1.0, -0.15),
+                q(1.0, -0.15),
+                q(1.0, 0.65),
+                q(-1.0, 0.65),
+            ]);
+            poly(vec![
+                q(-0.6, -0.95),
+                q(0.6, -0.95),
+                q(0.6, -0.15),
+                q(-0.6, -0.15),
+            ]);
             poly(vec![q(-0.6, 0.3), q(0.6, 0.3), q(0.6, 1.0), q(-0.6, 1.0)]);
         }
         Icon::Clear => {
@@ -121,7 +139,12 @@ pub fn paint(ui: &Ui, icon: Icon, c: Pos2, s: f32, col: Color32) {
             line(q(-0.3, -0.6), q(-0.3, -0.95));
             line(q(-0.3, -0.95), q(0.3, -0.95));
             line(q(0.3, -0.95), q(0.3, -0.6));
-            poly(vec![q(-0.7, -0.6), q(-0.55, 1.0), q(0.55, 1.0), q(0.7, -0.6)]);
+            poly(vec![
+                q(-0.7, -0.6),
+                q(-0.55, 1.0),
+                q(0.55, 1.0),
+                q(0.7, -0.6),
+            ]);
         }
     }
 }

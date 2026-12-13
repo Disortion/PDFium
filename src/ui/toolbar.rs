@@ -52,7 +52,14 @@ pub fn show(
     ui.horizontal_centered(|ui| {
         ui.add_space(4.0);
 
-        icon_button(ui, theme, Icon::Open, "Open (Ctrl+O)", &mut ctx, ToolbarAction::Open);
+        icon_button(
+            ui,
+            theme,
+            Icon::Open,
+            "Open (Ctrl+O)",
+            &mut ctx,
+            ToolbarAction::Open,
+        );
         ui.separator();
         icon_button_opt(
             ui,
@@ -159,16 +166,31 @@ pub fn show(
 
         ui.separator();
         // Toggle buttons
-        let search_icon = if search_open { Icon::Close } else { Icon::Search };
+        let search_icon = if search_open {
+            Icon::Close
+        } else {
+            Icon::Search
+        };
         let tip = if search_open {
             "Close find bar (Esc)"
         } else {
             "Find in document (Ctrl+F)"
         };
-        let fill = if search_open { theme.accent } else { egui::Color32::TRANSPARENT };
-        if icons::button(ui, search_icon, theme.bar_text, fill, TOUCH_TARGET * 0.72, true)
-            .on_hover_text(tip)
-            .clicked()
+        let fill = if search_open {
+            theme.accent
+        } else {
+            egui::Color32::TRANSPARENT
+        };
+        if icons::button(
+            ui,
+            search_icon,
+            theme.bar_text,
+            fill,
+            TOUCH_TARGET * 0.72,
+            true,
+        )
+        .on_hover_text(tip)
+        .clicked()
         {
             (ctx.on_action)(ToolbarAction::SearchToggle(!search_open));
         }
