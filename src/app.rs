@@ -375,6 +375,10 @@ impl App {
             ToolbarAction::Open => {
                 if let Some(f) = pick_file() {
                     self.open_path(f, self.engine.clone());
+                } else if cfg!(target_os = "android") {
+                    self.status_message = "In-app picker isn't available on Android yet. \
+                        Open a PDF from your Files app / Chrome with \"Open with → PDFium\"."
+                        .to_owned();
                 }
             }
             ToolbarAction::Print => print_current(self),
