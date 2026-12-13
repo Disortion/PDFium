@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  PDFium for Android — manifest.
+
+  The whole app is one native shared library (libpdfium_viewer.so); there is
+  no Java/Kotlin code in this APK. The framework's android.app.NativeActivity
+  dlsym's ANativeActivity_onCreate (provided by the android-activity crate)
+  which calls our #[no_mangle] fn android_main (src/platform_android.rs).
+
+  Keep this file in sync with docs/ANDROID.md.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- No permissions: PDFs arrive via intents, rendering is local. -->
+    <uses-feature android:glEsVersion="0x00030000" android:required="true" />
+
+    <application
+        android:allowBackup="true"
+        android:label="PDFium"
+        android:icon="@mipmap/ic_launcher"
+        android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+
+        <!--
+          Handle rotation etc. at runtime instead of Activity re-creates:
+          every change listed in configChanges would otherwise destroy and
+          restart the native activity (see android-activity docs), losing
+          egui state.
+        -->
+        <activity
+            android:name="android.app.NativeActivity"
+            android:exported="true"
+            android:label="PDFium"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|density|fontScale">
+
+            <!-- Tell NativeActivity which .so to load. -->
+            <meta-data
+                android:name="android.app.lib_name"
+                android:value="pdfium_viewer" />
+
+            <!-- Launcher entry. -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!-- Open PDFs from file managers, browsers, Drive, etc. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+
+            <!-- "Open with / share" from other apps. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

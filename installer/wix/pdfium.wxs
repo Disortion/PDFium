@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PDFium — per-user MSI definition (WiX v4+ schema; build with `wix build`).
+
+  Scope="perUser"  -> installs under %LOCALAPPDATA% and writes HKCU only:
+                      no admin rights, no UAC prompt, safe on locked-down
+                      classroom/whiteboard machines.
+  This MSI is intentionally UI-free: it is the silent, scriptable channel
+  for IT-managed rollouts. End users should grab the Inno Setup exe or the
+  portable zip instead.
+
+  Build (see .github/workflows/release.yml):
+    wix build -arch x64 -d Version=1.0.0 -d BinDir=dist/bin \
+              installer/wix/pdfium.wxs -o PDFium-1.0.0-x64.msi
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+
+  <Package
+      Name="PDFium"
+      Manufacturer="Disortion"
+      Version="$(Version)"
+      UpgradeCode="7A5E48C1-1B47-4CD8-9C2E-5FD0B2A741A3"
+      Scope="perUser"
+      Compressed="yes"
+      Language="1033"
+      Codepage="65001">
+
+    <SummaryInformation
+        Description="PDFium — lightweight PDF viewer (per-user, no admin rights)" />
+
+    <!-- Upgrade in place; refuse to silently downgrade. -->
+    <MajorUpgrade DowngradeErrorMessage="A newer version of PDFium is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <!-- Uninstall-entry polish. -->
+    <Property Id="ARPPRODUCTICON" Value="AppIcon.exe" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/Disortion/PDFium" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="ARPNOREPAIR" Value="1" />
+
+    <!-- The exe's embedded icon doubles as the shortcut icon. -->
+    <Icon Id="AppIcon.exe" SourceFile="$(BinDir)\pdfium-viewer.exe" />
+
+    <Feature Id="Main" Title="PDFium" Level="1">
+      <ComponentGroupRef Id="ProductComponents" />
+    </Feature>
+
+    <!-- Per-user: everything below the user's own LocalAppData. -->
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="INSTALLFOLDER" Name="PDFium" />
+    </StandardDirectory>
+  </Package>
+
+  <Fragment>
+    <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
+      <Component Id="PdfiumExe" Guid="*">
+        <File Id="PdfiumExeFile" Source="$(BinDir)\pdfium-viewer.exe" KeyPath="yes" />
+        <Shortcut Id="StartMenuShortcut"
+                  Directory="ProgramMenuFolder"
+                  Name="PDFium"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Advertise="yes"
+                  Icon="AppIcon.exe" />
+      </Component>
+      <Component Id="PdfiumDll" Guid="*">
+        <File Id="PdfiumDllFile" Source="$(BinDir)\pdfium.dll" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+  </Fragment>
+
+</Wix>
