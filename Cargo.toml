@@ -1,0 +1,129 @@
+[package]
+name = "pdfium-viewer"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.82"
+description = "PDFium — a fast, lightweight, PDFium-powered PDF viewer with an Edge-inspired interface, built for touch screens (StarBoard and other Windows IWBs), with full RTL/Arabic support"
+license = "Apache-2.0"
+repository = "https://github.com/Disortion/PDFium"
+keywords = ["pdf", "viewer", "pdfium", "arabic", "touch"]
+categories = ["gui", "viewer"]
+default-run = "pdfium-viewer"
+build = "build.rs"
+
+[lib]
+name = "pdfium_viewer"
+path = "src/lib.rs"
+# cdylib: the Android build packs `libpdfiumviewer.so` into the APK and the
+# framework dlsym's android_main out of it. rlib: desktop bins + integration
+# tests link the lib statically as usual.
+crate-type = ["cdylib", "rlib"]
+
+# The desktop binary must not exist on Android (it cannot run there and only
+# bloats the build); gate it behind a feature that the Android target never
+# enables. Desktop builds enable it by default.
+[features]
+default = ["desktop-bin"]
+desktop-bin = []
+# `cargo test --features fixture-pdfs` enables integration tests that need
+# the sample PDFs in tests/fixtures.
+fixture-pdfs = []
+
+[[bin]]
+name = "pdfium-viewer"
+path = "src/main.rs"
+required-features = ["desktop-bin"]
+
+[dependencies]
+# --- PDF engine: PDFium via pdfium-render. The shared library is loaded at
+# runtime from a directory next to the executable (or system); never requires
+# admin rights.
+pdfium-render = "0.9"   # bindings only; pdfium shared object ships beside the exe (runtime load, no admin)
+# The pdfium shared object ships beside the exe and is loaded at runtime.
+# See docs/ARCHITECTURE.md.
+
+egui = "0.38"
+eframe = { version = "0.38", default-features = false, features = [
+    "default_fonts",   # embed default latin/cjk fonts
+    "glow",            # OpenGL renderer — works on old IWB integrated GPUs
+    "persistence",     # remember window size/pos between runs (per-user file)
+    "wayland",         # Linux IWBs often run Wayland
+    "x11",
+] }
+
+# --- UI text layout -------------------------------------
+ttf-parser = "0.25"          # face metrics, coverage queries (font sanity)
+unicode-bidi = "0.3"         # BiDi algorithm for extracted text
+unicode-normalization = "0.1"  # NFC for search normalization
+
+# --- Asynchronous tile rendering ------------------------------
+# Flume: fast MPMC channels (no dependency on async runtime).
+flume = "0.12"
+
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+# --- Misc -----------------------------------------------------
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+directories = "6"            # per-user config/cache dirs (no admin needed)
+thiserror = "2"
+parking_lot = "0.13"         # lighter mutexes for the tile cache
+log = "0.4"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Graphics_Gdi",
+] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+env_logger = "0.11"          # stderr logging on desktop; Android uses android_logger
+
+[target.'cfg(target_os = "android")'.dependencies]
+# NativeActivity backend — the APK ships zero Java of our own; the framework
+# provides android.app.NativeActivity and the android-activity crate bridges
+# it to Rust (see src/platform_android.rs and docs/ANDROID.md).
+# NOTE: never enable `accesskit` here — eframe forbids it with
+# android-native-activity (compile_error).
+eframe = { version = "0.38", default-features = false, features = [
+    "default_fonts",
+    "glow",               # EGL/OpenGL ES via glutin — every Android GPU
+    "persistence",
+    "android-native-activity",
+] }
+android_logger = "0.15"   # logcat backend
+jni = "0.22"              # ContentResolver stream + ApplicationInfo lookup
+# Same android-activity version winit/eframe use; our android_main takes its
+# AndroidApp directly (winit re-exports the identical type, so
+# NativeOptions.android_app accepts it).
+android-activity = { version = "0.6", features = ["native-activity"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[build-dependencies]
+# Embed icon + version resource into the .exe (Windows). Other platforms: no-op.
+winresource = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = "fat"                  # cross-crate inlining for max smoothness
+codegen-units = 1
+panic = "abort"              # smaller + faster binary; errors surface as dialogs
+strip = "symbols"
+overflow-checks = false
+
+[profile.release.package."*"]
+opt-level = 3
+
+# Faster incremental dev builds
+[profile.dev]
+opt-level = 1
+
+
+[package.metadata.wix]
+# Installer: per-user (no admin) by default.
+# WiX is driven by .github/workflows/release.yml, not cargo-wix.
+upgrade-guid = "7A5E48C1-1B47-4CD8-9C2E-5FD0B2A741A3"
+path-guid = "B9C64C2D-3E21-4F7A-8D11-6E0A4C2F5B77"
