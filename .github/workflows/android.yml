@@ -71,8 +71,8 @@ jobs:
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             "ndk;27.0.12077973" \
-            "platforms;android-34" \
-            "build-tools;34.0.0" > /dev/null
+            "platforms;android-35" \
+            "build-tools;35.0.0" > /dev/null
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
           echo "$ANDROID_HOME/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"
 
@@ -99,6 +99,20 @@ jobs:
           test "$(unzip -l "$APK" | grep -cE 'lib/arm64-v8a/[^/]+\.so')" -eq 2 \
             || { echo "expected exactly 2 native libs in lib/arm64-v8a"; exit 1; }
           echo "APK contains both native libraries"
+          # Install invariants: a pure-native APK (no classes.dex) MUST
+          # declare android:hasCode="false" or the package manager rejects
+          # the scan ("code is missing" -> "App not installed as package
+          # appears to be invalid"). Check the LINKED manifest — that is
+          # what actually ships, not the source file.
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          if unzip -l "$APK" | grep -q 'classes\.dex'; then
+            echo "unexpected classes.dex in a pure-native APK"; exit 1
+          fi
+          "${BT}aapt2" dump xmltree "$APK" --file AndroidManifest.xml \
+            | grep -Eq 'hasCode\(0x0101000c\)=\(type 0x12\)0x0' \
+            || { echo 'manifest must set android:hasCode="false"'; exit 1; }
+          "${BT}zipalign" -c 4 "$APK" || { echo "APK failed zipalign check"; exit 1; }
+          echo "install invariants OK (hasCode=false, no dex, aligned)"
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4

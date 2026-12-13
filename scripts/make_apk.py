@@ -20,6 +20,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import base64
 import glob as _glob
 import hashlib
 import os
@@ -34,6 +35,9 @@ MANIFEST = os.path.join(ROOT, "android", "app", "src", "main", "AndroidManifest.
 RES = os.path.join(ROOT, "android", "app", "src", "main", "res")
 
 MIN_SDK = 23
+# targetSdk is pinned: "newest platform installed on the machine" silently
+# drifts with runner images / local SDK state. CI installs exactly this one.
+TARGET_SDK = 35
 
 # Rust triple -> Android ABI directory name inside the APK (lib/<abi>/).
 # Only these directory names are recognized by the package manager; a Rust
@@ -71,12 +75,39 @@ def sdk_tool(name: str) -> str:
         if not os.path.isdir(base):
             continue
         for entry in sorted(os.listdir(base), reverse=True):
-            candidate = os.path.join(base, entry, name)
-            if os.name == "nt":
-                candidate += ".bat"
-            if os.path.exists(candidate):
-                return candidate
+            # aapt2/zipalign ship as native .exe on Windows; only the jar
+            # wrappers (apksigner & co) have .bat launchers — appending
+            # .bat unconditionally broke every native tool on Windows.
+            names = (name + ".exe", name + ".bat", name) if os.name == "nt" else (name,)
+            for n in names:
+                candidate = os.path.join(base, entry, n)
+                if os.path.exists(candidate):
+                    return candidate
     raise RuntimeError(f"{name} not found under {sdk}; run sdkmanager to install build-tools")
+
+
+def resolve_keystore(tmp: str) -> str:
+    """ANDROID_KEYSTORE: a file path, or base64-encoded keystore bytes (the
+    CI-secret form — GitHub secrets can't hold binaries). Unset/empty falls
+    back to a generated local debug keystore: fine for local installs, but
+    every CI run would then sign with a fresh key and break app updates."""
+    env = (os.environ.get("ANDROID_KEYSTORE") or "").strip()
+    if env and os.path.isfile(env):
+        return env
+    if env:
+        try:
+            blob = base64.b64decode(env)
+        except Exception as e:
+            raise SystemExit(f"ANDROID_KEYSTORE is neither a file path nor valid base64: {e}")
+        path = os.path.join(tmp, "release.keystore")
+        with open(path, "wb") as f:
+            f.write(blob)
+        return path
+    path = os.path.join(ROOT, "android", "debug.keystore")
+    if not os.path.isfile(path):
+        gen_debug_keystore(path)
+        print(f"generated debug keystore at {path}")
+    return path
 
 
 def main() -> int:
@@ -124,9 +155,14 @@ def main() -> int:
     )
     if not platforms:
         raise RuntimeError("no Android platform under the SDK; run sdkmanager (see docs/ANDROID.md)")
-    android_jar = os.path.join(platforms[-1], "android.jar")
+    pinned = os.path.join(sdk, "platforms", f"android-{TARGET_SDK}")
+    platform = pinned if os.path.isdir(pinned) else platforms[-1]
+    if platform != pinned:
+        print(f"warning: platforms;android-{TARGET_SDK} not installed — falling back to "
+              f"{os.path.basename(platform)}; targetSdk is not pinned", file=sys.stderr)
+    android_jar = os.path.join(platform, "android.jar")
     print(f"platform jar: {android_jar}")
-    target_api = platforms[-1].rsplit("-", 1)[1]
+    target_api = platform.rsplit("-", 1)[1]
 
     with tempfile.TemporaryDirectory() as tmp:
         compiled = os.path.join(tmp, "res.zip")
@@ -183,10 +219,7 @@ def main() -> int:
 
         # 5. sign ------------------------------------------------------
         print("+ apksigner")
-        keystore = os.environ.get("ANDROID_KEYSTORE") or os.path.join(ROOT, "android", "debug.keystore")
-        if not os.path.isfile(keystore):
-            gen_debug_keystore(keystore)
-            print(f"generated debug keystore at {keystore}")
+        keystore = resolve_keystore(tmp)
         # `or` (not a get-default): CI passes unset secrets through as EMPTY
         # strings, which must fall back to the debug-keystore password too.
         ks_pass = os.environ.get("ANDROID_KEYSTORE_PASS") or "android"

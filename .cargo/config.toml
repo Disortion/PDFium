@@ -13,6 +13,11 @@
 # put it on PATH yourself or use `cargo ndk` (see docs/ANDROID.md).
 [target.aarch64-linux-android]
 linker = "aarch64-linux-android23-clang"
+# Android 15+ devices may use 16 KB memory pages; NDK r27 still links
+# shared libs with 4 KB LOAD alignment by default (libpdfium.so from
+# bblanchon is already 16 KB-aligned — match it for our cdylib).
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]
 
 [target.x86_64-linux-android]
 linker = "x86_64-linux-android23-clang"
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]

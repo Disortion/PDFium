@@ -20,7 +20,13 @@
     <!-- No permissions: PDFs arrive via intents, rendering is local. -->
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
 
+    <!-- Pure native APK: there is no classes.dex. hasCode defaults to
+         true, which makes the package manager reject the install with
+         "code is missing" (on-device: "App not installed as package
+         appears to be invalid"). Gradle/cargo-apk inject this flag;
+         raw aapt2 does not. -->
     <application
+        android:hasCode="false"
         android:allowBackup="true"
         android:label="PDFium"
         android:icon="@mipmap/ic_launcher"

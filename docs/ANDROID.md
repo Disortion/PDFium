@@ -6,6 +6,11 @@ RTL/Arabic search. There is **no Java or Kotlin code in the APK** — the
 entry point is the framework's `android.app.NativeActivity`, which the
 `android-activity` crate bridges into our `android_main`.
 
+Because there is no `classes.dex`, the manifest must declare
+`android:hasCode="false"` — with the default (`true`) the package manager
+rejects the install (`INSTALL_FAILED_INVALID_APK: code is missing`, shown
+on-device as "App not installed as package appears to be invalid").
+
 ## How it fits together
 
 ```
