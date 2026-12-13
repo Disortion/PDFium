@@ -60,8 +60,8 @@ pub struct FatalApp {
 }
 
 impl eframe::App for FatalApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        egui::CentralPanel::default().show(ui, |ui| {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut egui::Frame) {
+        egui::centralPanel::default().show(ui, |ui| {
             ui.vertical_centered(|ui| {
                 ui.add_space(ui.available_height() * 0.4);
                 ui.heading("PDFium could not start");
@@ -448,7 +448,7 @@ fn print_current(app: &mut App) {
         #[cfg(target_os = "windows")]
         {
             let _ = std::process::Command::new("rundll32")
-                .args(["mshtml.dll,PrintHTML", p.display().to_string()])
+                .args(["mshtml.dll,PrintHTML", &p.display().to_string()])
                 .spawn();
         }
         #[cfg(not(target_os = "windows"))]

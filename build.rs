@@ -29,13 +29,10 @@ fn bootstrap_assets() {
         );
     }
     for py in ["python3", "python"] {
-        if Command::new(py)
-            .arg(script)
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-            && fonts_present()
-        {
+        // The fetch run may exit non-zero (e.g. an icon hiccup) while the
+        // fonts it was asked for landed anyway — judge success by the files,
+        // not by the exit code.
+        if Command::new(py).arg(script).status().is_ok() && fonts_present() {
             return;
         }
     }

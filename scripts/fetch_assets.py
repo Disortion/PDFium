@@ -39,10 +39,14 @@ FONT_URLS = {
     ),
 }
 
-FONT_LICENSE_URL = (
+# OFL license text for the fonts above (SIL requires it for redistribution).
+# The notofonts.github.io copy 404s today; google/fonts hosts the family
+# directory together with its OFL.txt (verified working), so try that first.
+FONT_LICENSE_URLS = [
+    "https://raw.githubusercontent.com/google/fonts/main/ofl/notosansarabic/OFL.txt",
     "https://raw.githubusercontent.com/notofonts/notofonts.github.io/"
-    "main/fonts/NotoSansArabic/OFL.txt"
-)
+    "main/fonts/NotoSansArabic/OFL.txt",
+]
 
 
 def fetch_fonts(force: bool) -> None:
@@ -63,17 +67,30 @@ def fetch_fonts(force: bool) -> None:
     # Ship the font license alongside (OFL requires it for redistribution).
     lic = os.path.join(FONT_DIR, "OFL.txt")
     if not os.path.isfile(lic):
-        try:
-            req = urllib.request.Request(FONT_LICENSE_URL, headers={"User-Agent": "pdfium-viewer-setup"})
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                with open(lic, "wb") as fh:
-                    fh.write(resp.read())
-        except Exception as exc:  # noqa: BLE001
-            print(f"note: could not fetch OFL.txt ({exc}); obtain it when redistributing fonts")
+        data = None
+        for url in FONT_LICENSE_URLS:
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "pdfium-viewer-setup"})
+                with urllib.request.urlopen(req, timeout=60) as resp:
+                    data = resp.read()
+                break
+            except Exception as exc:  # noqa: BLE001
+                print(f"note: OFL.txt not at {url} ({exc}); trying next source")
+        if data:
+            with open(lic, "wb") as fh:
+                fh.write(data)
+        else:
+            print("note: could not fetch OFL.txt; obtain it when redistributing fonts")
 
 
 def gen_icons(force: bool) -> None:
-    """Render icon.svg -> PNGs + .ico + Android mipmaps via scripts/gen_icon.py."""
+    """Render icon.svg -> PNGs + .ico + Android mipmaps via scripts/gen_icon.py.
+
+    Best-effort: the fonts are what `cargo build` hard-requires, so an icon
+    failure is a loud warning, not a fatal error — a missing icon only
+    degrades cosmetics (build.rs skips Windows resource embedding when the
+    .ico is absent).
+    """
     want = [os.path.join(ICON_DIR, f"icon-{s}.png") for s in (16, 24, 32, 48, 64, 128, 256)]
     want.append(os.path.join(ICON_DIR, "icon.ico"))
     # Android launcher icons (checked in CI so the APK step never runs dry).
@@ -84,7 +101,13 @@ def gen_icons(force: bool) -> None:
     if not missing and not force:
         print("icons: present, skipping")
         return
-    subprocess.run([sys.executable, os.path.join(HERE, "gen_icon.py")], check=True)
+    try:
+        subprocess.run([sys.executable, os.path.join(HERE, "gen_icon.py")], check=True)
+    except subprocess.CalledProcessError as exc:
+        print(f"warning: icon generation failed ({exc})")
+        for p in want:
+            if not os.path.isfile(p):
+                print(f"warning: icon output missing: {p}")
 
 
 def gen_fixture(force: bool) -> None:
