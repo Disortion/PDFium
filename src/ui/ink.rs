@@ -31,7 +31,7 @@ impl Tool {
         }
     }
 
-    /// Small / medium / large, in document points (for the eraser: radius).
+    /// Small / medium / large, in screen points (for the eraser: radius).
     pub fn widths(self) -> [f32; 3] {
         match self {
             Tool::Hand => [0.0; 3],
@@ -97,9 +97,14 @@ impl InkStyle {
         }
     }
 
-    /// Stroke width (or eraser radius) in document points.
+    /// Selected stroke width (or eraser radius) in screen points.
     pub fn width(&self) -> f32 {
         self.tool.widths()[self.size.min(2)]
+    }
+
+    /// Document-space width that displays at the selected size at this zoom.
+    pub fn width_at_zoom(&self, zoom: f32) -> f32 {
+        self.width() / zoom.max(0.1)
     }
 
     /// Highlighters are translucent so the text underneath stays readable.
@@ -135,6 +140,18 @@ mod tests {
             let w = t.widths();
             assert!(w[0] < w[1] && w[1] < w[2], "{t:?}");
         }
+    }
+
+    #[test]
+    fn document_width_compensates_for_zoom() {
+        let style = InkStyle {
+            tool: Tool::Pen,
+            ..Default::default()
+        };
+        let at_1x = style.width_at_zoom(1.0);
+        let at_4x = style.width_at_zoom(4.0);
+        assert!((at_1x - style.width()).abs() < f32::EPSILON);
+        assert!((at_4x * 4.0 - style.width()).abs() < f32::EPSILON);
     }
 
     #[test]

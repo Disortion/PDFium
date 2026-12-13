@@ -27,6 +27,10 @@ with StarBoard boards as the reference hardware.
 | Long press (~0.5s) | (reserved) |
 | StarBoard pen | Ink annotation with pressure |
 
+Ink and eraser widths are compensated for the current zoom, so their selected
+size remains consistent on screen when starting a stroke or erasing. Existing
+strokes remain attached to the page and scale with it.
+
 Zoom *snaps* to ~1.25× steps a moment after you release the pinch, so the
 page re-rasterizes once (crisp) instead of continuously (blurry then
 crisp then blurry...). During the pinch you always see the scaled

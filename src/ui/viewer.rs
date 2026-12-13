@@ -523,7 +523,7 @@ impl Viewer {
             self.live = Some(InkStroke {
                 points: vec![(p, pressure)],
                 color: self.style.stroke_color(),
-                width: self.style.width(),
+                width: self.style.width_at_zoom(self.zoom_display),
             });
         }
     }
@@ -550,7 +550,7 @@ impl Viewer {
 
     /// Remove every stroke the eraser disc touches while moving a -> b.
     fn erase_between(&mut self, a: Pos2, b: Pos2) {
-        let r = self.style.width();
+        let r = self.style.width_at_zoom(self.zoom_display);
         let steps = ((a.distance(b) / (r * 0.5)).ceil() as usize).max(1);
         for i in 0..=steps {
             let c = a + (b - a) * (i as f32 / steps as f32);
