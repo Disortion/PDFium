@@ -322,13 +322,7 @@ fn cache_intent_pdf(app: &android_activity::AndroidApp) -> Result<Option<PathBuf
         },
     );
     match result {
-        Ok(Ok(path)) => Ok(path),
-        Ok(Err(error)) => {
-            if let Some(path) = partial_path {
-                let _ = std::fs::remove_file(path);
-            }
-            Err(error.to_string())
-        }
+        Ok(path) => Ok(path),
         Err(error) => {
             if let Some(path) = partial_path {
                 let _ = std::fs::remove_file(path);
