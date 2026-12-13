@@ -146,6 +146,9 @@ for on-page highlights that respect the right-to-left reading.
 - Tile-based rendering: only visible tiles rasterize, at device-pixel
   resolution, on a worker pool; results land in an LRU keyed by
   (page, x, y, scale-step) with scale snapping to avoid re-render churn.
+- The tile cache is capped at 32 MiB and rendering uses at most two workers.
+  Cached GPU textures use additional memory, so this reduces but cannot
+  guarantee total process memory on devices with only ~328 MiB available.
 - `lto = "fat"`, single codegen unit, symbol stripping — the release exe
   is small and fast to start.
 - The PDFium engine (Chrome's PDF stack) is loaded as a shared library at

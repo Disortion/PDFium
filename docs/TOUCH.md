@@ -18,7 +18,8 @@ with StarBoard boards as the reference hardware.
 
 | Gesture | Action |
 | --- | --- |
-| Drag (one finger / mouse) | Pan |
+| Drag in hand mode or from the gray margin | Pan |
+| Drag on a PDF page in drawing mode | Ink |
 | Two-finger pinch | Zoom about the pinch center (10%–600%) |
 | Two-finger drag | Pan (filtered) |
 | Tap | Follow link / select |

@@ -146,7 +146,7 @@ impl App {
         let dark = settings.dark;
         Self {
             engine,
-            viewer: Viewer::new(192 * 1024 * 1024),
+            viewer: Viewer::new(32 * 1024 * 1024),
             toolbar: ToolbarState::default(),
             sidebar: SidebarState::default(),
             theme: Theme::new(if dark { Mode::Dark } else { Mode::Light }),
@@ -164,8 +164,8 @@ impl App {
         match Document::open(engine.as_ref(), &path) {
             Ok(doc) => {
                 let workers = std::thread::available_parallelism()
-                    .map(|n| n.get().clamp(2, 6))
-                    .unwrap_or(3);
+                    .map(|n| n.get().clamp(1, 2))
+                    .unwrap_or(2);
                 self.viewer.open(self.engine.clone(), doc, workers);
                 self.sidebar.hits.clear();
                 self.sidebar.selected = None;
