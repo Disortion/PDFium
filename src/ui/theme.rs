@@ -1,4 +1,4 @@
-//! Edge-derived visual tokens. Light + dark; one switch flips both.
+//! Edge-derived visual tokens and selectable color palettes.
 //!
 //! Palette tracks Edge's PDF chrome: cool gray chrome bar, white canvas,
 //! accent #2563eb (slightly bluer than Edge's #0078d4 for better contrast on
@@ -6,18 +6,42 @@
 
 use egui::{Color32, CornerRadius};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Mode {
     Light,
     Dark,
+    Sepia,
+    Midnight,
 }
 
 impl Mode {
-    pub fn toggle(self) -> Self {
+    pub fn next(self) -> Self {
         match self {
             Mode::Light => Mode::Dark,
-            Mode::Dark => Mode::Light,
+            Mode::Dark => Mode::Sepia,
+            Mode::Sepia => Mode::Midnight,
+            Mode::Midnight => Mode::Light,
         }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Mode::Light => "Light",
+            Mode::Dark => "Dark",
+            Mode::Sepia => "Sepia",
+            Mode::Midnight => "Midnight",
+        }
+    }
+
+    pub fn is_dark(self) -> bool {
+        matches!(self, Mode::Dark | Mode::Midnight)
+    }
+}
+
+impl Default for Mode {
+    fn default() -> Self {
+        Self::Dark
     }
 }
 
@@ -83,6 +107,36 @@ impl Theme {
                 hairline: Color32::from_rgb(60, 62, 66),
                 panel_bg: Color32::from_rgb(36, 38, 41),
             },
+            Mode::Sepia => Self {
+                mode,
+                bar_bg: Color32::from_rgb(239, 230, 211),
+                canvas_bg: Color32::from_rgb(220, 207, 183),
+                paper: Color32::from_rgb(250, 241, 220),
+                page_shadow: Color32::from_black_alpha(36),
+                bar_text: Color32::from_rgb(57, 48, 37),
+                bar_text_muted: Color32::from_rgb(117, 101, 80),
+                accent: Color32::from_rgb(139, 94, 60),
+                accent_hover: Color32::from_rgb(112, 73, 46),
+                find_highlight: Color32::from_rgba_premultiplied(255, 202, 70, 120),
+                ink: Color32::from_rgb(142, 50, 37),
+                hairline: Color32::from_rgb(207, 190, 163),
+                panel_bg: Color32::from_rgb(246, 238, 221),
+            },
+            Mode::Midnight => Self {
+                mode,
+                bar_bg: Color32::from_rgb(24, 31, 45),
+                canvas_bg: Color32::from_rgb(13, 19, 30),
+                paper: Color32::from_rgb(250, 250, 250),
+                page_shadow: Color32::from_black_alpha(110),
+                bar_text: Color32::from_rgb(231, 237, 247),
+                bar_text_muted: Color32::from_rgb(151, 165, 187),
+                accent: Color32::from_rgb(129, 140, 248),
+                accent_hover: Color32::from_rgb(165, 180, 252),
+                find_highlight: Color32::from_rgba_premultiplied(255, 220, 0, 130),
+                ink: Color32::from_rgb(255, 121, 121),
+                hairline: Color32::from_rgb(55, 66, 87),
+                panel_bg: Color32::from_rgb(30, 39, 56),
+            },
         }
     }
 
@@ -110,8 +164,10 @@ mod tests {
 
     #[test]
     fn toggle_works() {
-        assert_eq!(Mode::Light.toggle(), Mode::Dark);
-        assert_eq!(Mode::Dark.toggle(), Mode::Light);
+        assert_eq!(Mode::Light.next(), Mode::Dark);
+        assert_eq!(Mode::Dark.next(), Mode::Sepia);
+        assert_eq!(Mode::Sepia.next(), Mode::Midnight);
+        assert_eq!(Mode::Midnight.next(), Mode::Light);
     }
 
     #[test]
@@ -120,5 +176,7 @@ mod tests {
         let d = Theme::new(Mode::Dark);
         assert_ne!(l.bar_bg, d.bar_bg);
         assert_ne!(l.accent, d.accent);
+        assert_ne!(Theme::new(Mode::Sepia).canvas_bg, l.canvas_bg);
+        assert!(Mode::default().is_dark());
     }
 }

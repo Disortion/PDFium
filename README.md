@@ -27,7 +27,7 @@ displays Arabic documents — including search inside them — correctly.
 
 ## Features
 
-- **Edge-style interface** — flat toolbar, dark/light themes, page box,
+- **Edge-style interface** — flat toolbar, four color themes, page selector,
   zoom controls, side panel. Familiar to anyone who has used Edge's
   built-in reader, at a fraction of the memory.
 - **Smooth tiled rendering** — pages render as GPU texture tiles on worker
@@ -37,7 +37,10 @@ displays Arabic documents — including search inside them — correctly.
   palm rejection, long-press, double-tap. All targets sized for fingers
   (48px+). Tested with StarBoard interactive whiteboards.
 - **Pen / ink** — pressure-sensitive annotation over the page, with clear
-  button. StarBoard pens just work (Windows pointer events).
+  button, plus line, rectangle, and ellipse tools. Stroke and shape edits
+  are saved in a companion `.pdfium.json` file after an exit confirmation.
+  StarBoard pens just work (Windows pointer events).
+- **Four themes** — dark by default, with light, sepia, and midnight palettes.
 - **Arabic & RTL** — embedded Noto Sans Arabic for UI text, BiDi-aware
   search that matches words written with or without harakat/diacritics and
   tatweel, presentation forms, and both logical- and visual-order PDF text
@@ -62,7 +65,9 @@ Grab the latest artifacts from
 | `PDFium-X.Y.Z-android-aarch64-release.apk` | Android arm64 phone/tablet/IWB-panel build. Register for `application/pdf` intents — "Open with → PDFium" from Drive, Chrome, file managers. |
 
 The Windows bundles include the PDFium rendering library (`pdfium.dll`)
-and full license texts; the APK ships `libpdfium.so` the same way.
+and full license texts; the installer registers PDFium in Windows' PDF
+“Open with” list without changing the default app. The APK ships
+`libpdfium.so` the same way and accepts both VIEW and SEND PDF intents.
 
 ## Build from source
 

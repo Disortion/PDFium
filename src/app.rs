@@ -95,13 +95,26 @@ fn icon_rgba() -> Vec<u8> {
             v
         })
 }
-#[derive(serde::Serialize, serde::Deserialize, Default)]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 struct Settings {
     dark: bool,
+    theme: Option<Mode>,
     sidebar_open: bool,
     last_dir: Option<String>,
-    #[serde(default)]
     recent: Vec<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            dark: true,
+            theme: None,
+            sidebar_open: false,
+            last_dir: None,
+            recent: Vec::new(),
+        }
+    }
 }
 impl Settings {
     fn path() -> Option<std::path::PathBuf> {
@@ -131,42 +144,65 @@ pub struct App {
     toolbar: ToolbarState,
     sidebar: SidebarState,
     theme: Theme,
-    dark: bool,
+    theme_mode: Mode,
     search_open: bool,
     settings: Settings,
     status_message: String,
     picker: FilePicker,
     find_debounce: f64,
     find_rx: Option<flume::Receiver<Vec<search::SearchHit>>>,
+    exit_confirmation_open: bool,
+    exit_error: String,
+    allow_exit: bool,
 }
 
 impl App {
     fn new(engine: Arc<Pdfium>) -> Self {
         let settings = Settings::load();
-        let dark = settings.dark;
+        let theme_mode = settings.theme.unwrap_or(if settings.dark {
+            Mode::Dark
+        } else {
+            Mode::Light
+        });
+        let mut viewer = Viewer::new(32 * 1024 * 1024);
+        viewer.theme_mode = theme_mode;
         Self {
             engine,
-            viewer: Viewer::new(32 * 1024 * 1024),
+            viewer,
             toolbar: ToolbarState::default(),
             sidebar: SidebarState::default(),
-            theme: Theme::new(if dark { Mode::Dark } else { Mode::Light }),
-            dark,
+            theme: Theme::new(theme_mode),
+            theme_mode,
             search_open: settings.sidebar_open,
             settings,
             status_message: String::new(),
             picker: FilePicker::default(),
             find_debounce: 0.0,
             find_rx: None,
+            exit_confirmation_open: false,
+            exit_error: String::new(),
+            allow_exit: false,
         }
     }
 
     fn open_path(&mut self, path: std::path::PathBuf, engine: Arc<Pdfium>) {
         match Document::open(engine.as_ref(), &path) {
             Ok(doc) => {
+                let annotations = crate::storage::load_annotations(&path);
                 let workers = std::thread::available_parallelism()
                     .map(|n| n.get().clamp(1, 2))
                     .unwrap_or(2);
                 self.viewer.open(self.engine.clone(), doc, workers);
+                let annotation_error = match annotations {
+                    Ok(ink) => {
+                        self.viewer.load_ink(ink);
+                        None
+                    }
+                    Err(e) => {
+                        self.viewer.load_ink(Vec::new());
+                        Some(format!("Could not load saved annotations: {e}"))
+                    }
+                };
                 self.sidebar.hits.clear();
                 self.sidebar.selected = None;
                 self.sidebar.last_query.clear();
@@ -174,7 +210,7 @@ impl App {
                 self.settings.recent.truncate(8);
                 self.settings.last_dir = path.parent().map(|p| p.display().to_string());
                 self.settings.save();
-                self.status_message.clear();
+                self.status_message = annotation_error.unwrap_or_default();
             }
             Err(e) => self.status_message = format!("{e}"),
         }
@@ -230,6 +266,16 @@ impl App {
     fn tick(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let dt = ctx.input(|i| i.predicted_dt) as f64;
+        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_exit {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            if self.viewer.has_unsaved_ink() {
+                self.exit_confirmation_open = true;
+                self.exit_error.clear();
+            } else {
+                self.allow_exit = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
         if let Some(rx) = self.find_rx.take() {
             if let Ok(hits) = rx.try_recv() {
                 let first = hits.first().cloned();
@@ -262,7 +308,7 @@ impl App {
                             pages,
                             self.viewer.zoom,
                             self.search_open,
-                            self.dark,
+                            self.theme_mode,
                             self.viewer.style.tool.draws(),
                             self.viewer.doc.is_some(),
                             ToolbarCtx {
@@ -352,6 +398,53 @@ impl App {
                         ui.colored_label(egui::Color32::RED, &self.status_message);
                     });
             }
+
+            if self.exit_confirmation_open {
+                let mut exit_action = None;
+                let mut confirmation_open = self.exit_confirmation_open;
+                egui::Window::new("Save changes?")
+                    .collapsible(false)
+                    .resizable(false)
+                    .open(&mut confirmation_open)
+                    .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                    .show(ui, |ui| {
+                        ui.label("Your annotations have not been saved.");
+                        ui.label("Save them in PDFium's companion annotation file?");
+                        if !self.exit_error.is_empty() {
+                            ui.colored_label(egui::Color32::RED, &self.exit_error);
+                        }
+                        ui.horizontal(|ui| {
+                            if ui.button("Save").clicked() {
+                                exit_action = Some(Some(true));
+                            }
+                            if ui.button("Discard").clicked() {
+                                exit_action = Some(Some(false));
+                            }
+                            if ui.button("Cancel").clicked() {
+                                exit_action = Some(None);
+                            }
+                        });
+                    });
+                self.exit_confirmation_open = confirmation_open;
+                if let Some(action) = exit_action {
+                    if let Some(save) = action {
+                        if save {
+                            match self.save_annotations() {
+                                Ok(()) => {
+                                    self.request_exit(&ctx);
+                                    self.exit_confirmation_open = false;
+                                }
+                                Err(e) => self.exit_error = e,
+                            }
+                        } else {
+                            self.request_exit(&ctx);
+                            self.exit_confirmation_open = false;
+                        }
+                    } else {
+                        self.exit_confirmation_open = false;
+                    }
+                }
+            }
         }
         let ctrl = ctx.input(|i| i.modifiers.ctrl);
         if ctrl && ctx.input(|i| i.key_pressed(egui::Key::F)) {
@@ -398,6 +491,24 @@ impl App {
         }
     }
 
+    fn save_annotations(&mut self) -> Result<(), String> {
+        let path = self
+            .viewer
+            .doc
+            .as_ref()
+            .and_then(|doc| doc.path.as_deref())
+            .ok_or_else(|| "Cannot save annotations without a source PDF.".to_owned())?;
+        crate::storage::save_annotations(path, &self.viewer.ink)
+            .map_err(|e| format!("Could not save annotations: {e}"))?;
+        self.viewer.mark_ink_saved();
+        Ok(())
+    }
+
+    fn request_exit(&mut self, ctx: &egui::Context) {
+        self.allow_exit = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
     fn apply_action(&mut self, a: ToolbarAction) {
         match a {
             ToolbarAction::Open => {
@@ -421,10 +532,12 @@ impl App {
                 self.settings.sidebar_open = v;
                 self.settings.save();
             }
-            ToolbarAction::ThemeToggle => {
-                self.dark = !self.dark;
-                self.theme = Theme::new(if self.dark { Mode::Dark } else { Mode::Light });
-                self.settings.dark = self.dark;
+            ToolbarAction::ThemeNext => {
+                self.theme_mode = self.theme_mode.next();
+                self.theme = Theme::new(self.theme_mode);
+                self.viewer.theme_mode = self.theme_mode;
+                self.settings.theme = Some(self.theme_mode);
+                self.settings.dark = self.theme_mode.is_dark();
                 self.settings.save();
             }
             ToolbarAction::PageEnter(n) => self.viewer.scroll_to_page(n, 600.0),

@@ -48,8 +48,8 @@ Compression=lzma2/max
 SolidCompression=yes
 LicenseFile=..\..\LICENSE
 MinVersion=10.0
-; PDFs are not inherently associated by the setup; do that in the app.
-ChangesAssociations=no
+; Register for "Open with" without taking over the user's default PDF app.
+ChangesAssociations=yes
 
 [Files]
 Source: "..\..\dist\bin\pdfium-viewer.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -62,6 +62,13 @@ Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription
 [Icons]
 Name: "{autoprograms}\{#AppName}\{#AppName}"; Filename: "{app}\pdfium-viewer.exe"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\pdfium-viewer.exe"; Tasks: desktopicon
+
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\.pdf\OpenWithProgids"; ValueType: string; ValueName: "PDFium.Document"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\Applications\pdfium-viewer.exe\SupportedTypes"; ValueType: string; ValueName: ".pdf"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\PDFium.Document"; ValueType: string; ValueName: ""; ValueData: "PDFium PDF document"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\PDFium.Document\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\pdfium-viewer.exe"",0"
+Root: HKCU; Subkey: "Software\Classes\PDFium.Document\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\pdfium-viewer.exe"" ""%1"""
 
 [Run]
 Filename: "{app}\pdfium-viewer.exe"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent

@@ -68,6 +68,31 @@
       <Component Id="PdfiumDll" Guid="*">
         <File Id="PdfiumDllFile" Source="$(var.BinDir)\pdfium.dll" KeyPath="yes" />
       </Component>
+      <Component Id="PdfiumPdfAssociation" Guid="*">
+        <RegistryValue Root="HKCU"
+                       Key="Software\Classes\.pdf\OpenWithProgids"
+                       Name="PDFium.Document"
+                       Type="string"
+                       Value=""
+                       KeyPath="yes" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\Classes\Applications\pdfium-viewer.exe\SupportedTypes"
+                       Name=".pdf"
+                       Type="string"
+                       Value="" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\Classes\PDFium.Document"
+                       Type="string"
+                       Value="PDFium PDF document" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\Classes\PDFium.Document\DefaultIcon"
+                       Type="string"
+                       Value="&quot;[INSTALLFOLDER]pdfium-viewer.exe&quot;,0" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\Classes\PDFium.Document\shell\open\command"
+                       Type="string"
+                       Value="&quot;[INSTALLFOLDER]pdfium-viewer.exe&quot; &quot;%1&quot;" />
+      </Component>
     </ComponentGroup>
   </Fragment>
 

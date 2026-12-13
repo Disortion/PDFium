@@ -17,7 +17,7 @@ threads; the UI thread never blocks on rendering.
 │   │                 ink overlay, search highlights         │
 │   ├── ui::sidebar ─ search results (RTL-aware list)        │
 │   ├── ui::gestures── multi-touch/pen state machine         │
-│   └── ui::theme   ─ light/dark palettes                    │
+│   └── ui::theme   ─ four saved color palettes              │
 │                                                             │
 │   core::document  ─ page tree, rotation, lazy page info    │
 │   core::layout    ─ scroll positions, zoom, page geometry   │
@@ -44,7 +44,7 @@ The same crate is built as a `cdylib`; the APK contains
 `libpdfium_viewer.so` + `libpdfium.so` and zero Java code. Entry is the
 framework's `NativeActivity` → `android-activity` crate → our
 `android_main`, which resolves `nativeLibraryDir` over JNI, streams any
-launch-intent PDF through `ContentResolver` into the private cache, and
+launch-intent PDF through `ContentResolver` into persistent private storage, and
 hands off to the same `app.rs`. See [ANDROID.md](ANDROID.md).
 
 ## Tiled rendering pipeline

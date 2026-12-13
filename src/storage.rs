@@ -9,6 +9,118 @@
 
 use std::path::PathBuf;
 
+use crate::ui::gestures::InkStroke;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct AnnotationFile {
+    version: u8,
+    strokes: Vec<StoredStroke>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StoredStroke {
+    points: Vec<StoredPoint>,
+    color: [u8; 4],
+    width: f32,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StoredPoint {
+    x: f32,
+    y: f32,
+    pressure: f32,
+}
+
+fn annotation_path(pdf: &std::path::Path) -> PathBuf {
+    pdf.with_extension("pdfium.json")
+}
+
+/// Load the local annotation sidecar for a PDF. A missing sidecar means the
+/// document has no saved PDFium annotations.
+pub fn load_annotations(pdf: &std::path::Path) -> std::io::Result<Vec<InkStroke>> {
+    let bytes = match std::fs::read(annotation_path(pdf)) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    let file: AnnotationFile = serde_json::from_slice(&bytes).map_err(std::io::Error::other)?;
+    if file.version != 1 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("unsupported annotation sidecar version {}", file.version),
+        ));
+    }
+    Ok(file
+        .strokes
+        .into_iter()
+        .map(|stroke| InkStroke {
+            points: stroke
+                .points
+                .into_iter()
+                .map(|p| (egui::Pos2::new(p.x, p.y), p.pressure.clamp(0.0, 1.0)))
+                .collect(),
+            color: egui::Color32::from_rgba_unmultiplied(
+                stroke.color[0],
+                stroke.color[1],
+                stroke.color[2],
+                stroke.color[3],
+            ),
+            width: stroke.width.max(0.1),
+        })
+        .collect())
+}
+
+/// Save page-space annotations alongside their source PDF.
+pub fn save_annotations(pdf: &std::path::Path, strokes: &[InkStroke]) -> std::io::Result<()> {
+    let file = AnnotationFile {
+        version: 1,
+        strokes: strokes
+            .iter()
+            .map(|stroke| StoredStroke {
+                points: stroke
+                    .points
+                    .iter()
+                    .map(|(p, pressure)| StoredPoint {
+                        x: p.x,
+                        y: p.y,
+                        pressure: *pressure,
+                    })
+                    .collect(),
+                color: stroke.color.to_array(),
+                width: stroke.width,
+            })
+            .collect(),
+    };
+    let sidecar = annotation_path(pdf);
+    let temporary = sidecar.with_extension("pdfium.json.tmp");
+    let bytes = serde_json::to_vec(&file).map_err(std::io::Error::other)?;
+    std::fs::write(&temporary, bytes)?;
+    if sidecar.exists() {
+        let backup = sidecar.with_extension("pdfium.json.bak");
+        if backup.exists() {
+            std::fs::remove_file(&backup)?;
+        }
+        if let Err(e) = std::fs::rename(&sidecar, &backup) {
+            let _ = std::fs::remove_file(&temporary);
+            return Err(e);
+        }
+        if let Err(e) = std::fs::rename(&temporary, &sidecar) {
+            let _ = std::fs::remove_file(&temporary);
+            return match std::fs::rename(&backup, &sidecar) {
+                Ok(()) => Err(e),
+                Err(restore) => Err(std::io::Error::other(format!(
+                    "could not save annotations ({e}) or restore previous annotations ({restore})"
+                ))),
+            };
+        }
+        std::fs::remove_file(backup)?;
+    } else if let Err(e) = std::fs::rename(&temporary, &sidecar) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(e);
+    }
+    Ok(())
+}
+
 /// `true` when the app may list and read shared storage.
 pub fn has_access() -> bool {
     #[cfg(target_os = "android")]
@@ -57,6 +169,7 @@ pub fn shortcuts() -> Vec<(String, PathBuf)> {
             ("Internal storage".to_owned(), root),
         ]
     }
+
     #[cfg(not(target_os = "android"))]
     {
         let mut v = Vec::new();
@@ -71,5 +184,28 @@ pub fn shortcuts() -> Vec<(String, PathBuf)> {
         }
         v.retain(|(_, p)| p.is_dir());
         v
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn annotation_sidecar_round_trips_strokes() {
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = dir.path().join("sample.pdf");
+        let expected = vec![InkStroke {
+            points: vec![(egui::Pos2::new(12.5, 40.0), 0.7)],
+            color: egui::Color32::from_rgba_unmultiplied(23, 45, 67, 89),
+            width: 2.25,
+        }];
+
+        save_annotations(&pdf, &expected).unwrap();
+        save_annotations(&pdf, &expected).unwrap();
+        let actual = load_annotations(&pdf).unwrap();
+        assert_eq!(actual[0].points[0], expected[0].points[0]);
+        assert_eq!(actual[0].color, expected[0].color);
+        assert_eq!(actual[0].width, expected[0].width);
     }
 }

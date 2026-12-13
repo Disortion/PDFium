@@ -33,7 +33,7 @@ APK (lib/arm64-v8a/)
      binary" model used on desktop;
    - if the app was launched from a file manager / share sheet, streams the
      PDF out of the `content://` URI through the Java `ContentResolver`
-     into the app's cache dir, then opens it like a normal file;
+     into persistent app-private storage, then opens it like a normal file;
    - runs the same egui app as desktop via `eframe::run_native` with
      `NativeOptions.android_app`.
 4. Everything after that is the platform-agnostic code in `src/app.rs`:
@@ -98,7 +98,7 @@ and file managers.
   runtime; nothing links against it at build time, keeping the app updatable
   without root.
 - **Storage.** PDFs opened via "Open with → PDFium" arrive as `content://`
-  URIs and are streamed into the app's private cache dir (no permission).
+  URIs and are streamed into persistent app-private storage (no permission).
   The in-app browser (toolbar → Open) lists real folders, which needs
   storage access: *All files access* on Android 11+, the *Storage*
   permission on Android 10 and below (`requestLegacyExternalStorage`).

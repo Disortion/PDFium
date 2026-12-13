@@ -16,7 +16,7 @@
 //! * the ACTION_VIEW / ACTION_SEND intent that launched us: Android only
 //!   lets a native app read content:// URIs through a Java
 //!   `ContentResolver`, so we use a handful of JNI calls to stream the PDF
-//!   into our cache dir;
+//!   into persistent app-private storage;
 //! * pdfium (`libpdfium.so`) is loaded from the APK's own
 //!   `applicationInfo.nativeLibraryDir`, exactly like the desktop loads it
 //!   from beside the exe — no extractNativeLibs, no admin, no root.
@@ -70,8 +70,8 @@ fn android_main(app: android_activity::AndroidApp) {
     // Tell the loader where the APK keeps its native libraries.
     library::set_android_native_dir(guess_native_library_dir(&app));
 
-    // Fold the launch intent's PDF (if any) into our cache dir, where the
-    // rest of the app treats it like a normal file.
+    // Fold the launch intent's PDF (if any) into persistent app storage,
+    // where the rest of the app treats it like a normal file.
     let start_file = cache_intent_pdf(&app);
 
     let mut options = app::native_options();
@@ -127,17 +127,17 @@ fn guess_native_library_dir(app: &android_activity::AndroidApp) -> Option<PathBu
     .filter(|p| !p.as_os_str().is_empty())
 }
 
-/// Copy the PDF referenced by the launch intent into our cache dir.
+/// Copy the PDF referenced by the launch intent into persistent app storage.
 ///
 /// Android hands third-party apps `content://` URIs; those cannot be
 /// `open`ed directly, so we stream them through the Java
-/// ContentResolver (openInputStream → read loop → cache file). We do not
+/// ContentResolver (openInputStream → read loop → private file). We do not
 /// hold any reference open afterwards, so the document stays readable by
 /// the render pool exactly like a desktop file.
 fn cache_intent_pdf(app: &android_activity::AndroidApp) -> Option<PathBuf> {
     let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
     let activity = app.activity_as_ptr() as jobject;
-    let dest = cache_dir(app)?;
+    let dest = imported_files_dir(app)?;
     vm.attach_current_thread(
         |env| -> Result<Option<PathBuf>, Box<dyn std::error::Error>> {
             let activity = unsafe { env.as_cast_raw::<JObject>(&activity)? };
@@ -150,7 +150,7 @@ fn cache_intent_pdf(app: &android_activity::AndroidApp) -> Option<PathBuf> {
                     &[],
                 )?
                 .l()?;
-            let uri = env
+            let mut uri = env
                 .call_method(
                     &intent,
                     jni_str!("getData"),
@@ -158,6 +158,17 @@ fn cache_intent_pdf(app: &android_activity::AndroidApp) -> Option<PathBuf> {
                     &[],
                 )?
                 .l()?;
+            if uri.is_null() {
+                let extra_stream = env.new_string("android.intent.extra.STREAM")?;
+                uri = env
+                    .call_method(
+                        &intent,
+                        jni_str!("getParcelableExtra"),
+                        jni_sig!("(Ljava/lang/String;)Landroid/os/Parcelable;"),
+                        &[(&extra_stream).into()],
+                    )?
+                    .l()?;
+            }
             if uri.is_null() {
                 return Ok(None); // plain launcher start, nothing to open
             }
@@ -223,7 +234,7 @@ fn cache_intent_pdf(app: &android_activity::AndroidApp) -> Option<PathBuf> {
             let path = dest.join(&name);
             std::fs::write(&path, &out)?;
             log::info!(
-                "intent PDF cached at {} ({} KB)",
+                "intent PDF copied to {} ({} KB)",
                 path.display(),
                 out.len() / 1024
             );
@@ -234,18 +245,20 @@ fn cache_intent_pdf(app: &android_activity::AndroidApp) -> Option<PathBuf> {
     .flatten()
 }
 
-/// Writable cache dir (getCacheDir). external_data_path is the primary
-/// because it survives the least permissions; internal as fallback.
-fn cache_dir(app: &android_activity::AndroidApp) -> Option<PathBuf> {
-    // Prefer the internal cache: no storage permission needed, ever.
+/// Persistent private storage for PDFs opened through Android intents.
+fn imported_files_dir(app: &android_activity::AndroidApp) -> Option<PathBuf> {
+    // Keep imported PDFs in persistent private storage so saved annotation
+    // sidecars remain available when a document was shared into the app.
     let internal = app
         .internal_data_path()
-        .map(|p| p.join("cache"))
+        .map(|p| p.join("files"))
         .filter(|p| std::fs::create_dir_all(p).is_ok());
     if internal.is_some() {
         return internal;
     }
-    app.external_data_path().map(|p| p.join("cache"))
+    app.external_data_path()
+        .map(|p| p.join("files"))
+        .filter(|p| std::fs::create_dir_all(p).is_ok())
 }
 
 /// Does the app currently have storage access?

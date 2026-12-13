@@ -9,7 +9,7 @@ fn main() -> eframe::Result {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
         .format_timestamp_millis()
         .init();
-    let start_file = std::env::args().nth(1).map(std::path::PathBuf::from);
+    let start_file = std::env::args_os().nth(1).map(std::path::PathBuf::from);
     eframe::run_native(
         "PDFium",
         app::native_options(),
