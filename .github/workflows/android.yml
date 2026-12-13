@@ -55,6 +55,11 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     needs: check
+    # Attach-to-release needs contents:write; without this block the job
+    # token is read-only and softprops/action-gh-release dies with
+    # "Resource not accessible by integration".
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
