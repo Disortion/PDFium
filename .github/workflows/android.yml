@@ -1,0 +1,105 @@
+name: Android CI
+
+# Cross-compile checks for the Android target on every push/PR, plus a full
+# release APK whenever a v* tag is pushed (see release.yml for the Windows
+# artifacts; this file owns the Android ones).
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Check + lint (aarch64-linux-android)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, x86_64-linux-android
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+
+      # NDK for the linker; modern NDKs only ship clang/lld. rustup's cc
+      # crate picks ANDROID_NDK_HOME/toolchains/llvm automatically.
+      - name: Install NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "ndk;27.0.12077973" > /dev/null || true
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
+
+      - name: Fetch assets (fonts, icons incl. Android mipmaps)
+        run: python3 scripts/fetch_assets.py
+
+      - name: Fetch pdfium (android arm64 + x64)
+        run: |
+          python3 scripts/setup_vendor.py android-arm64
+          python3 scripts/setup_vendor.py android-x64
+
+      - name: rustfmt
+        run: cargo fmt --all -- --check
+      - name: clippy (arm64, no default features)
+        run: cargo clippy --target aarch64-linux-android --no-default-features -- -D warnings
+      - name: check (x86_64 emulator target)
+        run: cargo check --target x86_64-linux-android --no-default-features
+
+  apk:
+    name: Release APK (arm64)
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    needs: check
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install SDK bits (NDK + platform + build-tools)
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "ndk;27.0.12077973" \
+            "platforms;android-34" \
+            "build-tools;34.0.0" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
+
+      - name: Fetch assets (fonts, icons incl. Android mipmaps)
+        run: python3 scripts/fetch_assets.py
+
+      - name: Fetch pdfium (android arm64)
+        run: python3 scripts/setup_vendor.py android-arm64
+
+      - name: Build + package + sign APK
+        run: python3 scripts/make_apk.py
+        env:
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+
+      - name: Verify artifact
+        run: |
+          set -e
+          ls -la dist/
+          APK=$(ls dist/*.apk)
+          test -n "$APK" || { echo "no APK produced"; exit 1; }
+          unzip -l "$APK" | grep -E "libpdfium.so|libpdfium_viewer.so" || {
+            echo "native libraries missing from APK"; exit 1; }
+          test "$(unzip -l "$APK" | grep -cE 'lib/arm64-v8a/[^/]+\.so')" -eq 2 \
+            || { echo "expected exactly 2 native libs in lib/arm64-v8a"; exit 1; }
+          echo "APK contains both native libraries"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pdfium-android-${{ github.ref_name }}
+          path: dist/*.apk
+          if-no-files-found: error
+
+      - name: Attach to GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.apk

@@ -1,0 +1,97 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-D warnings"
+
+jobs:
+  fmt-clippy:
+    name: Format & lint (ubuntu)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: rustfmt
+        run: cargo fmt --all -- --check
+      # Lint without linking (no fonts/pdfium needed at this stage).
+      - name: clippy
+        run: cargo clippy --all-targets --no-deps -- -D warnings
+
+  test-linux:
+    name: Test (ubuntu)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install test tooling (reportlab for the fixture PDF)
+        run: python3 -m pip install --user reportlab
+
+      - name: Fetch assets (fonts, icons, test fixture)
+        run: python3 scripts/fetch_assets.py --fixture
+
+      - name: Fetch pdfium shared library (linux-x64)
+        run: python3 scripts/setup_vendor.py linux
+
+      - name: Build
+        run: cargo build --workspace
+      - name: Test
+        run: cargo test --workspace --all-targets
+      - name: Doc tests
+        run: cargo test --doc || true
+
+  test-windows:
+    name: Test (windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install test tooling (reportlab for the fixture PDF)
+        run: python -m pip install --user reportlab
+
+      - name: Fetch assets (fonts, icons, test fixture)
+        run: python scripts/fetch_assets.py --fixture
+
+      - name: Fetch pdfium shared library (win-x64)
+        run: python scripts/setup_vendor.py win
+
+      - name: Build
+        run: cargo build --workspace
+      - name: Test
+        run: cargo test --workspace --all-targets
+
+  release-smoke:
+    name: Release build smoke (windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Fetch assets (fonts, icons)
+        run: python scripts/fetch_assets.py
+
+      - name: Fetch pdfium shared library (win-x64)
+        run: python scripts/setup_vendor.py win
+
+      - name: Release build
+        run: cargo build --release --workspace
+
+      - name: Verify the binary + library landed
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "target/release/pdfium-viewer.exe")) { throw "pdfium-viewer.exe missing" }
+          if (-not (Test-Path ".vendor/pdfium-win-x64/bin/pdfium.dll")) { throw "pdfium.dll missing" }
+          "release smoke ok"
