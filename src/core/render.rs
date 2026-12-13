@@ -11,12 +11,14 @@
 //! the worker reopens — this also makes "follow the scroll position"
 //! scheduling trivially safe.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use pdfium_render::prelude::*;
 
 use super::tile::{ladder_scale, Done, Job, RenderedTile, TileKey};
+use parking_lot::RwLock;
 
 /// Source of the PDF bytes for workers.
 #[derive(Clone)]
@@ -29,27 +31,39 @@ pub enum Source {
 pub struct RenderPool {
     pub jobs_tx: flume::Sender<Job>,
     pub done_rx: flume::Receiver<Done>,
+    wanted_tiles: Arc<RwLock<HashSet<TileKey>>>,
 }
 
 impl RenderPool {
     pub fn spawn(engine: Arc<Pdfium>, source: Source, workers: usize) -> Self {
-        let (jobs_tx, jobs_rx) = flume::unbounded::<Job>();
+        let worker_count = workers.max(1);
+        let (jobs_tx, jobs_rx) = flume::bounded::<Job>(worker_count * 2);
         let (done_tx, done_rx) = flume::unbounded::<Done>();
-        for _ in 0..workers.max(1) {
+        let wanted_tiles = Arc::new(RwLock::new(HashSet::new()));
+        for _ in 0..worker_count {
             let rx = jobs_rx.clone();
             let tx = done_tx.clone();
             let engine = Arc::clone(&engine);
             let source = source.clone();
+            let wanted_tiles = Arc::clone(&wanted_tiles);
             std::thread::Builder::new()
                 .name("pdfium-tile".into())
-                .spawn(move || worker_loop(engine, source, rx, tx))
+                .spawn(move || worker_loop(engine, source, rx, tx, wanted_tiles))
                 .expect("spawn render worker");
         }
-        Self { jobs_tx, done_rx }
+        Self {
+            jobs_tx,
+            done_rx,
+            wanted_tiles,
+        }
     }
 
-    pub fn submit(&self, job: Job) {
-        let _ = self.jobs_tx.send(job);
+    pub fn submit(&self, job: Job) -> bool {
+        self.jobs_tx.try_send(job).is_ok()
+    }
+
+    pub fn set_wanted_tiles(&self, tiles: HashSet<TileKey>) {
+        *self.wanted_tiles.write() = tiles;
     }
 }
 
@@ -58,6 +72,7 @@ fn worker_loop(
     source: Source,
     jobs: flume::Receiver<Job>,
     done: flume::Sender<Done>,
+    wanted_tiles: Arc<RwLock<HashSet<TileKey>>>,
 ) {
     // One document per worker for the life of the pool: pdfium renders pages
     // on demand, so an idle handle costs almost nothing.
@@ -87,6 +102,9 @@ fn worker_loop(
                 page_w,
                 page_h,
             } => {
+                if !wanted_tiles.read().contains(&key) {
+                    continue;
+                }
                 let out = render_tile(&doc, key, page_w, page_h);
                 match out {
                     Ok(tile) => {
@@ -169,13 +187,15 @@ mod tests {
             Source::File(PathBuf::from("/nonexistent/whatever.pdf")),
             1,
         );
+        let key = TileKey {
+            page: 0,
+            tx: 0,
+            ty: 0,
+            scale_step: 4,
+        };
+        pool.set_wanted_tiles([key].into_iter().collect());
         pool.submit(Job::Render {
-            key: TileKey {
-                page: 0,
-                tx: 0,
-                ty: 0,
-                scale_step: 4,
-            },
+            key,
             page_w: 512,
             page_h: 512,
         });

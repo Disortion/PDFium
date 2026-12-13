@@ -289,6 +289,13 @@ mod tests {
     }
 
     #[test]
+    fn viewport_can_select_tiles_without_enumerating_full_page() {
+        let g = PageTileGrid::new(0, 100_000.0, 100_000.0, 1.0);
+        let visible = g.tiles_in(0, 0, TILE - 1, TILE - 1);
+        assert_eq!(visible, vec![dummy_key(0, 0, 0, g.scale_step)]);
+    }
+
+    #[test]
     fn cache_evicts_over_budget() {
         let cache = TileCache::new(1024 * 1024); // 1 MiB
         let mut expected = HashSet::new();
