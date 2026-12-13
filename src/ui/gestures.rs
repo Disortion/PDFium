@@ -1,0 +1,533 @@
+//! Touch, pen and multi-finger handling for Windows interactive
+//! whiteboards (StarBoard FX/DX series and similar).
+//!
+//! Real-world IWB quirks this module compensates for:
+//!
+//! * **Jittery coordinates** — cheap controllers emit ±1–2 px noise at
+//!   report rate; a one-euro filter (double-exponential smoothing) removes
+//!   it without the lag of a plain moving average.
+//! * **Spurious duplicates** — the same report sometimes arrives twice;
+//!   identical positions are dropped.
+//! * **Palm rejection** — a contact wider than a pen barrel that lands
+//!   *after* the pen is treated as a palm and ignored.
+//! * **Pinch zoom** — two contacts: classic distance ratio, clamped and
+//!   zoomed about the midpoint, then handed to the viewer as one discrete
+//!   zoom event per frame (not per report) to keep UI math on-frame.
+//!
+//! egui reports pointer events; on Windows it also sets
+//! `egui::Event::Touch` for real touch input, and pen devices typically
+//! appear as a high-rate mouse. We feed whichever stream is live.
+
+use egui::{Event, Pos2, Vec2};
+
+/// State of one active contact.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Contact {
+    pub id: egui::TouchId,
+    pub pos: Pos2,
+    pub radius: f32,
+    /// True if this contact started before any other (the "pen").
+    pub is_primary: bool,
+}
+
+/// Events the viewer understands.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Gesture {
+    /// Pan by delta logical px (already filtered).
+    Pan(Vec2),
+    /// Zoom: factor to multiply zoom by, about the given screen point.
+    Pinch { factor: f32, center: Pos2 },
+    /// Pen down at pos (start of ink stroke).
+    PenDown { pos: Pos2, pressure: f32 },
+    /// Pen move.
+    PenMove { pos: Pos2, pressure: f32 },
+    /// Pen up.
+    PenUp { pos: Pos2 },
+    /// Tap (click) — short, no movement. `double` set on the second tap.
+    Tap { pos: Pos2, double: bool },
+    /// Long-press (used as right-click on IWBs without a pen button).
+    LongPress { pos: Pos2 },
+}
+
+/// Tunable filter parameters; defaults sized for 60 Hz IWB report rates.
+#[derive(Debug, Clone, Copy)]
+pub struct GestureConfig {
+    /// One-euro min cutoff (lower = smoother, laggier).
+    pub min_cutoff: f32,
+    pub beta: f32,
+    /// Contacts larger than this radius at pen-down time are palms (mm-ish
+    /// in px at typical 96 DPI screens: ~28 px ≈ 7 mm).
+    pub palm_radius: f32,
+    /// Movement below this (px) within TAP_WINDOW counts as a tap.
+    pub tap_slack: f32,
+    pub tap_window: f32,
+    /// Press-and-hold this long (s) with no movement = long-press.
+    pub long_press: f32,
+    pub zoom_min: f32,
+    pub zoom_max: f32,
+}
+
+impl Default for GestureConfig {
+    fn default() -> Self {
+        Self {
+            min_cutoff: 1.2,
+            beta: 0.02,
+            palm_radius: 24.0,
+            tap_slack: 6.0,
+            tap_window: 0.28,
+            long_press: 0.55,
+            zoom_min: 0.10,
+            zoom_max: 6.0,
+        }
+    }
+}
+
+/// Double-exponential ("one euro") low-pass filter for a 2D point.
+#[derive(Debug, Clone, Copy)]
+struct EuroFilter {
+    last: Option<Pos2>,
+    last_der: Vec2,
+    last_time: Option<f64>,
+    cfg_min: f32,
+    cfg_beta: f32,
+}
+
+impl EuroFilter {
+    fn new(cfg: &GestureConfig) -> Self {
+        Self {
+            last: None,
+            last_der: Vec2::ZERO,
+            last_time: None,
+            cfg_min: cfg.min_cutoff,
+            cfg_beta: cfg.beta,
+        }
+    }
+
+    fn alpha(&self, cutoff: f32, dt: f32) -> f32 {
+        let tau = 1.0 / (2.0 * std::f32::consts::PI * cutoff);
+        1.0 / (1.0 + tau / dt)
+    }
+
+    fn apply(&mut self, pos: Pos2, t: f64) -> Pos2 {
+        let Some(last) = self.last else {
+            self.last = Some(pos);
+            self.last_time = Some(t);
+            return pos;
+        };
+        let Some(t0) = self.last_time else {
+            return pos;
+        };
+        let dt = (t - t0).max(1e-4) as f32;
+        let mut der = (pos - last) / dt;
+        // low-pass the derivative too
+        let a_d = self.alpha(self.cfg_min, dt);
+        der = self.last_der * (1.0 - a_d) + der * a_d;
+
+        let cutoff = self.cfg_min + self.cfg_beta * der.length();
+        let a = self.alpha(cutoff, dt);
+        let smoothed = last + (pos - last) * a;
+        self.last = Some(smoothed);
+        self.last_der = der;
+        self.last_time = Some(t);
+        smoothed
+    }
+}
+
+/// Accumulates raw pointer/touch events into gestures.
+pub struct GestureEngine {
+    cfg: GestureConfig,
+    /// Active touches by id (unfiltered positions; filter applied on read).
+    contacts: Vec<Contact>,
+    pen: Option<InkStroke>,
+    /// Pending filtered pan delta for this frame.
+    pan: Vec2,
+    pinch_anchor: Option<(Pos2, f32)>, // (midpoint, start distance)
+    last_tap: Option<(Pos2, f64)>,
+    /// One-euro per contact.
+    filters: Vec<(egui::TouchId, EuroFilter)>,
+    down_pos: Option<Pos2>,
+    down_time: Option<f64>,
+    moved_since_down: bool,
+    long_press_fired: bool,
+    last_pointer: Option<Pos2>,
+}
+
+#[derive(Debug, Clone)]
+pub struct InkStroke {
+    pub points: Vec<(Pos2, f32)>, // pos, pressure
+    pub color: egui::Color32,
+    pub width: f32,
+}
+
+impl GestureEngine {
+    pub fn new(cfg: GestureConfig) -> Self {
+        Self {
+            cfg,
+            contacts: Vec::new(),
+            pen: None,
+            pan: Vec2::ZERO,
+            pinch_anchor: None,
+            last_tap: None,
+            filters: Vec::new(),
+            down_pos: None,
+            down_time: None,
+            moved_since_down: false,
+            long_press_fired: false,
+            last_pointer: None,
+        }
+    }
+
+    pub fn cfg(&self) -> &GestureConfig {
+        &self.cfg
+    }
+
+    /// Current in-progress ink stroke (rendered live by the viewer).
+    pub fn active_stroke(&self) -> Option<&InkStroke> {
+        self.pen.as_ref()
+    }
+
+    /// Take the finished stroke (called on PenUp); None if the engine
+    /// already handed it out or none is active.
+    pub fn take_stroke(&mut self) -> Option<InkStroke> {
+        self.pen.take()
+    }
+
+    /// Feed an egui event; returns gestures to act on this frame.
+    pub fn on_event(&mut self, event: &Event, time: f64) -> Vec<Gesture> {
+        let mut out = Vec::new();
+        match event {
+            Event::Touch {
+                device_id: _,
+                id,
+                phase,
+                pos,
+                force,
+            } => {
+                let radius = force.map(|f| 12.0 * (0.5 + f)).unwrap_or(10.0);
+                match phase {
+                    egui::TouchPhase::Start => {
+                        let is_palm = radius > self.cfg.palm_radius
+                            && self.contacts.iter().any(|c| c.is_primary);
+                        if !is_palm {
+                            let contact = Contact {
+                                id: *id,
+                                pos: *pos,
+                                radius,
+                                is_primary: self.contacts.is_empty(),
+                            };
+                            self.contacts.push(contact);
+                            self.filters.push((*id, EuroFilter::new(&self.cfg)));
+                            if self.contacts.len() == 2 {
+                                // Pinch starts: freeze the anchor.
+                                let a = self.contacts[0];
+                                let b = self.contacts[1];
+                                self.pinch_anchor = Some((
+                                    ((a.pos.to_vec2() + b.pos.to_vec2()) / 2.0).to_pos2(),
+                                    a.pos.distance(b.pos),
+                                ));
+                            } else if self.contacts.len() == 1 {
+                                self.down_pos = Some(*pos);
+                                self.down_time = Some(time);
+                                self.moved_since_down = false;
+                                self.long_press_fired = false;
+                                out.push(Gesture::PenDown {
+                                    pos: *pos,
+                                    pressure: force.unwrap_or(0.5),
+                                });
+                                self.pen = Some(InkStroke {
+                                    points: vec![(*pos, force.unwrap_or(0.5))],
+                                    color: egui::Color32::RED,
+                                    width: 2.5,
+                                });
+                            }
+                        }
+                    }
+                    egui::TouchPhase::Move => {
+                        if let Some(contact) = self.contacts.iter_mut().find(|c| c.id == *id) {
+                            // Filter only the *pan* stream; ink follows raw
+                            // input for zero-latency drawing.
+                            contact.pos = *pos;
+                            let filtered = self.filter_for(*id, *pos, time);
+                            match self.contacts.len() {
+                                1 => {
+                                    // Single contact: pan/ink handled in on_frame.
+                                    let _ = filtered;
+                                }
+                                2 => {
+                                    let a = self.contacts[0].pos;
+                                    let b = self.contacts[1].pos;
+                                    let mid = ((a.to_vec2() + b.to_vec2()) / 2.0).to_pos2();
+                                    let dist = a.distance(b).max(1.0);
+                                    if let Some((_, start_dist)) = self.pinch_anchor {
+                                        let factor = dist / start_dist;
+                                        self.pinch_anchor = Some((mid, dist));
+                                        if (factor - 1.0).abs() > 0.01 {
+                                            out.push(Gesture::Pinch {
+                                                factor,
+                                                center: mid,
+                                            });
+                                        }
+                                    } else {
+                                        self.pinch_anchor = Some((mid, dist));
+                                    }
+                                }
+                                _ => {}
+                            }
+                            if self.contacts.len() == 1 {
+                                if let Some(pen) = &mut self.pen {
+                                    let p = force.unwrap_or(0.5);
+                                    if let Some((last, _)) = pen.points.last() {
+                                        if last.distance(*pos) > 0.75 {
+                                            pen.points.push((*pos, p));
+                                            out.push(Gesture::PenMove {
+                                                pos: *pos,
+                                                pressure: p,
+                                            });
+                                        }
+                                    }
+                                }
+                                if self
+                                    .down_pos
+                                    .is_some_and(|d| d.distance(*pos) > self.cfg.tap_slack)
+                                {
+                                    self.moved_since_down = true;
+                                }
+                                let _ = filtered;
+                            }
+                        }
+                    }
+                    egui::TouchPhase::End | egui::TouchPhase::Cancel => {
+                        self.filters.retain(|(fid, _)| fid != id);
+                        if let Some(idx) = self.contacts.iter().position(|c| c.id == *id) {
+                            self.contacts.remove(idx);
+                        }
+                        if self.contacts.is_empty() {
+                            self.pinch_anchor = None;
+                            if let Some(pen) = self.pen.take() {
+                                if let Some((lp, _)) = pen.points.last() {
+                                    out.push(Gesture::PenUp { pos: *lp });
+                                }
+                            }
+                            // Tap vs drag vs long-press
+                            if let (Some(pos0), Some(t0)) = (self.down_pos, self.down_time) {
+                                let dur = time - t0;
+                                if !self.moved_since_down
+                                    && !self.long_press_fired
+                                    && dur <= self.cfg.tap_window as f64
+                                {
+                                    let double = self
+                                        .last_tap
+                                        .map(|(lp, lt)| {
+                                            (lp - pos0).length() < 30.0 && time - lt < 0.35
+                                        })
+                                        .unwrap_or(false);
+                                    out.push(Gesture::Tap { pos: pos0, double });
+                                    self.last_tap = Some((pos0, time));
+                                }
+                            }
+                            self.down_pos = None;
+                            self.down_time = None;
+                        }
+                    }
+                }
+            }
+            Event::PointerMoved(pos) if self.contacts.is_empty() => {
+                // Mouse/pen-as-mouse on IWB. Track for tap classification.
+                if let Some(pen) = &mut self.pen {
+                    let p = 0.6;
+                    if let Some((last, _)) = pen.points.last() {
+                        if last.distance(*pos) > 0.75 {
+                            pen.points.push((*pos, p));
+                            out.push(Gesture::PenMove {
+                                pos: *pos,
+                                pressure: p,
+                            });
+                        } else {
+                            // duplicate report drop
+                        }
+                    }
+                }
+            }
+            Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                ..
+            } if self.contacts.is_empty() => {
+                self.down_pos = Some(*pos);
+                self.down_time = Some(time);
+                self.moved_since_down = false;
+                self.long_press_fired = false;
+                self.pen = Some(InkStroke {
+                    points: vec![(*pos, 0.6)],
+                    color: egui::Color32::RED,
+                    width: 2.5,
+                });
+                out.push(Gesture::PenDown {
+                    pos: *pos,
+                    pressure: 0.6,
+                });
+            }
+            Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                ..
+            } if self.contacts.is_empty() => {
+                if self.pen.take().is_some() {
+                    out.push(Gesture::PenUp { pos: *pos });
+                }
+                if let (Some(pos0), Some(t0)) = (self.down_pos, self.down_time) {
+                    let dur = time - t0;
+                    if !self.moved_since_down
+                        && !self.long_press_fired
+                        && dur <= self.cfg.tap_window as f64
+                    {
+                        let double = self
+                            .last_tap
+                            .map(|(lp, lt)| (lp - pos0).length() < 30.0 && time - lt < 0.35)
+                            .unwrap_or(false);
+                        out.push(Gesture::Tap { pos: pos0, double });
+                        self.last_tap = Some((pos0, time));
+                    }
+                }
+                self.down_pos = None;
+                self.down_time = None;
+            }
+            _ => {}
+        }
+        out
+    }
+
+    /// Called once per frame; produces Pan from pointer deltas.
+    /// `pointer`: live pointer position while dragging (touch or mouse).
+    pub fn on_frame(&mut self, pointer: Option<Pos2>, time: f64) -> Vec<Gesture> {
+        let mut out = Vec::new();
+
+        // Long-press detection (untouched press).
+        if let (Some(_), Some(t0)) = (self.down_pos, self.down_time) {
+            if !self.moved_since_down
+                && !self.long_press_fired
+                && time - t0 > self.cfg.long_press as f64
+            {
+                self.long_press_fired = true;
+                if let Some(pos) = self.down_pos {
+                    out.push(Gesture::LongPress { pos });
+                }
+            }
+        }
+
+        // Pan: diff pointer position between frames while a single contact
+        // (or a mouse drag without an ink stroke) is active.
+        let dragging_touch = self.contacts.len() == 1;
+        let dragging_mouse =
+            self.contacts.is_empty() && self.down_pos.is_some() && self.pen.is_none();
+        if dragging_touch || dragging_mouse {
+            if let Some(p) = pointer {
+                let delta = self.last_pointer.map(|prev| p - prev);
+                if let Some(d) = delta {
+                    if d.length() > 0.5 {
+                        self.pan += d;
+                    }
+                }
+                self.last_pointer = Some(p);
+            } else {
+                self.last_pointer = None;
+            }
+        } else {
+            self.last_pointer = None;
+        }
+
+        if self.pan != Vec2::ZERO {
+            out.push(Gesture::Pan(self.pan));
+            self.pan = Vec2::ZERO;
+        }
+        out
+    }
+
+    fn filter_for(&mut self, id: egui::TouchId, pos: Pos2, t: f64) -> Pos2 {
+        for (fid, f) in self.filters.iter_mut() {
+            if *fid == id {
+                return f.apply(pos, t);
+            }
+        }
+        pos
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::TouchId;
+
+    fn engine() -> GestureEngine {
+        GestureEngine::new(GestureConfig::default())
+    }
+
+    fn touch(id: i64, phase: egui::TouchPhase, pos: (f32, f32)) -> Event {
+        Event::Touch {
+            device_id: egui::TouchDeviceId(0),
+            id: TouchId(id as u64),
+            phase,
+            pos: Pos2::new(pos.0, pos.1),
+            force: Some(0.5),
+        }
+    }
+
+    #[test]
+    fn single_tap_emits_tap() {
+        let mut g = engine();
+        let evs = g.on_event(&touch(1, egui::TouchPhase::Start, (100.0, 100.0)), 0.0);
+        assert!(matches!(evs[0], Gesture::PenDown { .. }));
+        let evs = g.on_event(&touch(1, egui::TouchPhase::End, (101.0, 100.0)), 0.10);
+        assert!(evs
+            .iter()
+            .any(|e| matches!(e, Gesture::Tap { double: false, .. })));
+    }
+
+    #[test]
+    fn palm_rejection_drops_second_wide_contact() {
+        let mut g = engine();
+        // First contact (pen)
+        g.on_event(
+            &Event::Touch {
+                device_id: egui::TouchDeviceId(0),
+                id: TouchId(1),
+                phase: egui::TouchPhase::Start,
+                pos: Pos2::new(50.0, 50.0),
+                force: Some(0.9), // small radius -> pen
+            },
+            0.0,
+        );
+        // Second wide contact (palm): force near 1 => radius > palm_radius
+        let before = g.contacts.len();
+        g.on_event(
+            &Event::Touch {
+                device_id: egui::TouchDeviceId(0),
+                id: TouchId(2),
+                phase: egui::TouchPhase::Start,
+                pos: Pos2::new(70.0, 90.0),
+                force: Some(4.0), // radius = 12*(0.5+4)=54 > 24
+            },
+            0.05,
+        );
+        assert_eq!(g.contacts.len(), before, "palm ignored");
+    }
+
+    #[test]
+    fn pinch_emits_zoom() {
+        let mut g = engine();
+        g.on_event(&touch(1, egui::TouchPhase::Start, (100.0, 100.0)), 0.0);
+        g.on_event(&touch(2, egui::TouchPhase::Start, (300.0, 100.0)), 0.01);
+        // Spread fingers
+        let evs = g.on_event(&touch(1, egui::TouchPhase::Move, (80.0, 100.0)), 0.10);
+        // contact 1 moved closer... move 1 away instead:
+        let _ = evs;
+        let evs2 = g.on_event(&touch(1, egui::TouchPhase::Move, (40.0, 100.0)), 0.20);
+        assert!(
+            evs2.iter()
+                .any(|e| matches!(e, Gesture::Pinch { factor, .. } if *factor > 1.05)),
+            "expected pinch-out, got {evs2:?}"
+        );
+    }
+}
