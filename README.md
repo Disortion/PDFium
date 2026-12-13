@@ -1,0 +1,161 @@
+# PDFium
+
+A fast, lightweight PDF viewer for Windows — an Edge-inspired reading UI,
+written in Rust, tuned for interactive whiteboards (StarBoard & friends) and
+full Arabic/RTL documents. **No administrator rights needed to install or
+run.**
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│ 📂  ◀  ▸ [ 3 / 42 ]  − 100% ＋  ⛶fit ⛶page  ✎clear  🔍  🌙  ⎙ │
+├────────────┬─────────────────────────────────────────────────┤
+│  results   │                                                 │
+│  ────────  │              page canvas (tiles)                 │
+│  p1 · كتاب  │                                                 │
+│  p2 · كتاب  │                                                 │
+└────────────┴─────────────────────────────────────────────────┘
+```
+
+## Why
+
+Classroom and meeting-room machines are locked down: no admin, shared
+accounts, sometimes aging hardware. Most PDF viewers are either heavyweight
+(Edge/Adobe with services and updaters) or awkward with touch. PDFium is a
+single small executable that opens instantly, renders smoothly on integrated
+whiteboard GPUs, supports multi-touch and pen annotation natively, and
+displays Arabic documents — including search inside them — correctly.
+
+## Features
+
+- **Edge-style interface** — flat toolbar, dark/light themes, page box,
+  zoom controls, side panel. Familiar to anyone who has used Edge's
+  built-in reader, at a fraction of the memory.
+- **Smooth tiled rendering** — pages render as GPU texture tiles on worker
+  threads with an LRU cache, so panning and pinch-zoom (10%–600%) never
+  block the UI, even on weak integrated GPUs (OpenGL/glow renderer).
+- **Touch first** — pinch-to-zoom, two-finger pan with one-euro filtering,
+  palm rejection, long-press, double-tap. All targets sized for fingers
+  (48px+). Tested with StarBoard interactive whiteboards.
+- **Pen / ink** — pressure-sensitive annotation over the page, with clear
+  button. StarBoard pens just work (Windows pointer events).
+- **Arabic & RTL** — embedded Noto Sans Arabic for UI text, BiDi-aware
+  search that matches words written with or without harakat/diacritics and
+  tatweel, presentation forms, and both logical- and visual-order PDF text
+  layers; results snippets render joined correctly.
+- **No admin, ever** — per-user MSI, per-user setup EXE, or a portable
+  ZIP you can run from a USB stick. All settings live in your user
+  profile.
+
+Keyboard: `Ctrl+O` open · `Ctrl+Plus/−` zoom · `PgUp/PgDn` pages ·
+`Ctrl+F` search · `Esc` close search.
+
+## Install
+
+Grab the latest artifacts from
+[Releases](https://github.com/Disortion/PDFium/releases):
+
+| File | What it is |
+| --- | --- |
+| `PDFium-Setup-vX.Y.Z.exe` | **Recommended (Windows).** Inno Setup installer — per-user, no admin prompt. |
+| `PDFium-X.Y.Z-x64.msi` | Silent/scriptable per-user MSI for IT-managed rollouts (`msiexec /i ...` — no UI by design). |
+| `PDFium-X.Y.Z-win-x64-portable.zip` | Unzip anywhere (USB stick included) and run `pdfium-viewer.exe`. |
+| `PDFium-X.Y.Z-android-aarch64-release.apk` | Android arm64 phone/tablet/IWB-panel build. Register for `application/pdf` intents — "Open with → PDFium" from Drive, Chrome, file managers. |
+
+The Windows bundles include the PDFium rendering library (`pdfium.dll`)
+and full license texts; the APK ships `libpdfium.so` the same way.
+
+## Build from source
+
+Requires [Rust](https://rustup.rs) (1.82+). On first build the required
+binary assets (Arabic fonts, icons) are fetched automatically; Python 3
+must be on PATH.
+
+```bash
+# 1. get the pdfium shared library for your platform (one-time)
+python3 scripts/setup_vendor.py          # or: ... win
+
+# 2. build & run
+cargo run --release -- path/to/file.pdf
+```
+
+The assets can also be fetched manually:
+
+```bash
+python3 scripts/fetch_assets.py          # fonts + icons
+python3 scripts/fetch_assets.py --fixture # + integration-test PDF
+python3 scripts/setup_vendor.py --all    # pdfium for win & linux
+```
+
+Run the test suite (integration tests need the fixture and the Linux
+pdfium library):
+
+```bash
+python3 scripts/fetch_assets.py --fixture
+python3 scripts/setup_vendor.py
+cargo test
+```
+
+### Layout
+
+```
+src/
+  app.rs         the egui app (shared by every platform)
+  main.rs        desktop entry point
+  platform_android.rs  android_main + JNI glue (Android only)
+  core/      document model, tile renderer (workers + LRU), layout, pdfium loader
+  search/    text extraction, BiDi/Arabic-aware matching
+  text/      normalization, presentation-form folding, BiDi helpers
+  ui/        toolbar, viewer canvas, gestures, sidebar, theme, fonts
+android/    AndroidManifest + launcher mipmaps
+installer/   WiX (MSI) + Inno Setup definitions
+scripts/     asset/vendor fetch, icon & fixture generation, APK packaging, version checks
+.github/     CI + release workflows (Windows, Linux, Android)
+```
+
+Architecture notes: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) ·
+Android guide: [docs/ANDROID.md](docs/ANDROID.md) ·
+Touch/StarBoard guide: [docs/TOUCH.md](docs/TOUCH.md)
+
+### Building for Android
+
+Same crate, no Java: the app is one `cdylib` (`libpdfium_viewer.so`) driven
+by the framework's `NativeActivity`. With the Android SDK + NDK installed:
+
+```bash
+rustup target add aarch64-linux-android
+python3 scripts/setup_vendor.py android-arm64
+python3 scripts/fetch_assets.py
+python3 scripts/make_apk.py     # -> dist/PDFium-*-android-aarch64-release.apk
+```
+
+Full details and design notes: [docs/ANDROID.md](docs/ANDROID.md).
+
+## How Arabic search works
+
+PDF text layers store Arabic in two different ways depending on the
+producer: *logical* order (reading order) or *visual* order (pre-shaped,
+laid out left-to-right). PDFium extracts whichever the file contains. The
+matcher therefore normalizes both sides (strips harakat and tatweel, folds
+presentation forms like ﺏ → ب, case-folds) and, for purely-RTL queries,
+searches both the needle and its reversal — so typing `كتاب` finds `كِتاب`
+and `بياتك`-order files alike. Match spans map back to per-character boxes
+for on-page highlights that respect the right-to-left reading.
+
+## Performance notes
+
+- Tile-based rendering: only visible tiles rasterize, at device-pixel
+  resolution, on a worker pool; results land in an LRU keyed by
+  (page, x, y, scale-step) with scale snapping to avoid re-render churn.
+- `lto = "fat"`, single codegen unit, symbol stripping — the release exe
+  is small and fast to start.
+- The PDFium engine (Chrome's PDF stack) is loaded as a shared library at
+  runtime, next to the executable — no services, no background agents.
+
+## Credits & licenses
+
+- Application: Apache-2.0 (this repository).
+- [PDFium](https://pdfium.googlesource.com/pdfium/) engine —
+  Apache-2.0/BSD, prebuilt binaries courtesy of
+  [bblanchon/pdfium-binaries](https://github.com/bblanchon/pdfium-binaries).
+- [Noto Sans Arabic](https://github.com/notofonts/arabic) — SIL OFL 1.1.
+- UI by [egui](https://github.com/emilk/egui) (Apache-2.0/MIT).
