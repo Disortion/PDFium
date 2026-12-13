@@ -104,13 +104,28 @@ jobs:
           # the scan ("code is missing" -> "App not installed as package
           # appears to be invalid"). Check the LINKED manifest — that is
           # what actually ships, not the source file.
-          BT=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          # Decode the linked manifest to plain text XML (apkanalyzer)
+          # instead of grepping aapt2's xmltree byte-dump: that format
+          # drifts between build-tools versions and failed this gate on
+          # v1.0.1 even though the manifest was correct. Print the decode
+          # either way so any future failure is diagnosable from the log.
           if unzip -l "$APK" | grep -q 'classes\.dex'; then
             echo "unexpected classes.dex in a pure-native APK"; exit 1
           fi
-          "${BT}aapt2" dump xmltree "$APK" --file AndroidManifest.xml \
-            | grep -Eq 'hasCode\(0x0101000c\)=\(type 0x12\)0x0' \
-            || { echo 'manifest must set android:hasCode="false"'; exit 1; }
+          APKANALYZER="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
+          if [ -x "$APKANALYZER" ]; then
+            "$APKANALYZER" manifest print "$APK" | tee "$RUNNER_TEMP/manifest.txt"
+            grep -Fq 'android:hasCode="false"' "$RUNNER_TEMP/manifest.txt" \
+              || { echo 'manifest must set android:hasCode="false"'; exit 1; }
+          else
+            BT=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+            "${BT}aapt2" dump xmltree "$APK" --file AndroidManifest.xml \
+              | tee "$RUNNER_TEMP/manifest.txt"
+            grep 'android:hasCode' "$RUNNER_TEMP/manifest.txt" \
+              | grep -Eq '\)0x0($|[^0-9a-f])' \
+              || { echo 'manifest must set android:hasCode="false"'; exit 1; }
+          fi
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
           "${BT}zipalign" -c 4 "$APK" || { echo "APK failed zipalign check"; exit 1; }
           echo "install invariants OK (hasCode=false, no dex, aligned)"
 
