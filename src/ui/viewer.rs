@@ -9,7 +9,7 @@
 //!    feel continuous instead of flashing white.
 //! 3. Ink strokes draw last, above page content.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use egui::{Color32, Pos2, Rect, Response, Sense, Vec2};
@@ -18,8 +18,13 @@ use crate::core::layout::{LaidOutPage, PageLayout};
 use crate::core::render::{RenderPool, Source};
 use crate::core::tile::{self, Done, Job, RenderedTile, TileCache, TileKey};
 use crate::search::SearchHit;
-use crate::ui::gestures::{Gesture, GestureEngine};
+use crate::ui::gestures::{Gesture, GestureEngine, InkStroke};
+use crate::ui::ink::{InkStyle, Tool};
 use crate::ui::theme::Theme;
+
+/// GPU textures for tiles. The handle must stay alive for as long as the tile
+/// is drawn: dropping it frees the texture (tiles then vanish after a frame).
+type TextureCache = HashMap<TileKey, (Arc<Vec<u8>>, egui::TextureHandle)>;
 
 /// Zoom shown in the toolbar.
 pub const FIT_WIDTH_LABEL: &str = "Fit width";
@@ -37,8 +42,19 @@ pub struct Viewer {
     /// Pending zoom from an in-flight pinch, applied smoothly.
     zoom_display: f32,
     pub theme_mode: crate::ui::theme::Mode,
-    pub ink: Vec<crate::ui::gestures::InkStroke>,
+    /// Finished strokes, in document space.
+    pub ink: Vec<InkStroke>,
     pub show_ink: bool,
+    /// Active tool, colour and size.
+    pub style: InkStyle,
+    /// Stroke being drawn right now.
+    live: Option<InkStroke>,
+    last_erase: Option<Pos2>,
+    /// Horizontal pan in screen px (only non-zero when wider than the view).
+    scroll_x: f32,
+    canvas_w: f32,
+    canvas_h: f32,
+    textures: TextureCache,
     /// Highlight boxes for the active search hit (page -> boxes in pt).
     pub active_hit: Option<SearchHit>,
     pub hit_boxes: Vec<(f32, f32, f32, f32)>,
@@ -63,6 +79,13 @@ impl Viewer {
             theme_mode: crate::ui::theme::Mode::Light,
             ink: Vec::new(),
             show_ink: true,
+            style: InkStyle::default(),
+            live: None,
+            last_erase: None,
+            scroll_x: 0.0,
+            canvas_w: 0.0,
+            canvas_h: 0.0,
+            textures: HashMap::new(),
             active_hit: None,
             hit_boxes: Vec::new(),
             gestures: GestureEngine::new(Default::default()),
@@ -79,8 +102,11 @@ impl Viewer {
         workers: usize,
     ) {
         self.cache.clear();
+        self.textures.clear();
         self.inflight.clear();
         self.ink.clear();
+        self.live = None;
+        self.scroll_x = 0.0;
         self.active_hit = None;
         self.hit_boxes.clear();
         self.scroll_top = 0.0;
@@ -116,7 +142,9 @@ impl Viewer {
         self.pool = None;
         self.doc = None;
         self.cache.clear();
+        self.textures.clear();
         self.ink.clear();
+        self.live = None;
     }
 
     pub fn page_count(&self) -> usize {
@@ -137,11 +165,15 @@ impl Viewer {
         if new_zoom == self.zoom {
             return;
         }
-        // Keep the document point under `center` fixed.
-        let before = self.screen_to_doc(center, canvas);
+        // Keep the document point under `center` fixed. Snap the displayed
+        // zoom too: anchoring against a zoom that is still easing toward
+        // the target would cancel itself out.
+        let (bx, by) = self.screen_to_doc(center, canvas);
         self.zoom = new_zoom;
-        let after = self.screen_to_doc(center, canvas);
-        self.scroll_top += before.1 - after.1;
+        self.zoom_display = new_zoom;
+        self.scroll_top = by - (center.y - canvas.top()) / new_zoom;
+        let spare = (canvas.width() - self.layout.content_width * new_zoom).max(0.0) / 2.0;
+        self.scroll_x = canvas.left() + spare + bx * new_zoom - center.x;
         self.clamp_scroll();
     }
 
@@ -154,6 +186,7 @@ impl Viewer {
         // delta in screen px -> doc px, inverted (drag down = move view up).
         self.scroll_target = None;
         self.scroll_top -= delta.y / self.zoom_display;
+        self.scroll_x -= delta.x;
         self.clamp_scroll();
         self.velocity = -delta.y / self.zoom_display;
     }
@@ -167,17 +200,28 @@ impl Viewer {
     }
 
     fn clamp_scroll(&mut self) {
-        self.scroll_top = self.scroll_top.max(0.0);
-        if let Some(doc) = &self.doc {
-            let max = (self.layout.content_height * self.zoom_display - 200.0).max(0.0);
-            self.scroll_top = self.scroll_top.min(max);
-            let _ = doc;
-        }
+        // scroll_top is in document units, so the limit must be too.
+        let view_h = if self.canvas_h > 0.0 {
+            self.canvas_h
+        } else {
+            600.0
+        };
+        let max_y = (self.layout.content_height - view_h / self.zoom_display + 24.0).max(0.0);
+        self.scroll_top = self.scroll_top.clamp(0.0, max_y);
+        let max_x = (self.layout.content_width * self.zoom_display - self.canvas_w).max(0.0);
+        self.scroll_x = self.scroll_x.clamp(0.0, max_x);
+    }
+
+    /// Screen x of document x = 0: page centring plus horizontal pan.
+    fn origin_x(&self, canvas: Rect) -> f32 {
+        let content_w = self.layout.content_width * self.zoom_display;
+        let spare = (canvas.width() - content_w).max(0.0) / 2.0;
+        canvas.left() + spare - self.scroll_x
     }
 
     /// Screen (canvas) point -> document space.
     pub fn screen_to_doc(&self, p: Pos2, canvas: Rect) -> (f32, f32) {
-        let x = (p.x - canvas.left()) / self.zoom_display;
+        let x = (p.x - self.origin_x(canvas)) / self.zoom_display;
         let y = self.scroll_top + (p.y - canvas.top()) / self.zoom_display;
         (x, y)
     }
@@ -185,15 +229,13 @@ impl Viewer {
     /// Document point -> screen.
     pub fn doc_to_screen(&self, x: f32, y: f32, canvas: Rect) -> Pos2 {
         Pos2::new(
-            canvas.left() + x * self.zoom_display,
+            self.origin_x(canvas) + x * self.zoom_display,
             canvas.top() + (y - self.scroll_top) * self.zoom_display,
         )
     }
 
     pub fn page_screen_rect(&self, page: &LaidOutPage, canvas: Rect) -> Rect {
-        let content_w = self.layout.content_width * self.zoom_display;
-        let spare = (canvas.width() - content_w).max(0.0) / 2.0;
-        let left = canvas.left() + spare;
+        let left = self.origin_x(canvas);
         let top = canvas.top() + (page.top - self.scroll_top) * self.zoom_display;
         Rect::from_min_size(
             Pos2::new(left, top),
@@ -214,6 +256,8 @@ impl Viewer {
     /// handled internally).
     pub fn ui(&mut self, ui: &mut egui::Ui, theme: &Theme) {
         let canvas = ui.available_rect_before_wrap();
+        self.canvas_w = canvas.width();
+        self.canvas_h = canvas.height();
         // Canvas background
         ui.painter().rect_filled(canvas, 0.0, theme.canvas_bg);
 
@@ -221,7 +265,7 @@ impl Viewer {
             centered_hint(
                 ui,
                 canvas,
-                "Open a PDF to begin — drag & drop or Ctrl+O",
+                "Open a PDF to begin — tap the folder button (Ctrl+O)",
                 theme,
             );
             return;
@@ -268,6 +312,8 @@ impl Viewer {
         let view_h_doc = canvas.height() / self.zoom_display;
         let (vy0, vy1) = (self.scroll_top - 40.0, self.scroll_top + view_h_doc + 40.0);
 
+        let ctx = ui.ctx().clone();
+        let render_zoom = (self.zoom_display * ctx.pixels_per_point()).min(4.0);
         let mut to_schedule: Vec<Job> = Vec::new();
         for page in &self.layout.pages {
             if page.top > vy1 || page.top + page.height < vy0 {
@@ -279,46 +325,55 @@ impl Viewer {
                 .rect_filled(rect.expand(1.0), 2.0, theme.page_shadow);
             ui.painter().rect_filled(rect, 2.0, theme.paper);
 
-            // Tiles for this page at the current zoom.
+            // Tiles for this page. Resolution follows the screen's pixel
+            // density (capped) so text is sharp on phones; on-screen
+            // geometry is in points either way (see `tile_screen_rect`).
             let pi = &doc.pages[page.index];
-            let grid = tile::PageTileGrid::new(
-                page.index as u32,
-                pi.width_pt,
-                pi.height_pt,
-                self.zoom_display,
-            );
+            let grid =
+                tile::PageTileGrid::new(page.index as u32, pi.width_pt, pi.height_pt, render_zoom);
             for key in grid.all_tiles() {
-                let (ox, oy) = key.origin();
-                let t_rect = Rect::from_min_size(
-                    Pos2::new(
-                        rect.left() + ox * self.zoom_display / grid.scale,
-                        rect.top() + oy * self.zoom_display / grid.scale,
-                    ),
-                    Vec2::new(
-                        tile::TILE as f32 * self.zoom_display / grid.scale,
-                        tile::TILE as f32 * self.zoom_display / grid.scale,
-                    ),
-                );
+                let t_rect = tile_screen_rect(&grid, &key, rect.min, self.zoom_display);
                 if !t_rect.intersects(canvas) {
                     continue;
                 }
                 match self.cache.get(&key) {
-                    Some(t) => paint_tile(ui, &t, t_rect),
+                    Some(t) => {
+                        let id = tile_texture(&mut self.textures, &ctx, &t);
+                        paint_tile(ui, id, t_rect);
+                    }
                     None => {
-                        // Fallback: coarser cached step upscaled.
-                        let mut fallback = None;
+                        // Placeholder: cached coarser tiles that cover this
+                        // area, each drawn at its own (different) rect.
+                        let (ox, oy) = key.origin();
                         for step in (0..key.scale_step).rev() {
-                            let fk = TileKey {
-                                scale_step: step,
-                                ..key
-                            };
-                            if let Some(ft) = self.cache.get(&fk) {
-                                fallback = Some(ft);
+                            let g0 = tile::PageTileGrid::new(
+                                page.index as u32,
+                                pi.width_pt,
+                                pi.height_pt,
+                                tile::ladder_scale(step),
+                            );
+                            let f = g0.scale / grid.scale;
+                            let x0 = (ox * f) as u32;
+                            let y0 = (oy * f) as u32;
+                            let x1 = (((ox + tile::TILE as f32) * f) as u32)
+                                .saturating_sub(1)
+                                .max(x0);
+                            let y1 = (((oy + tile::TILE as f32) * f) as u32)
+                                .saturating_sub(1)
+                                .max(y0);
+                            let mut found = false;
+                            for fk in g0.tiles_in(x0, y0, x1, y1) {
+                                if let Some(ft) = self.cache.get(&fk) {
+                                    let fr =
+                                        tile_screen_rect(&g0, &fk, rect.min, self.zoom_display);
+                                    let id = tile_texture(&mut self.textures, &ctx, &ft);
+                                    paint_tile(ui, id, fr);
+                                    found = true;
+                                }
+                            }
+                            if found {
                                 break;
                             }
-                        }
-                        if let Some(ft) = fallback {
-                            paint_tile(ui, &ft, t_rect);
                         }
                         if !self.inflight.contains(&key) {
                             self.inflight.insert(key);
@@ -353,6 +408,9 @@ impl Viewer {
             }
         }
 
+        // Drop textures of tiles the cache has evicted.
+        self.textures.retain(|k, _| self.cache.get(k).is_some());
+
         // Submit after painting so first frame shows placeholders immediately.
         if let Some(pool) = &self.pool {
             for job in to_schedule {
@@ -360,34 +418,21 @@ impl Viewer {
             }
         }
 
-        // ---- Ink layer ----
+        // ---- Ink layer (document space -> screen, clipped to the canvas) ----
         if self.show_ink {
-            for stroke in &self.ink {
-                if stroke.points.is_empty() {
-                    continue;
-                }
-                let pts: Vec<Pos2> = stroke.points.iter().map(|(p, _)| *p).collect();
-                let widths: Vec<f32> = stroke
+            let painter = ui.painter_at(canvas);
+            for stroke in self.ink.iter().chain(self.live.iter()) {
+                let pts: Vec<Pos2> = stroke
                     .points
                     .iter()
-                    .map(|(_, pr)| stroke.width * (0.6 + *pr))
+                    .map(|(p, _)| self.doc_to_screen(p.x, p.y, canvas))
                     .collect();
-                let color = stroke.color;
-                for i in 0..pts.len().saturating_sub(1) {
-                    ui.painter().line_segment(
-                        [pts[i], pts[i + 1]],
-                        egui::Stroke::new(widths[i].max(1.0), color),
-                    );
-                }
-            }
-            if let Some(active) = self.gestures.active_stroke() {
-                let pts: Vec<Pos2> = active.points.iter().map(|(p, _)| *p).collect();
-                for i in 0..pts.len().saturating_sub(1) {
-                    ui.painter().line_segment(
-                        [pts[i], pts[i + 1]],
-                        egui::Stroke::new(active.width, active.color),
-                    );
-                }
+                paint_stroke(
+                    &painter,
+                    &pts,
+                    stroke.color,
+                    stroke.width * self.zoom_display,
+                );
             }
         }
 
@@ -396,9 +441,14 @@ impl Viewer {
         let time = ui.input(|i| i.time);
         let pointer = ui.input(|i| i.pointer.hover_pos());
 
-        // Touch events -> gesture engine
+        // Touch events -> gesture engine. A press only counts if it starts
+        // on the canvas, so taps on the toolbars never leave ink behind.
+        self.gestures.set_drawing(self.style.tool.draws());
         let events: Vec<egui::Event> = ui.input(|i| i.events.clone());
         for ev in &events {
+            if !event_in_canvas(ev, canvas) {
+                continue;
+            }
             for g in self.gestures.on_event(ev, time) {
                 self.apply_gesture(g, &response, canvas);
             }
@@ -421,10 +471,14 @@ impl Viewer {
                 self.clamp_scroll();
             }
         }
+        if scroll.x.abs() > 0.5 && !ui.input(|i| i.modifiers.ctrl) {
+            self.scroll_x -= scroll.x;
+            self.clamp_scroll();
+        }
         let _ = &doc;
     }
 
-    fn apply_gesture(&mut self, g: Gesture, response: &Response, canvas: Rect) {
+    fn apply_gesture(&mut self, g: Gesture, _response: &Response, canvas: Rect) {
         match g {
             Gesture::Pan(d) => {
                 self.scroll_by(d);
@@ -432,31 +486,74 @@ impl Viewer {
             Gesture::Pinch { factor, center } => {
                 self.zoom_about(factor, center, canvas);
             }
-            Gesture::PenDown { .. } | Gesture::PenMove { .. } => {
-                // Ink points are captured inside the gesture engine; we only
-                // need to ensure ink drawing is visible.
-                self.show_ink = true;
+            Gesture::PenDown { pos, pressure } => self.begin_stroke(pos, pressure, canvas),
+            Gesture::PenMove { pos, pressure } => self.extend_stroke(pos, pressure, canvas),
+            Gesture::PenUp { .. } => self.end_stroke(),
+            Gesture::PenCancel => {
+                self.live = None;
+                self.last_erase = None;
             }
-            Gesture::PenUp { .. } => {
-                // Commit the stroke.
-                if let Some(stroke) = self.gestures.take_stroke() {
-                    if stroke.points.len() >= 2 {
-                        self.ink.push(stroke);
-                    }
-                }
-                let _ = response;
+            Gesture::Tap { .. } | Gesture::LongPress { .. } => {}
+        }
+    }
+
+    fn doc_point(&self, pos: Pos2, canvas: Rect) -> Pos2 {
+        let (x, y) = self.screen_to_doc(pos, canvas);
+        Pos2::new(x, y)
+    }
+
+    fn begin_stroke(&mut self, pos: Pos2, pressure: f32, canvas: Rect) {
+        let p = self.doc_point(pos, canvas);
+        self.show_ink = true;
+        if self.style.tool == Tool::Eraser {
+            self.last_erase = Some(p);
+            self.erase_between(p, p);
+        } else {
+            self.live = Some(InkStroke {
+                points: vec![(p, pressure)],
+                color: self.style.stroke_color(),
+                width: self.style.width(),
+            });
+        }
+    }
+
+    fn extend_stroke(&mut self, pos: Pos2, pressure: f32, canvas: Rect) {
+        let p = self.doc_point(pos, canvas);
+        if self.style.tool == Tool::Eraser {
+            let from = self.last_erase.unwrap_or(p);
+            self.erase_between(from, p);
+            self.last_erase = Some(p);
+        } else if let Some(s) = &mut self.live {
+            s.points.push((p, pressure));
+        }
+    }
+
+    fn end_stroke(&mut self) {
+        self.last_erase = None;
+        if let Some(s) = self.live.take() {
+            if !s.points.is_empty() {
+                self.ink.push(s);
             }
-            Gesture::Tap { pos, double } => {
-                let _ = (pos, double);
-            }
-            Gesture::LongPress { pos } => {
-                let _ = pos;
-            }
+        }
+    }
+
+    /// Remove every stroke the eraser disc touches while moving a -> b.
+    fn erase_between(&mut self, a: Pos2, b: Pos2) {
+        let r = self.style.width();
+        let steps = ((a.distance(b) / (r * 0.5)).ceil() as usize).max(1);
+        for i in 0..=steps {
+            let c = a + (b - a) * (i as f32 / steps as f32);
+            self.ink.retain(|s| !stroke_hit(s, c, r));
         }
     }
 
     pub fn clear_ink(&mut self) {
         self.ink.clear();
+        self.live = None;
+    }
+
+    pub fn undo_ink(&mut self) {
+        self.ink.pop();
     }
 
     pub fn set_hit(&mut self, hit: Option<SearchHit>, boxes: Vec<(f32, f32, f32, f32)>) {
@@ -465,42 +562,113 @@ impl Viewer {
     }
 }
 
-fn paint_tile(ui: &mut egui::Ui, t: &RenderedTile, screen_rect: Rect) {
-    let ctx = ui.ctx().clone();
-    // Identity: a name unique per tile; egui caches by name, and we replace
-    // the image whenever the underlying Arc changes (cache re-render).
+/// On-screen rect (points) of one tile. Edge tiles are smaller than
+/// `TILE`, so the size comes from the page, not the nominal tile size.
+fn tile_screen_rect(grid: &tile::PageTileGrid, key: &TileKey, origin: Pos2, zoom: f32) -> Rect {
+    let (ox, oy) = key.origin();
+    let k = zoom / grid.scale;
+    let tw = (grid.w as f32 - ox).clamp(1.0, tile::TILE as f32);
+    let th = (grid.h as f32 - oy).clamp(1.0, tile::TILE as f32);
+    Rect::from_min_size(
+        Pos2::new(origin.x + ox * k, origin.y + oy * k),
+        Vec2::new(tw * k, th * k),
+    )
+}
+
+/// Upload (or reuse) the GPU texture for a tile. The handle is kept in
+/// `textures`; letting it drop would free the texture.
+fn tile_texture(
+    textures: &mut TextureCache,
+    ctx: &egui::Context,
+    t: &RenderedTile,
+) -> egui::TextureId {
+    if let Some((rgba, handle)) = textures.get(&t.key) {
+        if Arc::ptr_eq(rgba, &t.rgba) {
+            return handle.id();
+        }
+    }
+    let pixels: Vec<egui::Color32> = t
+        .rgba
+        .chunks_exact(4)
+        .map(|px| egui::Color32::from_rgba_unmultiplied(px[0], px[1], px[2], px[3]))
+        .collect();
+    let img = egui::ColorImage::new([t.width as usize, t.height as usize], pixels);
     let name = format!(
         "pdfium-tile-p{}-x{}-y{}-s{}",
         t.key.page, t.key.tx, t.key.ty, t.key.scale_step
     );
-    let stashed: Option<Arc<Vec<u8>>> =
-        ctx.data(|d| d.get_temp::<Arc<Vec<u8>>>(egui::Id::unique(("tile-arc", t.key))));
-    let stale = stashed
-        .as_ref()
-        .map(|prev| !Arc::ptr_eq(prev, &t.rgba))
-        .unwrap_or(true);
-    if stale {
-        let pixels: Vec<egui::Color32> = t
-            .rgba
-            .chunks_exact(4)
-            .map(|px| egui::Color32::from_rgba_unmultiplied(px[0], px[1], px[2], px[3]))
-            .collect();
-        let img = egui::ColorImage::new([t.width as usize, t.height as usize], pixels);
-        let handle = ctx.load_texture(&name, img, egui::TextureOptions::LINEAR);
-        ctx.data_mut(|d| {
-            d.insert_temp(egui::Id::unique(("tile-tex", t.key)), handle.id());
-            d.insert_temp(egui::Id::unique(("tile-arc", t.key)), Arc::clone(&t.rgba));
-        });
+    let handle = ctx.load_texture(name, img, egui::TextureOptions::LINEAR);
+    let id = handle.id();
+    textures.insert(t.key, (Arc::clone(&t.rgba), handle));
+    id
+}
+
+fn paint_tile(ui: &mut egui::Ui, id: egui::TextureId, screen_rect: Rect) {
+    ui.painter().image(
+        id,
+        screen_rect,
+        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+        Color32::WHITE,
+    );
+}
+
+/// Draw one stroke as a single polyline (no per-segment overlap, so the
+/// translucent highlighter stays an even colour).
+fn paint_stroke(painter: &egui::Painter, pts: &[Pos2], color: Color32, width: f32) {
+    let width = width.max(1.0);
+    match pts {
+        [] => {}
+        [p] => {
+            painter.circle_filled(*p, width / 2.0, color);
+        }
+        _ => {
+            painter.add(egui::Shape::line(
+                pts.to_vec(),
+                egui::Stroke::new(width, color),
+            ));
+            if color.a() == 255 {
+                // Round caps.
+                painter.circle_filled(pts[0], width / 2.0, color);
+                painter.circle_filled(pts[pts.len() - 1], width / 2.0, color);
+            }
+        }
     }
-    let tex_id: Option<egui::TextureId> =
-        ctx.data(|d| d.get_temp::<egui::TextureId>(egui::Id::unique(("tile-tex", t.key))));
-    if let Some(id) = tex_id {
-        ui.painter().image(
-            id,
-            screen_rect,
-            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-            Color32::WHITE,
-        );
+}
+
+/// Presses outside the canvas (toolbars, panels) are not ours.
+fn event_in_canvas(ev: &egui::Event, canvas: Rect) -> bool {
+    match ev {
+        egui::Event::Touch {
+            phase: egui::TouchPhase::Start,
+            pos,
+            ..
+        } => canvas.contains(*pos),
+        egui::Event::PointerButton {
+            pressed: true, pos, ..
+        } => canvas.contains(*pos),
+        _ => true,
+    }
+}
+
+fn dist_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
+    let ab = b - a;
+    let len2 = ab.length_sq();
+    if len2 <= f32::EPSILON {
+        return p.distance(a);
+    }
+    let t = ((p - a).dot(ab) / len2).clamp(0.0, 1.0);
+    p.distance(a + ab * t)
+}
+
+/// Does an eraser disc (centre `c`, radius `r`, document space) touch `s`?
+fn stroke_hit(s: &InkStroke, c: Pos2, r: f32) -> bool {
+    let reach = r + s.width * 0.5;
+    match s.points.as_slice() {
+        [] => false,
+        [(p, _)] => p.distance(c) <= reach,
+        pts => pts
+            .windows(2)
+            .any(|w| dist_to_segment(c, w[0].0, w[1].0) <= reach),
     }
 }
 
@@ -528,6 +696,30 @@ mod tests {
         assert_eq!(v.zoom, PageLayout::MAX_ZOOM);
         v.set_zoom(0.001);
         assert_eq!(v.zoom, PageLayout::MIN_ZOOM);
+    }
+
+    #[test]
+    fn eraser_hits_only_nearby_strokes() {
+        let s = InkStroke {
+            points: vec![(Pos2::new(0.0, 0.0), 0.5), (Pos2::new(100.0, 0.0), 0.5)],
+            color: Color32::BLACK,
+            width: 2.0,
+        };
+        assert!(stroke_hit(&s, Pos2::new(50.0, 5.0), 10.0));
+        assert!(!stroke_hit(&s, Pos2::new(50.0, 40.0), 10.0));
+        assert!(stroke_hit(&s, Pos2::new(104.0, 0.0), 10.0));
+    }
+
+    #[test]
+    fn strokes_stay_attached_to_the_page_when_scrolling() {
+        let mut v = Viewer::new(64 << 20);
+        let canvas = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 600.0));
+        let a = v.screen_to_doc(Pos2::new(100.0, 100.0), canvas);
+        v.scroll_top = 50.0;
+        let b = v.screen_to_doc(Pos2::new(100.0, 100.0), canvas);
+        assert!((b.1 - a.1 - 50.0).abs() < 0.01);
+        let back = v.doc_to_screen(b.0, b.1, canvas);
+        assert!((back.x - 100.0).abs() < 0.01 && (back.y - 100.0).abs() < 0.01);
     }
 
     #[test]

@@ -8,6 +8,7 @@ use crate::core::library;
 use crate::search;
 use crate::ui::filepicker::FilePicker;
 use crate::ui::font as uifont;
+use crate::ui::inkbar::InkBarAction;
 use crate::ui::sidebar::{SidebarEvent, SidebarState};
 use crate::ui::theme::{Mode, Theme};
 use crate::ui::toolbar::{ToolbarAction, ToolbarCtx, ToolbarState};
@@ -262,6 +263,7 @@ impl App {
                             self.viewer.zoom,
                             self.search_open,
                             self.dark,
+                            self.viewer.style.tool.draws(),
                             self.viewer.doc.is_some(),
                             ToolbarCtx {
                                 on_action: &mut on_action,
@@ -311,6 +313,21 @@ impl App {
                             }
                         }
                     });
+            }
+
+            if self.viewer.style.tool.draws() && !self.picker.is_open() {
+                let mut act = None;
+                egui::Panel::bottom("ink-bar")
+                    .frame(egui::Frame::new().fill(self.theme.bar_bg))
+                    .show(ui, |ui| {
+                        act = crate::ui::inkbar::show(ui, &self.theme, &mut self.viewer.style);
+                    });
+                match act {
+                    Some(InkBarAction::Undo) => self.viewer.undo_ink(),
+                    Some(InkBarAction::Clear) => self.viewer.clear_ink(),
+                    Some(InkBarAction::Done) => self.viewer.style.toggle(),
+                    None => {}
+                }
             }
 
             let mut picked: Option<std::path::PathBuf> = None;
@@ -428,6 +445,7 @@ impl App {
             ToolbarAction::FitWidth => self.viewer.set_zoom(1.35),
             ToolbarAction::FitPage => self.viewer.set_zoom(1.0),
             ToolbarAction::InkClear => self.viewer.clear_ink(),
+            ToolbarAction::InkToggle => self.viewer.style.toggle(),
         }
     }
 }
