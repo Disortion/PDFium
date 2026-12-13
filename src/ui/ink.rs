@@ -12,6 +12,9 @@ pub enum Tool {
     Pen,
     Marker,
     Highlighter,
+    Line,
+    Rectangle,
+    Ellipse,
     /// Removes any stroke the eraser touches.
     Eraser,
 }
@@ -27,6 +30,9 @@ impl Tool {
             Tool::Pen => "Pen",
             Tool::Marker => "Marker",
             Tool::Highlighter => "Highlighter",
+            Tool::Line => "Line",
+            Tool::Rectangle => "Rectangle",
+            Tool::Ellipse => "Ellipse",
             Tool::Eraser => "Eraser",
         }
     }
@@ -38,6 +44,8 @@ impl Tool {
             Tool::Pen => [1.5, 2.5, 4.0],
             Tool::Marker => [4.0, 7.0, 11.0],
             Tool::Highlighter => [10.0, 16.0, 24.0],
+            Tool::Line => [1.5, 2.5, 4.0],
+            Tool::Rectangle | Tool::Ellipse => [1.5, 2.5, 4.0],
             Tool::Eraser => [10.0, 18.0, 30.0],
         }
     }
@@ -136,7 +144,15 @@ mod tests {
 
     #[test]
     fn widths_grow_with_size() {
-        for t in [Tool::Pen, Tool::Marker, Tool::Highlighter, Tool::Eraser] {
+        for t in [
+            Tool::Pen,
+            Tool::Marker,
+            Tool::Highlighter,
+            Tool::Line,
+            Tool::Rectangle,
+            Tool::Ellipse,
+            Tool::Eraser,
+        ] {
             let w = t.widths();
             assert!(w[0] < w[1] && w[1] < w[2], "{t:?}");
         }

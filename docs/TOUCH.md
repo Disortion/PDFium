@@ -20,6 +20,7 @@ with StarBoard boards as the reference hardware.
 | --- | --- |
 | Drag in hand mode or from the gray margin | Pan |
 | Drag on a PDF page in drawing mode | Ink |
+| Line / rectangle / ellipse tools | Add a straight line or outline shape |
 | Two-finger pinch | Zoom about the pinch center (10%–600%) |
 | Two-finger drag | Pan (filtered) |
 | Tap | Follow link / select |
@@ -30,6 +31,9 @@ with StarBoard boards as the reference hardware.
 Ink and eraser widths are compensated for the current zoom, so their selected
 size remains consistent on screen when starting a stroke or erasing. Existing
 strokes remain attached to the page and scale with it.
+Closing with unsaved annotations offers Save, Discard, or Cancel. Save writes
+the annotation data to a `.pdfium.json` companion file next to the PDF (or
+app-private storage for PDFs shared into Android).
 
 Zoom *snaps* to ~1.25× steps a moment after you release the pinch, so the
 page re-rasterizes once (crisp) instead of continuously (blurry then

@@ -24,7 +24,15 @@ pub fn show(ui: &mut Ui, theme: &Theme, style: &mut InkStyle) -> Option<InkBarAc
             ui.set_min_height(BAR_HEIGHT);
             ui.horizontal_centered(|ui| {
                 ui.add_space(6.0);
-                for t in [Tool::Pen, Tool::Marker, Tool::Highlighter, Tool::Eraser] {
+                for t in [
+                    Tool::Pen,
+                    Tool::Marker,
+                    Tool::Highlighter,
+                    Tool::Line,
+                    Tool::Rectangle,
+                    Tool::Ellipse,
+                    Tool::Eraser,
+                ] {
                     if chip(ui, theme, t.label(), style.tool == t) {
                         style.select(t);
                     }

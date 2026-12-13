@@ -1,10 +1,10 @@
 //! Top chrome: Edge-style toolbar — page box, prev/next, zoom, fit,
-//! rotate, search toggle, dark mode, print, open.
+//! rotate, search toggle, theme cycle, print, open.
 
 use egui::{RichText, Vec2};
 
 use crate::ui::icons::{self, Icon};
-use crate::ui::theme::{Theme, BAR_HEIGHT, TOUCH_TARGET};
+use crate::ui::theme::{Mode, Theme, BAR_HEIGHT, TOUCH_TARGET};
 
 /// Everything the toolbar can ask the app to do.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -12,7 +12,7 @@ pub enum ToolbarAction {
     Open,
     Print,
     SearchToggle(bool),
-    ThemeToggle,
+    ThemeNext,
     PageEnter(usize),
     PrevPage,
     NextPage,
@@ -41,11 +41,11 @@ pub fn show(
     ui: &mut egui::Ui,
     theme: &Theme,
     st: &mut ToolbarState,
-    _page: usize,
+    page: usize,
     pages: usize,
     zoom: f32,
     search_open: bool,
-    _dark: bool,
+    mode: Mode,
     ink_on: bool,
     has_doc: bool,
     mut ctx: ToolbarCtx<'_>,
@@ -61,9 +61,11 @@ pub fn show(
                 ui,
                 theme,
                 st,
+                page,
                 pages,
                 zoom,
                 search_open,
+                mode,
                 ink_on,
                 has_doc,
                 &mut ctx,
@@ -76,9 +78,11 @@ fn toolbar_row(
     ui: &mut egui::Ui,
     theme: &Theme,
     st: &mut ToolbarState,
+    page: usize,
     pages: usize,
     zoom: f32,
     search_open: bool,
+    mode: Mode,
     ink_on: bool,
     has_doc: bool,
     ctx: &mut ToolbarCtx<'_>,
@@ -119,15 +123,15 @@ fn toolbar_row(
         let input_w = 52.0;
         if st.focus_page_box {
             st.focus_page_box = false;
-            ui.memory_mut(|m| m.request_focus(egui::Id::unique("page-box")));
+            ui.memory_mut(|m| m.request_focus(egui::Id::new("page-box")));
+            st.page_input = (page + 1).to_string();
         }
         let field = egui::TextEdit::singleline(&mut st.page_input)
-            .id(egui::Id::unique("page-box"))
+            .id(egui::Id::new("page-box"))
             .desired_width(input_w)
             .hint_text("1")
             .font(egui::FontId::proportional(14.0));
         let resp = ui.add(field);
-        let _ = resp;
         ui.label(
             RichText::new(format!("/ {pages}"))
                 .color(theme.bar_text_muted)
@@ -139,13 +143,17 @@ fn toolbar_row(
             st.page_input.retain(|c| c.is_ascii_digit());
         }
         if commit && resp.has_focus() {
-            if let Ok(n) = st.page_input.parse::<usize>() {
-                if n >= 1 {
-                    (ctx.on_action)(ToolbarAction::PageEnter(n - 1));
-                }
+            if let Some(page_index) = page_index_from_input(&st.page_input, pages) {
+                (ctx.on_action)(ToolbarAction::PageEnter(page_index));
             }
-            st.page_input.clear();
-            ui.memory_mut(|m| m.surrender_focus(egui::Id::unique("page-box")));
+            st.page_input = (page + 1).to_string();
+            ui.memory_mut(|m| m.surrender_focus(egui::Id::new("page-box")));
+        } else if !resp.has_focus() {
+            st.page_input = if pages == 0 {
+                String::new()
+            } else {
+                (page + 1).to_string()
+            };
         }
 
         ui.separator();
@@ -254,10 +262,10 @@ fn toolbar_row(
             TOUCH_TARGET * 0.72,
             true,
         )
-        .on_hover_text("Light / dark theme")
+        .on_hover_text(format!("Theme: {} — click to change", mode.name()))
         .clicked()
         {
-            (ctx.on_action)(ToolbarAction::ThemeToggle);
+            (ctx.on_action)(ToolbarAction::ThemeNext);
         }
         icon_button_opt(
             ui,
@@ -288,6 +296,11 @@ fn toolbar_row(
                 .strong(),
         );
     });
+}
+
+fn page_index_from_input(input: &str, pages: usize) -> Option<usize> {
+    let page = input.parse::<usize>().ok()?;
+    (page > 0 && page <= pages).then_some(page - 1)
 }
 
 fn icon_button(
@@ -339,9 +352,14 @@ fn icon_button_opt(
 
 #[cfg(test)]
 mod tests {
+    use super::page_index_from_input;
+
     #[test]
-    fn toolbar_compiles() {
-        // Rendering tests need a full egui context; covered by the snapshot
-        // test in tests/ (golden). This just pins the module.
+    fn page_input_accepts_only_existing_pages() {
+        assert_eq!(page_index_from_input("1", 10), Some(0));
+        assert_eq!(page_index_from_input("10", 10), Some(9));
+        assert_eq!(page_index_from_input("0", 10), None);
+        assert_eq!(page_index_from_input("11", 10), None);
+        assert_eq!(page_index_from_input("", 10), None);
     }
 }

@@ -44,6 +44,7 @@ pub struct Viewer {
     pub theme_mode: crate::ui::theme::Mode,
     /// Finished strokes, in document space.
     pub ink: Vec<InkStroke>,
+    ink_dirty: bool,
     pub show_ink: bool,
     /// Active tool, colour and size.
     pub style: InkStyle,
@@ -76,8 +77,9 @@ impl Viewer {
             velocity: 0.0,
             zoom: 1.0,
             zoom_display: 1.0,
-            theme_mode: crate::ui::theme::Mode::Light,
+            theme_mode: crate::ui::theme::Mode::default(),
             ink: Vec::new(),
+            ink_dirty: false,
             show_ink: true,
             style: InkStyle::default(),
             live: None,
@@ -105,6 +107,7 @@ impl Viewer {
         self.textures.clear();
         self.inflight.clear();
         self.ink.clear();
+        self.ink_dirty = false;
         self.live = None;
         self.scroll_x = 0.0;
         self.active_hit = None;
@@ -145,6 +148,20 @@ impl Viewer {
         self.textures.clear();
         self.ink.clear();
         self.live = None;
+        self.ink_dirty = false;
+    }
+
+    pub fn has_unsaved_ink(&self) -> bool {
+        self.ink_dirty
+    }
+
+    pub fn load_ink(&mut self, ink: Vec<InkStroke>) {
+        self.ink = ink;
+        self.ink_dirty = false;
+    }
+
+    pub fn mark_ink_saved(&mut self) {
+        self.ink_dirty = false;
     }
 
     pub fn page_count(&self) -> usize {
@@ -530,12 +547,19 @@ impl Viewer {
 
     fn extend_stroke(&mut self, pos: Pos2, pressure: f32, canvas: Rect) {
         let p = self.doc_point(pos, canvas);
-        if self.style.tool == Tool::Eraser {
+        let tool = self.style.tool;
+        if tool == Tool::Eraser {
             let from = self.last_erase.unwrap_or(p);
             self.erase_between(from, p);
             self.last_erase = Some(p);
         } else if let Some(s) = &mut self.live {
-            s.points.push((p, pressure));
+            if matches!(tool, Tool::Line | Tool::Rectangle | Tool::Ellipse) {
+                if let Some((start, _)) = s.points.first().copied() {
+                    s.points = shape_outline(tool, start, p, pressure);
+                }
+            } else {
+                s.points.push((p, pressure));
+            }
         }
     }
 
@@ -544,6 +568,7 @@ impl Viewer {
         if let Some(s) = self.live.take() {
             if !s.points.is_empty() {
                 self.ink.push(s);
+                self.ink_dirty = true;
             }
         }
     }
@@ -554,17 +579,20 @@ impl Viewer {
         let steps = ((a.distance(b) / (r * 0.5)).ceil() as usize).max(1);
         for i in 0..=steps {
             let c = a + (b - a) * (i as f32 / steps as f32);
+            let before = self.ink.len();
             self.ink.retain(|s| !stroke_hit(s, c, r));
+            self.ink_dirty |= self.ink.len() != before;
         }
     }
 
     pub fn clear_ink(&mut self) {
+        self.ink_dirty |= !self.ink.is_empty() || self.live.is_some();
         self.ink.clear();
         self.live = None;
     }
 
     pub fn undo_ink(&mut self) {
-        self.ink.pop();
+        self.ink_dirty |= self.ink.pop().is_some();
     }
 
     pub fn set_hit(&mut self, hit: Option<SearchHit>, boxes: Vec<(f32, f32, f32, f32)>) {
@@ -643,6 +671,42 @@ fn paint_stroke(painter: &egui::Painter, pts: &[Pos2], color: Color32, width: f3
                 painter.circle_filled(pts[pts.len() - 1], width / 2.0, color);
             }
         }
+    }
+}
+
+fn shape_outline(tool: Tool, start: Pos2, end: Pos2, pressure: f32) -> Vec<(Pos2, f32)> {
+    match tool {
+        Tool::Line => vec![(start, pressure), (end, pressure)],
+        Tool::Rectangle => {
+            let min = Pos2::new(start.x.min(end.x), start.y.min(end.y));
+            let max = Pos2::new(start.x.max(end.x), start.y.max(end.y));
+            vec![
+                (min, pressure),
+                (Pos2::new(max.x, min.y), pressure),
+                (max, pressure),
+                (Pos2::new(min.x, max.y), pressure),
+                (min, pressure),
+            ]
+        }
+        Tool::Ellipse => {
+            let min = Pos2::new(start.x.min(end.x), start.y.min(end.y));
+            let max = Pos2::new(start.x.max(end.x), start.y.max(end.y));
+            let center = Pos2::new((min.x + max.x) * 0.5, (min.y + max.y) * 0.5);
+            let radii = Vec2::new((max.x - min.x) * 0.5, (max.y - min.y) * 0.5);
+            (0..=32)
+                .map(|step| {
+                    let angle = std::f32::consts::TAU * step as f32 / 32.0;
+                    (
+                        Pos2::new(
+                            center.x + radii.x * angle.cos(),
+                            center.y + radii.y * angle.sin(),
+                        ),
+                        pressure,
+                    )
+                })
+                .collect()
+        }
+        _ => vec![(start, pressure), (end, pressure)],
     }
 }
 
@@ -736,6 +800,22 @@ mod tests {
         assert!(stroke_hit(&s, Pos2::new(50.0, 5.0), 10.0));
         assert!(!stroke_hit(&s, Pos2::new(50.0, 40.0), 10.0));
         assert!(stroke_hit(&s, Pos2::new(104.0, 0.0), 10.0));
+    }
+
+    #[test]
+    fn shape_tools_create_page_space_outlines() {
+        let start = Pos2::new(10.0, 20.0);
+        let end = Pos2::new(40.0, 60.0);
+        let line = shape_outline(Tool::Line, start, end, 0.5);
+        assert_eq!(line, vec![(start, 0.5), (end, 0.5)]);
+
+        let rect = shape_outline(Tool::Rectangle, start, end, 0.5);
+        assert_eq!(rect.len(), 5);
+        assert_eq!(rect.first(), rect.last());
+
+        let ellipse = shape_outline(Tool::Ellipse, start, end, 0.5);
+        assert_eq!(ellipse.len(), 33);
+        assert!((ellipse[0].0.distance(ellipse[32].0)) < 0.001);
     }
 
     #[test]
