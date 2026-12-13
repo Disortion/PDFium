@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""Assemble the release APK with plain SDK tools (no Gradle).
+
+Pipeline (each step uses a stock SDK command; no AndroidX, no Java sources):
+  1. aapt2 compile/link — resources + manifest, with the versionCode/
+     versionName derived from Cargo.toml.
+  2. cargo build --release --target aarch64-linux-android --no-default-features
+     (produces target/aarch64-linux-android/release/libpdfium_viewer.so)
+  3. libpdfium.so from .vendor/pdfium-android-arm64 (16 KB-aligned build by
+     bblanchon; see docs/ANDROID.md).
+  4. zip: unaligned APK -> zipalign -f 4096 (16 KB pages, Android 15+)
+  5. apksigner sign (release keystore from ANDROID_KEYSTORE or a generated
+     debug one).
+
+Usage:
+  python3 scripts/make_apk.py                # release arm64
+  python3 scripts/make_apk.py --debug        # debug build + debug keystore
+  python3 scripts/make_apk.py --target x86_64  # for the emulator
+"""
+from __future__ import annotations
+
+import argparse
+import glob as _glob
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+MANIFEST = os.path.join(ROOT, "android", "app", "src", "main", "AndroidManifest.xml")
+RES = os.path.join(ROOT, "android", "app", "src", "main", "res")
+
+MIN_SDK = 23
+
+
+def cargo_version() -> tuple[int, int, int, str]:
+    txt = open(os.path.join(ROOT, "Cargo.toml"), encoding="utf-8").read()
+    for line in txt.splitlines():
+        line = line.strip()
+        if line.startswith("version"):
+            v = line.split("=", 1)[1].strip().strip('"')
+            major, minor, patch = (int(x) for x in v.split("."))
+            return major, minor, patch, v
+    raise RuntimeError("version not found in Cargo.toml")
+
+
+def version_code(major: int, minor: int, patch: int) -> int:
+    # Same scheme as the desktop installers: enough headroom for hotfixes.
+    return major * 10_000 + minor * 100 + patch
+
+
+def sdk_tool(name: str) -> str:
+    sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
+    if not sdk:
+        raise RuntimeError("ANDROID_HOME not set; install the SDK (see docs/ANDROID.md)")
+    for sub in ("build-tools", "cmdline-tools"):
+        base = os.path.join(sdk, sub)
+        if not os.path.isdir(base):
+            continue
+        for entry in sorted(os.listdir(base), reverse=True):
+            candidate = os.path.join(base, entry, name)
+            if os.name == "nt":
+                candidate += ".bat"
+            if os.path.exists(candidate):
+                return candidate
+    raise RuntimeError(f"{name} not found under {sdk}; run sdkmanager to install build-tools")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--debug", action="store_true", help="debug build (default release)")
+    ap.add_argument("--target", default="aarch64",
+                    choices=["aarch64", "x86_64"], help="Android ABI to build")
+    ap.add_argument("--out", default=None, help="output APK path")
+    args = ap.parse_args()
+
+    profile = "debug" if args.debug else "release"
+    rust_target = f"{args.target}-linux-android"
+
+    major, minor, patch, vstr = cargo_version()
+    vcode = version_code(major, minor, patch)
+    label = "debug" if args.debug else "release"
+    out = args.out or os.path.join(ROOT, "dist", f"PDFium-{vstr}-android-{args.target}-{label}.apk")
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+
+    print(f"building PDFium {vstr} (versionCode {vcode}) for {rust_target} [{profile}]")
+
+    # 1. cargo build --------------------------------------------------
+    cmd = ["cargo", "build", f"--target={rust_target}", "--no-default-features"]
+    if not args.debug:
+        cmd.append("--release")
+    print("+", " ".join(cmd))
+    if subprocess.call(cmd, cwd=ROOT) != 0:
+        return 1
+    so = os.path.join(ROOT, "target", rust_target, profile, "libpdfium_viewer.so")
+    if not os.path.isfile(so):
+        print(f"missing {so}", file=sys.stderr)
+        return 1
+
+    # 2. resources + manifest ----------------------------------------
+    sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or "."
+    platforms = sorted(
+        (d for d in _glob.glob(os.path.join(sdk, "platforms", "android-*")) if os.path.isdir(d)),
+        key=lambda d: int(d.rsplit("-", 1)[1]),
+    )
+    if not platforms:
+        raise RuntimeError("no Android platform under the SDK; run sdkmanager (see docs/ANDROID.md)")
+    android_jar = os.path.join(platforms[-1], "android.jar")
+    print(f"platform jar: {android_jar}")
+    target_api = platforms[-1].rsplit("-", 1)[1]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        compiled = os.path.join(tmp, "res.zip")
+        link_out = os.path.join(tmp, "linked")
+        os.makedirs(link_out, exist_ok=True)
+        print("+ aapt2 compile")
+        subprocess.run([sdk_tool("aapt2"), "compile", "--dir", RES, "-o", compiled], check=True)
+        print("+ aapt2 link")
+        subprocess.run([
+            sdk_tool("aapt2"), "link",
+            "-I", android_jar,
+            "--manifest", MANIFEST,
+            "--versionCode", str(vcode),
+            "--versionName", vstr,
+            "--min-sdk-version", str(MIN_SDK),
+            "--target-sdk-version", target_api,
+            "-o", os.path.join(link_out, "base.apk"),
+            compiled,
+        ], check=True)
+
+        # 3. add native libs ------------------------------------------
+        jni_dir = os.path.join(link_out, "lib", rust_target.replace("-linux-android", ""))
+        os.makedirs(jni_dir, exist_ok=True)
+        shutil.copy2(so, os.path.join(jni_dir, "libpdfium_viewer.so"))
+        pdfium = os.path.join(ROOT, ".vendor", f"pdfium-android-{args.target}", "lib", "libpdfium.so")
+        shutil.copy2(pdfium, os.path.join(jni_dir, "libpdfium.so"))
+
+        apk_unaligned = os.path.join(tmp, "unaligned.apk")
+        # aapt2 wrote base.apk; re-zip from the staged dir (flat layout).
+        subprocess.run(["zip", "-q", "-r", apk_unaligned, "."], cwd=link_out, check=True)
+
+        # 4. zipalign ---------------------------------------------------
+        print("+ zipalign")
+        aligned = os.path.join(tmp, "aligned.apk")
+        subprocess.run([sdk_tool("zipalign"), "-f", "4096", apk_unaligned, aligned], check=True)
+
+        # 5. sign ------------------------------------------------------
+        print("+ apksigner")
+        keystore = os.environ.get("ANDROID_KEYSTORE") or os.path.join(ROOT, "android", "debug.keystore")
+        if not os.path.isfile(keystore):
+            gen_debug_keystore(keystore)
+            print(f"generated debug keystore at {keystore}")
+        subprocess.run([
+            sdk_tool("apksigner"), "sign",
+            "--ks", keystore,
+            "--ks-pass", os.environ.get("ANDROID_KEYSTORE_PASS", "android"),
+            "--out", out,
+            aligned,
+        ], check=True)
+        subprocess.run([sdk_tool("apksigner"), "verify", "--print-certs", out], check=True)
+
+    size = os.path.getsize(out)
+    print(f"OK {out} ({size / 1e6:.1f} MB)")
+    print(f"sha256: {hashlib.sha256(open(out, 'rb').read()).hexdigest()[:16]}…")
+    return 0
+
+
+def gen_debug_keystore(path: str) -> None:
+    subprocess.run([
+        "keytool", "-genkeypair",
+        "-keystore", path,
+        "-storepass", "android",
+        "-keypass", "android",
+        "-alias", "androiddebugkey",
+        "-dname", "CN=Android Debug,O=Android,C=US",
+        "-keyalg", "RSA", "-keysize", "2048", "-validity", "10000",
+    ], check=True)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
