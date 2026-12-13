@@ -1,0 +1,61 @@
+# Touch & StarBoard guide
+
+PDFium is tuned for interactive whiteboards and other large touch surfaces,
+with StarBoard boards as the reference hardware.
+
+## Why it feels right on a whiteboard
+
+| Problem on IWBs | What PDFium does |
+| --- | --- |
+| IR touch frames jitter | Per-contact **one-euro filtering** — smooth lines with low lag (adaptive dt). |
+| Palm lands while writing | **Palm rejection**: a second *wide* contact during a stroke is ignored. |
+| Fat fingers, small buttons | Every toolbar target is ≥48 CSS-px; toolbar height sized for reachability at the bottom-adjacent band. |
+| Cheap integrated GPUs | OpenGL (glow) renderer, tiny per-frame uploads (tiles), no post-processing passes. |
+| Users walk up mid-presentation | Instant cold start (single exe + one DLL), auto-remembers window size, theme, last scroll position per file. |
+| Pen vs finger ambiguity | Pointer events are classified; pen draws ink (pressure-sensitive), fingers pan/zoom. |
+
+## Gestures
+
+| Gesture | Action |
+| --- | --- |
+| Drag (one finger / mouse) | Pan |
+| Two-finger pinch | Zoom about the pinch center (10%–600%) |
+| Two-finger drag | Pan (filtered) |
+| Tap | Follow link / select |
+| Double tap | (reserved) |
+| Long press (~0.5s) | (reserved) |
+| StarBoard pen | Ink annotation with pressure |
+
+Zoom *snaps* to ~1.25× steps a moment after you release the pinch, so the
+page re-rasterizes once (crisp) instead of continuously (blurry then
+crisp then blurry...). During the pinch you always see the scaled
+previous tiles — zero hitches — then the new-resolution tiles replace
+them.
+
+## StarBoard specifics
+
+- The app is a plain Win32/OpenGL window — it inherits the StarBoard
+  driver's touch/pen mapping with no special integration needed.
+- If your board exposes the pen as a mouse (older StarBoard drivers do),
+  annotation still works: press-and-drag draws ink.
+- Recommended projector/panel DPI: run Windows at 100%–150% scaling; the
+  UI scales with the system DPI automatically.
+- Startup from USB or a network share is supported (portable build) —
+  nothing is written outside the user profile.
+
+## Tuning
+
+All touch constants live in `src/ui/gestures.rs` (`GestureConfig`):
+
+- `tap_window` — max seconds for a tap
+- `tap_slack` — px a finger may wander and still count as a tap
+- `palm_radius` — contact radius above which a second contact is a palm
+- `min_cutoff` / `beta` — one-euro filter: smoothness vs latency tradeoff
+
+If your board's line is too laggy, raise `beta`; if it wiggles, lower it
+and/or lower `min_cutoff`.
+
+## Accessibility & keyboard
+
+Keyboard parity for the projector-less case: `Ctrl+O`, `Ctrl+F`,
+`Ctrl+Plus/−`, `PgUp/PgDn`, `Esc`. All controls are reachable by Tab.
