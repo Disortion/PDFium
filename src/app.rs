@@ -223,7 +223,8 @@ impl App {
         self.viewer.set_hit(Some(hit.clone()), boxes);
     }
 
-    fn tick(&mut self, ctx: &egui::Context) {
+    fn tick(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
         let dt = ctx.input(|i| i.predicted_dt) as f64;
         if let Some(rx) = self.find_rx.take() {
             if let Ok(hits) = rx.try_recv() {
@@ -237,7 +238,11 @@ impl App {
                 self.find_rx = Some(rx);
             }
         }
-        ctx.root_ui(|ui| {
+        // egui 0.38 invokes App::ui with the root Ui already borrowed.
+        // Calling ctx.root_ui here panics ("root Ui was already borrowed"),
+        // which under panic=abort is an instant SIGABRT on the first frame
+        // — the on-device "keeps crashing". Draw into the Ui we were given.
+        {
             let page = self.viewer.current_page(600.0);
             let pages = self.viewer.page_count();
             let mut pending: Vec<ToolbarAction> = Vec::new();
@@ -319,7 +324,7 @@ impl App {
                         ui.colored_label(egui::Color32::RED, &self.status_message);
                     });
             }
-        });
+        }
         let ctrl = ctx.input(|i| i.modifiers.ctrl);
         if ctrl && ctx.input(|i| i.key_pressed(egui::Key::F)) {
             self.search_open = !self.search_open;
@@ -460,7 +465,7 @@ fn print_current(app: &mut App) {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.tick(ui.ctx());
+        self.tick(ui);
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(16));
     }
