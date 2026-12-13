@@ -21,6 +21,7 @@
 //!   `applicationInfo.nativeLibraryDir`, exactly like the desktop loads it
 //!   from beside the exe — no extractNativeLibs, no admin, no root.
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 use jni::objects::{JObject, JString};
 use jni::sys::jobject;
@@ -28,6 +29,12 @@ use jni::{jni_sig, jni_str};
 
 use crate::app;
 use crate::core::library;
+
+/// Package id from the manifest; used for the Settings deep-link URI.
+const PACKAGE: &str = "io.github.disortion.pdfium";
+
+/// Kept so UI code (a different thread) can make JNI calls on demand.
+static APP: OnceLock<android_activity::AndroidApp> = OnceLock::new();
 
 /// Called by the `android-activity` crate on the app's main-loop thread
 /// each time an Activity instance is created.
@@ -57,6 +64,8 @@ fn android_main(app: android_activity::AndroidApp) {
             None => log::error!("PANIC: {msg}"),
         }
     }));
+
+    let _ = APP.set(app.clone());
 
     // Tell the loader where the APK keeps its native libraries.
     library::set_android_native_dir(guess_native_library_dir(&app));
@@ -237,4 +246,114 @@ fn cache_dir(app: &android_activity::AndroidApp) -> Option<PathBuf> {
         return internal;
     }
     app.external_data_path().map(|p| p.join("cache"))
+}
+
+/// Does the app currently have storage access?
+///
+/// * API 30+: "All files access" (`Environment.isExternalStorageManager`).
+/// * API 29 and below: `READ_EXTERNAL_STORAGE` (legacy storage is enabled in
+///   the manifest, so that permission alone exposes shared folders).
+pub fn storage_access_granted() -> bool {
+    let Some(app) = APP.get() else { return false };
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    let activity = app.activity_as_ptr() as jobject;
+    vm.attach_current_thread(|env| -> Result<bool, jni::errors::Error> {
+        let sdk = env
+            .get_static_field(
+                jni_str!("android/os/Build$VERSION"),
+                jni_str!("SDK_INT"),
+                jni_sig!("I"),
+            )?
+            .i()?;
+        if sdk >= 30 {
+            return env
+                .call_static_method(
+                    jni_str!("android/os/Environment"),
+                    jni_str!("isExternalStorageManager"),
+                    jni_sig!("()Z"),
+                    &[],
+                )?
+                .z();
+        }
+        let activity = unsafe { env.as_cast_raw::<JObject>(&activity)? };
+        let activity = activity.as_ref();
+        let perm = env.new_string("android.permission.READ_EXTERNAL_STORAGE")?;
+        let r = env
+            .call_method(
+                activity,
+                jni_str!("checkSelfPermission"),
+                jni_sig!("(Ljava/lang/String;)I"),
+                &[(&perm).into()],
+            )?
+            .i()?;
+        Ok(r == 0)
+    })
+    .unwrap_or(false)
+}
+
+/// Open the Settings page where the user grants storage access: the
+/// "All files access" page on Android 11+, else this app's details page
+/// (which has the Storage permission toggle). The result is not delivered
+/// back to us — callers poll [`storage_access_granted`].
+pub fn request_storage_access() {
+    let sdk = sdk_int().unwrap_or(0);
+    if sdk >= 30 && start_settings("android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION") {
+        return;
+    }
+    start_settings("android.settings.APPLICATION_DETAILS_SETTINGS");
+}
+
+fn sdk_int() -> Option<i32> {
+    let app = APP.get()?;
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    vm.attach_current_thread(|env| -> Result<i32, jni::errors::Error> {
+        env.get_static_field(
+            jni_str!("android/os/Build$VERSION"),
+            jni_str!("SDK_INT"),
+            jni_sig!("I"),
+        )?
+        .i()
+    })
+    .ok()
+}
+
+/// `startActivity(new Intent(action, Uri.parse("package:<ours>")))`.
+fn start_settings(action: &str) -> bool {
+    let Some(app) = APP.get() else { return false };
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    let activity = app.activity_as_ptr() as jobject;
+    vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
+        let activity = unsafe { env.as_cast_raw::<JObject>(&activity)? };
+        let activity = activity.as_ref();
+        let action = env.new_string(action)?;
+        let uri_text = env.new_string(format!("package:{PACKAGE}"))?;
+        let uri = env
+            .call_static_method(
+                jni_str!("android/net/Uri"),
+                jni_str!("parse"),
+                jni_sig!("(Ljava/lang/String;)Landroid/net/Uri;"),
+                &[(&uri_text).into()],
+            )?
+            .l()?;
+        let intent = env.new_object(
+            jni_str!("android/content/Intent"),
+            jni_sig!("(Ljava/lang/String;Landroid/net/Uri;)V"),
+            &[(&action).into(), (&uri).into()],
+        )?;
+        // FLAG_ACTIVITY_NEW_TASK
+        env.call_method(
+            &intent,
+            jni_str!("addFlags"),
+            jni_sig!("(I)Landroid/content/Intent;"),
+            &[0x1000_0000i32.into()],
+        )?;
+        env.call_method(
+            activity,
+            jni_str!("startActivity"),
+            jni_sig!("(Landroid/content/Intent;)V"),
+            &[(&intent).into()],
+        )?;
+        Ok(())
+    })
+    .is_ok()
 }

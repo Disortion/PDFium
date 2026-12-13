@@ -1,6 +1,7 @@
 //! Edge-inspired UI. Modules:
 //!
 //! * [`theme`] — the color/sizing tokens (Edge chrome palette).
+//! * [`filepicker`] — in-app file browser (Android has no native dialog).
 //! * [`font`] — font loading incl. Noto Sans Arabic for RTL UI strings.
 //! * [`viewer`] — the PDF canvas: scroll, zoom, tile scheduling, ink.
 //! * [`toolbar`] — top bar (page box, zoom, search, print…).
@@ -8,6 +9,7 @@
 //! * [`gestures`] — StarBoard/touch handling: pan, pinch, two-finger,
 //!   pen-with-barrel, palm rejection.
 
+pub mod filepicker;
 pub mod font;
 pub mod gestures;
 pub mod icons;

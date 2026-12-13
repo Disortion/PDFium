@@ -21,6 +21,9 @@ pub enum Icon {
     Theme,
     Print,
     Clear,
+    Up,
+    Folder,
+    File,
 }
 
 /// A square icon button. `fill` is the background (use `Color32::TRANSPARENT`
@@ -132,6 +135,30 @@ pub fn paint(ui: &Ui, icon: Icon, c: Pos2, s: f32, col: Color32) {
                 q(-0.6, -0.15),
             ]);
             poly(vec![q(-0.6, 0.3), q(0.6, 0.3), q(0.6, 1.0), q(-0.6, 1.0)]);
+        }
+        Icon::Up => {
+            line(q(0.0, 0.9), q(0.0, -0.9));
+            line(q(0.0, -0.9), q(-0.6, -0.3));
+            line(q(0.0, -0.9), q(0.6, -0.3));
+        }
+        Icon::Folder => poly(vec![
+            q(-1.0, -0.6),
+            q(-0.3, -0.6),
+            q(0.0, -0.3),
+            q(1.0, -0.3),
+            q(1.0, 0.7),
+            q(-1.0, 0.7),
+        ]),
+        Icon::File => {
+            poly(vec![
+                q(-0.7, -1.0),
+                q(0.3, -1.0),
+                q(0.7, -0.6),
+                q(0.7, 1.0),
+                q(-0.7, 1.0),
+            ]);
+            line(q(-0.35, 0.0), q(0.35, 0.0));
+            line(q(-0.35, 0.4), q(0.35, 0.4));
         }
         Icon::Clear => {
             // trash can

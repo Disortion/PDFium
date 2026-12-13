@@ -13,6 +13,7 @@ pub mod core;
 #[cfg(target_os = "android")]
 pub mod platform_android;
 pub mod search;
+pub mod storage;
 pub mod text;
 pub mod ui;
 
