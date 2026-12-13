@@ -138,17 +138,18 @@ fn toolbar_row(
                 .color(theme.bar_text_muted)
                 .size(14.0),
         );
-        // Commit on Enter (while the box is focused).
-        let commit = ui.input(|i| i.key_pressed(egui::Key::Enter)) && resp.has_focus();
+        // Commit on Enter. egui's single-line TextEdit surrenders focus when
+        // Enter is pressed, so `has_focus()` is already false on that frame;
+        // `lost_focus()` is the signal that fires.
+        let commit = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if resp.changed() {
             st.page_input.retain(|c| c.is_ascii_digit());
         }
-        if commit && resp.has_focus() {
+        if commit {
             if let Some(page_index) = page_index_from_input(&st.page_input, pages) {
                 (ctx.on_action)(ToolbarAction::PageEnter(page_index));
             }
             st.page_input = (page + 1).to_string();
-            ui.memory_mut(|m| m.surrender_focus(page_box_id));
         } else if !resp.has_focus() {
             st.page_input = if pages == 0 {
                 String::new()
