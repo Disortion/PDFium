@@ -21,6 +21,7 @@ pub enum ToolbarAction {
     FitWidth,
     FitPage,
     InkClear,
+    InkToggle,
 }
 
 /// Single dispatcher callback (avoids overlapping `&mut self` borrows).
@@ -45,6 +46,7 @@ pub fn show(
     zoom: f32,
     search_open: bool,
     _dark: bool,
+    ink_on: bool,
     has_doc: bool,
     mut ctx: ToolbarCtx<'_>,
 ) {
@@ -55,7 +57,17 @@ pub fn show(
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
         .show(ui, |ui| {
             ui.set_min_height(BAR_HEIGHT);
-            toolbar_row(ui, theme, st, pages, zoom, search_open, has_doc, &mut ctx);
+            toolbar_row(
+                ui,
+                theme,
+                st,
+                pages,
+                zoom,
+                search_open,
+                ink_on,
+                has_doc,
+                &mut ctx,
+            );
         });
 }
 
@@ -67,6 +79,7 @@ fn toolbar_row(
     pages: usize,
     zoom: f32,
     search_open: bool,
+    ink_on: bool,
     has_doc: bool,
     ctx: &mut ToolbarCtx<'_>,
 ) {
@@ -187,6 +200,24 @@ fn toolbar_row(
 
         ui.separator();
         // Toggle buttons
+        let ink_fill = if ink_on {
+            theme.accent
+        } else {
+            egui::Color32::TRANSPARENT
+        };
+        if icons::button(
+            ui,
+            Icon::Pen,
+            theme.bar_text,
+            ink_fill,
+            TOUCH_TARGET * 0.72,
+            has_doc,
+        )
+        .on_hover_text("Draw / annotate")
+        .clicked()
+        {
+            (ctx.on_action)(ToolbarAction::InkToggle);
+        }
         let search_icon = if search_open {
             Icon::Close
         } else {

@@ -43,6 +43,8 @@ pub enum Gesture {
     PenMove { pos: Pos2, pressure: f32 },
     /// Pen up.
     PenUp { pos: Pos2 },
+    /// A second finger landed mid-stroke: throw the stroke away.
+    PenCancel,
     /// Tap (click) — short, no movement. `double` set on the second tap.
     Tap { pos: Pos2, double: bool },
     /// Long-press (used as right-click on IWBs without a pen button).
@@ -138,7 +140,11 @@ pub struct GestureEngine {
     cfg: GestureConfig,
     /// Active touches by id (unfiltered positions; filter applied on read).
     contacts: Vec<Contact>,
-    pen: Option<InkStroke>,
+    /// A drawing tool is selected: one finger / the mouse draws.
+    drawing: bool,
+    /// A stroke is in progress (points live in the viewer).
+    pen_active: bool,
+    last_pen: Option<Pos2>,
     /// Pending filtered pan delta for this frame.
     pan: Vec2,
     pinch_anchor: Option<(Pos2, f32)>, // (midpoint, start distance)
@@ -152,9 +158,11 @@ pub struct GestureEngine {
     last_pointer: Option<Pos2>,
 }
 
+/// One finished (or in-progress) stroke. Points are in **document space**,
+/// so strokes stay attached to the page when it scrolls or zooms.
 #[derive(Debug, Clone)]
 pub struct InkStroke {
-    pub points: Vec<(Pos2, f32)>, // pos, pressure
+    pub points: Vec<(Pos2, f32)>, // doc pos, pressure
     pub color: egui::Color32,
     pub width: f32,
 }
@@ -164,7 +172,9 @@ impl GestureEngine {
         Self {
             cfg,
             contacts: Vec::new(),
-            pen: None,
+            drawing: false,
+            pen_active: false,
+            last_pen: None,
             pan: Vec2::ZERO,
             pinch_anchor: None,
             last_tap: None,
@@ -181,15 +191,14 @@ impl GestureEngine {
         &self.cfg
     }
 
-    /// Current in-progress ink stroke (rendered live by the viewer).
-    pub fn active_stroke(&self) -> Option<&InkStroke> {
-        self.pen.as_ref()
-    }
-
-    /// Take the finished stroke (called on PenUp); None if the engine
-    /// already handed it out or none is active.
-    pub fn take_stroke(&mut self) -> Option<InkStroke> {
-        self.pen.take()
+    /// Choose what a single finger / the mouse does: draw (`true`) or
+    /// pan (`false`). Switching off mid-stroke drops the stroke.
+    pub fn set_drawing(&mut self, on: bool) {
+        self.drawing = on;
+        if !on {
+            self.pen_active = false;
+            self.last_pen = None;
+        }
     }
 
     /// Feed an egui event; returns gestures to act on this frame.
@@ -218,6 +227,11 @@ impl GestureEngine {
                             self.contacts.push(contact);
                             self.filters.push((*id, EuroFilter::new(&self.cfg)));
                             if self.contacts.len() == 2 {
+                                if self.pen_active {
+                                    self.pen_active = false;
+                                    self.last_pen = None;
+                                    out.push(Gesture::PenCancel);
+                                }
                                 // Pinch starts: freeze the anchor.
                                 let a = self.contacts[0];
                                 let b = self.contacts[1];
@@ -230,15 +244,14 @@ impl GestureEngine {
                                 self.down_time = Some(time);
                                 self.moved_since_down = false;
                                 self.long_press_fired = false;
-                                out.push(Gesture::PenDown {
-                                    pos: *pos,
-                                    pressure: force.unwrap_or(0.5),
-                                });
-                                self.pen = Some(InkStroke {
-                                    points: vec![(*pos, force.unwrap_or(0.5))],
-                                    color: egui::Color32::RED,
-                                    width: 2.5,
-                                });
+                                if self.drawing {
+                                    self.pen_active = true;
+                                    self.last_pen = Some(*pos);
+                                    out.push(Gesture::PenDown {
+                                        pos: *pos,
+                                        pressure: force.unwrap_or(0.5),
+                                    });
+                                }
                             }
                         }
                     }
@@ -258,9 +271,14 @@ impl GestureEngine {
                                     let b = self.contacts[1].pos;
                                     let mid = ((a.to_vec2() + b.to_vec2()) / 2.0).to_pos2();
                                     let dist = a.distance(b).max(1.0);
-                                    if let Some((_, start_dist)) = self.pinch_anchor {
+                                    if let Some((prev_mid, start_dist)) = self.pinch_anchor {
                                         let factor = dist / start_dist;
+                                        let pan = mid - prev_mid;
                                         self.pinch_anchor = Some((mid, dist));
+                                        // Two fingers also drag the page.
+                                        if pan.length() > 0.5 {
+                                            out.push(Gesture::Pan(pan));
+                                        }
                                         if (factor - 1.0).abs() > 0.01 {
                                             out.push(Gesture::Pinch {
                                                 factor,
@@ -274,17 +292,14 @@ impl GestureEngine {
                                 _ => {}
                             }
                             if self.contacts.len() == 1 {
-                                if let Some(pen) = &mut self.pen {
-                                    let p = force.unwrap_or(0.5);
-                                    if let Some((last, _)) = pen.points.last() {
-                                        if last.distance(*pos) > 0.75 {
-                                            pen.points.push((*pos, p));
-                                            out.push(Gesture::PenMove {
-                                                pos: *pos,
-                                                pressure: p,
-                                            });
-                                        }
-                                    }
+                                if self.pen_active
+                                    && self.last_pen.is_none_or(|l| l.distance(*pos) > 0.75)
+                                {
+                                    self.last_pen = Some(*pos);
+                                    out.push(Gesture::PenMove {
+                                        pos: *pos,
+                                        pressure: force.unwrap_or(0.5),
+                                    });
                                 }
                                 if self
                                     .down_pos
@@ -303,10 +318,10 @@ impl GestureEngine {
                         }
                         if self.contacts.is_empty() {
                             self.pinch_anchor = None;
-                            if let Some(pen) = self.pen.take() {
-                                if let Some((lp, _)) = pen.points.last() {
-                                    out.push(Gesture::PenUp { pos: *lp });
-                                }
+                            if self.pen_active {
+                                self.pen_active = false;
+                                self.last_pen = None;
+                                out.push(Gesture::PenUp { pos: *pos });
                             }
                             // Tap vs drag vs long-press
                             if let (Some(pos0), Some(t0)) = (self.down_pos, self.down_time) {
@@ -333,19 +348,12 @@ impl GestureEngine {
             }
             Event::PointerMoved(pos) if self.contacts.is_empty() => {
                 // Mouse/pen-as-mouse on IWB. Track for tap classification.
-                if let Some(pen) = &mut self.pen {
-                    let p = 0.6;
-                    if let Some((last, _)) = pen.points.last() {
-                        if last.distance(*pos) > 0.75 {
-                            pen.points.push((*pos, p));
-                            out.push(Gesture::PenMove {
-                                pos: *pos,
-                                pressure: p,
-                            });
-                        } else {
-                            // duplicate report drop
-                        }
-                    }
+                if self.pen_active && self.last_pen.is_none_or(|l| l.distance(*pos) > 0.75) {
+                    self.last_pen = Some(*pos);
+                    out.push(Gesture::PenMove {
+                        pos: *pos,
+                        pressure: 0.6,
+                    });
                 }
             }
             Event::PointerButton {
@@ -358,15 +366,14 @@ impl GestureEngine {
                 self.down_time = Some(time);
                 self.moved_since_down = false;
                 self.long_press_fired = false;
-                self.pen = Some(InkStroke {
-                    points: vec![(*pos, 0.6)],
-                    color: egui::Color32::RED,
-                    width: 2.5,
-                });
-                out.push(Gesture::PenDown {
-                    pos: *pos,
-                    pressure: 0.6,
-                });
+                if self.drawing {
+                    self.pen_active = true;
+                    self.last_pen = Some(*pos);
+                    out.push(Gesture::PenDown {
+                        pos: *pos,
+                        pressure: 0.6,
+                    });
+                }
             }
             Event::PointerButton {
                 pos,
@@ -374,7 +381,9 @@ impl GestureEngine {
                 pressed: false,
                 ..
             } if self.contacts.is_empty() => {
-                if self.pen.take().is_some() {
+                if self.pen_active {
+                    self.pen_active = false;
+                    self.last_pen = None;
                     out.push(Gesture::PenUp { pos: *pos });
                 }
                 if let (Some(pos0), Some(t0)) = (self.down_pos, self.down_time) {
@@ -419,9 +428,9 @@ impl GestureEngine {
 
         // Pan: diff pointer position between frames while a single contact
         // (or a mouse drag without an ink stroke) is active.
-        let dragging_touch = self.contacts.len() == 1;
+        let dragging_touch = self.contacts.len() == 1 && !self.pen_active;
         let dragging_mouse =
-            self.contacts.is_empty() && self.down_pos.is_some() && self.pen.is_none();
+            self.contacts.is_empty() && self.down_pos.is_some() && !self.pen_active;
         if dragging_touch || dragging_mouse {
             if let Some(p) = pointer {
                 let delta = self.last_pointer.map(|prev| p - prev);
@@ -477,12 +486,31 @@ mod tests {
     #[test]
     fn single_tap_emits_tap() {
         let mut g = engine();
+        g.set_drawing(true);
         let evs = g.on_event(&touch(1, egui::TouchPhase::Start, (100.0, 100.0)), 0.0);
         assert!(matches!(evs[0], Gesture::PenDown { .. }));
         let evs = g.on_event(&touch(1, egui::TouchPhase::End, (101.0, 100.0)), 0.10);
         assert!(evs
             .iter()
             .any(|e| matches!(e, Gesture::Tap { double: false, .. })));
+    }
+
+    #[test]
+    fn hand_mode_never_draws() {
+        let mut g = engine();
+        let evs = g.on_event(&touch(1, egui::TouchPhase::Start, (100.0, 100.0)), 0.0);
+        assert!(!evs.iter().any(|e| matches!(e, Gesture::PenDown { .. })));
+        let evs = g.on_event(&touch(1, egui::TouchPhase::Move, (140.0, 160.0)), 0.05);
+        assert!(!evs.iter().any(|e| matches!(e, Gesture::PenMove { .. })));
+    }
+
+    #[test]
+    fn second_finger_cancels_the_stroke() {
+        let mut g = engine();
+        g.set_drawing(true);
+        g.on_event(&touch(1, egui::TouchPhase::Start, (100.0, 100.0)), 0.0);
+        let evs = g.on_event(&touch(2, egui::TouchPhase::Start, (200.0, 100.0)), 0.05);
+        assert!(evs.iter().any(|e| matches!(e, Gesture::PenCancel)));
     }
 
     #[test]

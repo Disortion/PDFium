@@ -22,6 +22,7 @@ pub enum Icon {
     Print,
     Clear,
     Up,
+    Pen,
     Folder,
     File,
 }
@@ -136,6 +137,13 @@ pub fn paint(ui: &Ui, icon: Icon, c: Pos2, s: f32, col: Color32) {
             ]);
             poly(vec![q(-0.6, 0.3), q(0.6, 0.3), q(0.6, 1.0), q(-0.6, 1.0)]);
         }
+        Icon::Pen => poly(vec![
+            q(-0.95, 0.95),
+            q(-0.8, 0.4),
+            q(0.5, -0.9),
+            q(0.9, -0.5),
+            q(-0.4, 0.8),
+        ]),
         Icon::Up => {
             line(q(0.0, 0.9), q(0.0, -0.9));
             line(q(0.0, -0.9), q(-0.6, -0.3));
