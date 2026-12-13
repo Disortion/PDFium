@@ -41,6 +41,10 @@ MIN_SDK = 23
 # NativeActivity cannot dlopen them).
 ABI = {"aarch64": "arm64-v8a", "x86_64": "x86_64"}
 
+# Rust triple -> setup_vendor.py key / .vendor/pdfium-android-<name> dir
+# (the vendor layout uses the Android ABI shorthand, not the Rust triple).
+VENDOR = {"aarch64": "arm64", "x86_64": "x64"}
+
 
 def cargo_version() -> tuple[int, int, int, str]:
     txt = open(os.path.join(ROOT, "Cargo.toml"), encoding="utf-8").read()
@@ -149,7 +153,12 @@ def main() -> int:
         jni_dir = os.path.join(link_out, "lib", ABI[args.target])
         os.makedirs(jni_dir, exist_ok=True)
         shutil.copy2(so, os.path.join(jni_dir, "libpdfium_viewer.so"))
-        pdfium = os.path.join(ROOT, ".vendor", f"pdfium-android-{args.target}", "lib", "libpdfium.so")
+        vkey = VENDOR[args.target]
+        pdfium = os.path.join(ROOT, ".vendor", f"pdfium-android-{vkey}", "lib", "libpdfium.so")
+        if not os.path.isfile(pdfium):
+            raise SystemExit(
+                f"missing {pdfium} — run: python3 scripts/setup_vendor.py android-{vkey}"
+            )
         shutil.copy2(pdfium, os.path.join(jni_dir, "libpdfium.so"))
 
         # aapt2's base.apk already holds the root AndroidManifest.xml and
