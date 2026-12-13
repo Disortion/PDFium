@@ -334,7 +334,29 @@ impl Viewer {
 
         // ---- Paint visible pages ----
         let view_h_doc = canvas.height() / self.zoom_display;
-        let (vy0, vy1) = (self.scroll_top - 40.0, self.scroll_top + view_h_doc + 40.0);
+        let scroll_direction = self
+            .scroll_target
+            .map(|target| target - self.scroll_top)
+            .unwrap_or(self.velocity);
+        let (prefetch_before, prefetch_after) = prefetch_extents(view_h_doc, scroll_direction);
+        let (vy0, vy1) = (
+            self.scroll_top - prefetch_before - 40.0,
+            self.scroll_top + view_h_doc + prefetch_after + 40.0,
+        );
+        let prefetch_before_rect = Rect::from_min_max(
+            Pos2::new(
+                canvas.left(),
+                canvas.top() - prefetch_before * self.zoom_display,
+            ),
+            canvas.min,
+        );
+        let prefetch_after_rect = Rect::from_min_max(
+            Pos2::new(canvas.left(), canvas.bottom()),
+            Pos2::new(
+                canvas.right(),
+                canvas.bottom() + prefetch_after * self.zoom_display,
+            ),
+        );
 
         let ctx = ui.ctx().clone();
         let render_zoom = (self.zoom * ctx.pixels_per_point()).min(4.0);
@@ -347,13 +369,17 @@ impl Viewer {
         for page_index in self.layout.visible_range(vy0, vy1) {
             let page = &self.layout.pages[page_index];
             let rect = self.page_screen_rect(page, canvas);
-            if !rect.intersects(canvas) {
+            let is_visible = rect.intersects(canvas);
+            let prefetch_before_page = rect.intersects(prefetch_before_rect);
+            let prefetch_after_page = rect.intersects(prefetch_after_rect);
+            if !is_visible && !prefetch_before_page && !prefetch_after_page {
                 continue;
             }
-            // Paper + shadow
-            ui.painter()
-                .rect_filled(rect.expand(1.0), 2.0, theme.page_shadow);
-            ui.painter().rect_filled(rect, 2.0, theme.paper);
+            if is_visible {
+                ui.painter()
+                    .rect_filled(rect.expand(1.0), 2.0, theme.page_shadow);
+                ui.painter().rect_filled(rect, 2.0, theme.paper);
+            }
 
             // Tiles for this page. Resolution follows the screen's pixel
             // density (capped) so text is sharp on phones; on-screen
@@ -367,10 +393,8 @@ impl Viewer {
                 pi.height_pt,
                 tile::ladder_scale(preview_step),
             );
-            let visible_keys =
-                visible_tile_keys(&grid, pi.rotation, rect, canvas, self.zoom_display);
-            let preview_keys = if preview_step < target_step {
-                visible_tile_keys(&preview_grid, pi.rotation, rect, canvas, self.zoom_display)
+            let visible_keys = if is_visible {
+                visible_tile_keys(&grid, pi.rotation, rect, canvas, self.zoom_display)
             } else {
                 Vec::new()
             };
@@ -427,31 +451,58 @@ impl Viewer {
                     }
                 }
             }
+            let mut preview_keys = Vec::new();
             if target_missing && preview_step < target_step {
-                for key in preview_keys {
-                    if self.cache.get(&key).is_some() {
-                        continue;
-                    }
-                    wanted_tiles.insert(key);
-                    if !self.inflight.contains(&key) {
-                        self.inflight.insert(key);
-                        let rect =
-                            tile_screen_rect(&preview_grid, &key, rect.min, self.zoom_display);
-                        preview_jobs.push((
-                            rect.center().distance_sq(canvas.center()),
-                            Job::Render {
-                                key,
-                                page_w: preview_grid.w,
-                                page_h: preview_grid.h,
-                                preview: true,
-                            },
-                        ));
-                    }
+                preview_keys.extend(visible_tile_keys(
+                    &preview_grid,
+                    pi.rotation,
+                    rect,
+                    canvas,
+                    self.zoom_display,
+                ));
+            }
+            if prefetch_before_page && (pi.rotation == 0 || pi.rotation == 180) {
+                preview_keys.extend(visible_tile_keys(
+                    &preview_grid,
+                    pi.rotation,
+                    rect,
+                    prefetch_before_rect,
+                    self.zoom_display,
+                ));
+            }
+            if prefetch_after_page && (pi.rotation == 0 || pi.rotation == 180) {
+                preview_keys.extend(visible_tile_keys(
+                    &preview_grid,
+                    pi.rotation,
+                    rect,
+                    prefetch_after_rect,
+                    self.zoom_display,
+                ));
+            }
+            preview_keys.sort_unstable();
+            preview_keys.dedup();
+            for key in preview_keys {
+                if self.cache.get(&key).is_some() {
+                    continue;
+                }
+                wanted_tiles.insert(key);
+                if !self.inflight.contains(&key) {
+                    self.inflight.insert(key);
+                    let rect = tile_screen_rect(&preview_grid, &key, rect.min, self.zoom_display);
+                    preview_jobs.push((
+                        rect.center().distance_sq(canvas.center()),
+                        Job::Render {
+                            key,
+                            page_w: preview_grid.w,
+                            page_h: preview_grid.h,
+                            preview: preview_step < target_step,
+                        },
+                    ));
                 }
             }
 
             // Search hit highlight (boxes are PDF points, y-up).
-            if !self.hit_boxes.is_empty() {
+            if is_visible && !self.hit_boxes.is_empty() {
                 let pt_per_doc = 1.0; // layout base_scale = 1 => doc px == pt
                 for &(x0, y0, x1, y1) in &self.hit_boxes {
                     // page-space (pt) -> doc space: y flipped.
@@ -651,6 +702,16 @@ impl Viewer {
     pub fn set_hit(&mut self, hit: Option<SearchHit>, boxes: Vec<(f32, f32, f32, f32)>) {
         self.active_hit = hit;
         self.hit_boxes = boxes;
+    }
+}
+
+fn prefetch_extents(view_height: f32, direction: f32) -> (f32, f32) {
+    if direction > 0.4 {
+        (view_height * 0.25, view_height)
+    } else if direction < -0.4 {
+        (view_height, view_height * 0.25)
+    } else {
+        (view_height * 0.5, view_height * 0.5)
     }
 }
 
@@ -936,6 +997,13 @@ mod tests {
                 scale_step: preview.scale_step,
             }]
         );
+    }
+
+    #[test]
+    fn prefetch_favors_scroll_direction_and_covers_both_sides_when_idle() {
+        assert_eq!(prefetch_extents(100.0, 1.0), (25.0, 100.0));
+        assert_eq!(prefetch_extents(100.0, -1.0), (100.0, 25.0));
+        assert_eq!(prefetch_extents(100.0, 0.0), (50.0, 50.0));
     }
 
     #[test]
