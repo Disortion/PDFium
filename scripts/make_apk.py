@@ -35,6 +35,12 @@ RES = os.path.join(ROOT, "android", "app", "src", "main", "res")
 
 MIN_SDK = 23
 
+# Rust triple -> Android ABI directory name inside the APK (lib/<abi>/).
+# Only these directory names are recognized by the package manager; a Rust
+# target name like "aarch64" would be silently ignored (no libs extracted,
+# NativeActivity cannot dlopen them).
+ABI = {"aarch64": "arm64-v8a", "x86_64": "x86_64"}
+
 
 def cargo_version() -> tuple[int, int, int, str]:
     txt = open(os.path.join(ROOT, "Cargo.toml"), encoding="utf-8").read()
@@ -102,8 +108,14 @@ def main() -> int:
 
     # 2. resources + manifest ----------------------------------------
     sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or "."
+    # Only numeric platform dirs (android-34, android-35). SDK-extension
+    # dirs like android-ext12 have no usable android.jar and would crash
+    # the int() sort key (they exist on GitHub's runners).
     platforms = sorted(
-        (d for d in _glob.glob(os.path.join(sdk, "platforms", "android-*")) if os.path.isdir(d)),
+        (
+            d for d in _glob.glob(os.path.join(sdk, "platforms", "android-*"))
+            if os.path.isdir(d) and d.rsplit("-", 1)[1].isdigit()
+        ),
         key=lambda d: int(d.rsplit("-", 1)[1]),
     )
     if not platforms:
@@ -132,15 +144,26 @@ def main() -> int:
         ], check=True)
 
         # 3. add native libs ------------------------------------------
-        jni_dir = os.path.join(link_out, "lib", rust_target.replace("-linux-android", ""))
+        jni_dir = os.path.join(link_out, "lib", ABI[args.target])
         os.makedirs(jni_dir, exist_ok=True)
         shutil.copy2(so, os.path.join(jni_dir, "libpdfium_viewer.so"))
         pdfium = os.path.join(ROOT, ".vendor", f"pdfium-android-{args.target}", "lib", "libpdfium.so")
         shutil.copy2(pdfium, os.path.join(jni_dir, "libpdfium.so"))
 
+        # aapt2's base.apk already holds the root AndroidManifest.xml and
+        # resources. Add the native libs INTO that zip — wrapping base.apk
+        # in a new archive would bury the manifest and the APK would not
+        # install.
         apk_unaligned = os.path.join(tmp, "unaligned.apk")
-        # aapt2 wrote base.apk; re-zip from the staged dir (flat layout).
-        subprocess.run(["zip", "-q", "-r", apk_unaligned, "."], cwd=link_out, check=True)
+        shutil.copy2(os.path.join(link_out, "base.apk"), apk_unaligned)
+        subprocess.run(
+            [
+                "zip", "-q", apk_unaligned,
+                os.path.join("lib", ABI[args.target], "libpdfium_viewer.so"),
+                os.path.join("lib", ABI[args.target], "libpdfium.so"),
+            ],
+            cwd=link_out, check=True,
+        )
 
         # 4. zipalign ---------------------------------------------------
         print("+ zipalign")
@@ -156,7 +179,9 @@ def main() -> int:
         subprocess.run([
             sdk_tool("apksigner"), "sign",
             "--ks", keystore,
-            "--ks-pass", os.environ.get("ANDROID_KEYSTORE_PASS", "android"),
+            # apksigner only accepts coded passwords: pass:<pw> / env:<name>
+            # / file:<path> — a bare value is rejected at startup.
+            "--ks-pass", "pass:" + os.environ.get("ANDROID_KEYSTORE_PASS", "android"),
             "--out", out,
             aligned,
         ], check=True)
