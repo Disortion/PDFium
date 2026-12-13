@@ -190,15 +190,25 @@ jobs:
           api-level: 34
           arch: x86_64
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          # android-emulator-runner executes EACH line below as its own
+          # `sh -c`, so multi-line constructs (if/for) die with "Syntax
+          # error: end of file unexpected" — which is exactly how the
+          # v1.0.2 smoke job failed without ever checking the launch.
+          # One command per line; state passes through files; logcat is
+          # dumped UNCONDITIONALLY before the assertion so any crash is
+          # diagnosable from the log.
           script: |
+            adb logcat -c
             adb install -r dist/*.apk
             adb shell pm path io.github.disortion.pdfium
             adb shell am start -n io.github.disortion.pdfium/android.app.NativeActivity
-            sleep 8
-            PID=$(adb shell pidof io.github.disortion.pdfium | tr -d '\r')
-            if [ -z "$PID" ]; then
-              echo "app process died after launch"
-              adb logcat -d -s PDFium:* AndroidRuntime:* DEBUG:*
-              exit 1
-            fi
-            echo "installed and running (pid $PID)"
+            sleep 10
+            adb shell pidof io.github.disortion.pdfium > /tmp/pdfium.pid || true
+            adb logcat -d -s PDFium:* AndroidRuntime:* DEBUG:* libc:* > /tmp/pdfium.logcat || true
+            adb logcat -d -b crash > /tmp/pdfium.crash || true
+            echo "===== logcat: PDFium / AndroidRuntime / DEBUG / libc ====="
+            cat /tmp/pdfium.logcat
+            echo "===== logcat: crash buffer ====="
+            cat /tmp/pdfium.crash
+            test -s /tmp/pdfium.pid
+            echo "installed and running (pid $(cat /tmp/pdfium.pid))"

@@ -40,6 +40,24 @@ fn android_main(app: android_activity::AndroidApp) {
     );
     log::info!("android_main: PDFium {} starting", crate::VERSION);
 
+    // The release profile uses panic = "abort": the default hook prints
+    // to stderr, which never reaches logcat, so a Rust panic looks like a
+    // silent SIGABRT ("app keeps crashing" with nothing in the log). Route
+    // panics through the logger so the message + location land in logcat
+    // under the PDFium tag (and in the CI smoke dump) before the abort.
+    std::panic::set_hook(Box::new(|info| {
+        let msg = info
+            .payload()
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("unknown panic");
+        match info.location() {
+            Some(loc) => log::error!("PANIC {}:{}: {msg}", loc.file(), loc.line()),
+            None => log::error!("PANIC: {msg}"),
+        }
+    }));
+
     // Tell the loader where the APK keeps its native libraries.
     library::set_android_native_dir(guess_native_library_dir(&app));
 
