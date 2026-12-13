@@ -135,8 +135,10 @@ def main() -> int:
             sdk_tool("aapt2"), "link",
             "-I", android_jar,
             "--manifest", MANIFEST,
-            "--versionCode", str(vcode),
-            "--versionName", vstr,
+            # aapt2 flags are kebab-case; --versionCode (aapt1 style)
+            # exits with "unknown option".
+            "--version-code", str(vcode),
+            "--version-name", vstr,
             "--min-sdk-version", str(MIN_SDK),
             "--target-sdk-version", target_api,
             "-o", os.path.join(link_out, "base.apk"),
