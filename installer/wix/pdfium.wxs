@@ -12,13 +12,16 @@
   Build (see .github/workflows/release.yml):
     wix build -arch x64 -d Version=1.0.0 -d BinDir=dist/bin \
               installer/wix/pdfium.wxs -o PDFium-1.0.0-x64.msi
+
+  Variables passed with -d are referenced with the $(var.Name) preprocessor
+  syntax — MSBuild-style $(Name) does not resolve under the wix CLI.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
 
   <Package
       Name="PDFium"
       Manufacturer="Disortion"
-      Version="$(Version)"
+      Version="$(var.Version)"
       UpgradeCode="7A5E48C1-1B47-4CD8-9C2E-5FD0B2A741A3"
       Scope="perUser"
       Compressed="yes"
@@ -39,7 +42,7 @@
     <Property Id="ARPNOREPAIR" Value="1" />
 
     <!-- The exe's embedded icon doubles as the shortcut icon. -->
-    <Icon Id="AppIcon.exe" SourceFile="$(BinDir)\pdfium-viewer.exe" />
+    <Icon Id="AppIcon.exe" SourceFile="$(var.BinDir)\pdfium-viewer.exe" />
 
     <Feature Id="Main" Title="PDFium" Level="1">
       <ComponentGroupRef Id="ProductComponents" />
@@ -54,7 +57,7 @@
   <Fragment>
     <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
       <Component Id="PdfiumExe" Guid="*">
-        <File Id="PdfiumExeFile" Source="$(BinDir)\pdfium-viewer.exe" KeyPath="yes" />
+        <File Id="PdfiumExeFile" Source="$(var.BinDir)\pdfium-viewer.exe" KeyPath="yes" />
         <Shortcut Id="StartMenuShortcut"
                   Directory="ProgramMenuFolder"
                   Name="PDFium"
@@ -63,7 +66,7 @@
                   Icon="AppIcon.exe" />
       </Component>
       <Component Id="PdfiumDll" Guid="*">
-        <File Id="PdfiumDllFile" Source="$(BinDir)\pdfium.dll" KeyPath="yes" />
+        <File Id="PdfiumDllFile" Source="$(var.BinDir)\pdfium.dll" KeyPath="yes" />
       </Component>
     </ComponentGroup>
   </Fragment>

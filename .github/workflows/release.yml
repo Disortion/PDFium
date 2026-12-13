@@ -57,7 +57,12 @@ jobs:
       - name: Build per-user MSI (WiX v6)
         shell: pwsh
         run: |
-          dotnet tool install --global wix
+          # Pin the tool: an unversioned install now resolves WiX v7, which
+          # refuses to run until the Open Source Maintenance Fee EULA is
+          # accepted (WIX7015). v6 is what this .wxs targets, has no OSMF
+          # gate, and needs no extensions. Moving to v7 later requires
+          # accepting the OSMF terms first (https://wixtoolset.org/osmf/).
+          dotnet tool install --global wix --version 6.0.2
           $bin = Join-Path $pwd "dist/bin"
           wix build -arch x64 `
             -d Version=$env:VERSION `

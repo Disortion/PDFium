@@ -25,13 +25,15 @@ jobs:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
 
-      # NDK for the linker; modern NDKs only ship clang/lld. rustup's cc
-      # crate picks ANDROID_NDK_HOME/toolchains/llvm automatically.
+      # NDK for the linker; modern NDKs only ship clang/lld. The Rust linker
+      # for the android targets is wired up by .cargo/config.toml (NDK clang
+      # wrappers); the PATH line below makes those wrappers resolvable.
       - name: Install NDK
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             "ndk;27.0.12077973" > /dev/null || true
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
+          echo "$ANDROID_HOME/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"
 
       - name: Fetch assets (fonts, icons incl. Android mipmaps)
         run: python3 scripts/fetch_assets.py
@@ -67,6 +69,7 @@ jobs:
             "platforms;android-34" \
             "build-tools;34.0.0" > /dev/null
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
+          echo "$ANDROID_HOME/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"
 
       - name: Fetch assets (fonts, icons incl. Android mipmaps)
         run: python3 scripts/fetch_assets.py

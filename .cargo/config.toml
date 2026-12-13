@@ -1,0 +1,18 @@
+# Read by Cargo for every build run from the repository root.
+#
+# Android cross-builds: rustc's default linker for the *-linux-android targets
+# is the host `cc`, which cannot link Android binaries — before this file the
+# APK job died at `cargo build --target=aarch64-linux-android` with
+# "error: linking with `cc` failed" (cargo check/clippy never link, so the
+# check job stays green and only the release build trips). Point the targets
+# at the NDK's clang wrappers instead; the API level matches MIN_SDK (23)
+# in scripts/make_apk.py.
+#
+# The wrappers live in $ANDROID_NDK_HOME/toolchains/llvm/prebuilt/<host>/bin:
+# CI puts that directory on PATH (.github/workflows/android.yml). Locally,
+# put it on PATH yourself or use `cargo ndk` (see docs/ANDROID.md).
+[target.aarch64-linux-android]
+linker = "aarch64-linux-android23-clang"
+
+[target.x86_64-linux-android]
+linker = "x86_64-linux-android23-clang"
