@@ -77,6 +77,7 @@ pub enum Job {
         key: TileKey,
         page_w: u32,
         page_h: u32,
+        preview: bool,
     },
     /// Internal: stop everything (document closed).
     Drain,
@@ -144,11 +145,19 @@ impl TileCache {
     /// Drop tiles at scale steps far from `current` — during a pinch the
     /// intermediate states are garbage the moment the gesture ends.
     pub fn purge_far_scales(&self, current_step: u8) {
+        self.purge_scales(&[current_step]);
+    }
+
+    pub fn purge_scales(&self, current_steps: &[u8]) {
         let mut store = self.store.write();
         let dead: Vec<u8> = store
             .keys()
             .copied()
-            .filter(|s| s.abs_diff(current_step) > 1)
+            .filter(|scale| {
+                !current_steps
+                    .iter()
+                    .any(|step| (*scale).abs_diff(*step) <= 1)
+            })
             .collect();
         for s in dead {
             if let Some(map) = store.remove(&s) {
@@ -336,5 +345,23 @@ mod tests {
         assert!(cache.get(&dummy_key(0, 0, 0, 0)).is_none());
         assert!(cache.get(&dummy_key(0, 0, 0, 4)).is_some());
         assert!(cache.get(&dummy_key(0, 0, 0, 10)).is_none());
+    }
+
+    #[test]
+    fn purge_scales_keeps_preview_and_target_bands() {
+        let cache = TileCache::new(64 * 1024 * 1024);
+        for step in [1u8, 2, 3, 5, 6, 7, 9] {
+            cache.insert(RenderedTile {
+                key: dummy_key(0, 0, 0, step),
+                width: 8,
+                height: 8,
+                rgba: rgba_of(8 * 8 * 4),
+            });
+        }
+        cache.purge_scales(&[2, 6]);
+        for step in [1u8, 2, 3, 5, 6, 7] {
+            assert!(cache.get(&dummy_key(0, 0, 0, step)).is_some());
+        }
+        assert!(cache.get(&dummy_key(0, 0, 0, 9)).is_none());
     }
 }

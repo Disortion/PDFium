@@ -338,8 +338,11 @@ impl Viewer {
 
         let ctx = ui.ctx().clone();
         let render_zoom = (self.zoom * ctx.pixels_per_point()).min(4.0);
-        self.cache.purge_far_scales(tile::snap_scale(render_zoom));
-        let mut to_schedule: Vec<(f32, Job)> = Vec::new();
+        let target_step = tile::snap_scale(render_zoom);
+        let preview_step = target_step.min(tile::snap_scale(0.25));
+        self.cache.purge_scales(&[target_step, preview_step]);
+        let mut preview_jobs: Vec<(f32, Job)> = Vec::new();
+        let mut target_jobs: Vec<(f32, Job)> = Vec::new();
         let mut wanted_tiles = HashSet::new();
         for page_index in self.layout.visible_range(vy0, vy1) {
             let page = &self.layout.pages[page_index];
@@ -358,25 +361,20 @@ impl Viewer {
             let pi = &doc.pages[page.index];
             let grid =
                 tile::PageTileGrid::new(page.index as u32, pi.width_pt, pi.height_pt, render_zoom);
-            let visible_keys = if pi.rotation == 90 || pi.rotation == 270 {
-                grid.all_tiles()
+            let preview_grid = tile::PageTileGrid::new(
+                page.index as u32,
+                pi.width_pt,
+                pi.height_pt,
+                tile::ladder_scale(preview_step),
+            );
+            let visible_keys =
+                visible_tile_keys(&grid, pi.rotation, rect, canvas, self.zoom_display);
+            let preview_keys = if preview_step < target_step {
+                visible_tile_keys(&preview_grid, pi.rotation, rect, canvas, self.zoom_display)
             } else {
-                let visible = rect.intersect(canvas);
-                let raster_per_screen = grid.scale / self.zoom_display;
-                let x0 = ((visible.left() - rect.left()) * raster_per_screen)
-                    .floor()
-                    .max(0.0) as u32;
-                let y0 = ((visible.top() - rect.top()) * raster_per_screen)
-                    .floor()
-                    .max(0.0) as u32;
-                let x1 = (((visible.right() - rect.left()) * raster_per_screen).ceil() as u32)
-                    .saturating_sub(1)
-                    .min(grid.w.saturating_sub(1));
-                let y1 = (((visible.bottom() - rect.top()) * raster_per_screen).ceil() as u32)
-                    .saturating_sub(1)
-                    .min(grid.h.saturating_sub(1));
-                grid.tiles_in(x0, y0, x1, y1)
+                Vec::new()
             };
+            let mut target_missing = false;
             for key in visible_keys {
                 let t_rect = tile_screen_rect(&grid, &key, rect.min, self.zoom_display);
                 match self.cache.get(&key) {
@@ -385,10 +383,10 @@ impl Viewer {
                         paint_tile(ui, id, t_rect);
                     }
                     None => {
+                        target_missing = true;
                         wanted_tiles.insert(key);
                         // Placeholder: cached coarser tiles that cover this
                         // area, each drawn at its own (different) rect.
-                        let (ox, oy) = key.origin();
                         for step in (0..key.scale_step).rev() {
                             let g0 = tile::PageTileGrid::new(
                                 page.index as u32,
@@ -396,17 +394,8 @@ impl Viewer {
                                 pi.height_pt,
                                 tile::ladder_scale(step),
                             );
-                            let f = g0.scale / grid.scale;
-                            let x0 = (ox * f) as u32;
-                            let y0 = (oy * f) as u32;
-                            let x1 = (((ox + tile::TILE as f32) * f) as u32)
-                                .saturating_sub(1)
-                                .max(x0);
-                            let y1 = (((oy + tile::TILE as f32) * f) as u32)
-                                .saturating_sub(1)
-                                .max(y0);
                             let mut found = false;
-                            for fk in g0.tiles_in(x0, y0, x1, y1) {
+                            for fk in lower_scale_tiles(&key, &grid, &g0) {
                                 if let Some(ft) = self.cache.get(&fk) {
                                     let fr =
                                         tile_screen_rect(&g0, &fk, rect.min, self.zoom_display);
@@ -419,17 +408,44 @@ impl Viewer {
                                 break;
                             }
                         }
-                        if !self.inflight.contains(&key) {
+                        let preview_ready = preview_step == target_step
+                            || lower_scale_tiles(&key, &grid, &preview_grid)
+                                .iter()
+                                .all(|preview_key| self.cache.get(preview_key).is_some());
+                        if preview_ready && !self.inflight.contains(&key) {
                             self.inflight.insert(key);
-                            to_schedule.push((
+                            target_jobs.push((
                                 t_rect.center().distance_sq(canvas.center()),
                                 Job::Render {
                                     key,
                                     page_w: grid.w,
                                     page_h: grid.h,
+                                    preview: false,
                                 },
                             ));
                         }
+                    }
+                }
+            }
+            if target_missing && preview_step < target_step {
+                for key in preview_keys {
+                    if self.cache.get(&key).is_some() {
+                        continue;
+                    }
+                    wanted_tiles.insert(key);
+                    if !self.inflight.contains(&key) {
+                        self.inflight.insert(key);
+                        let rect =
+                            tile_screen_rect(&preview_grid, &key, rect.min, self.zoom_display);
+                        preview_jobs.push((
+                            rect.center().distance_sq(canvas.center()),
+                            Job::Render {
+                                key,
+                                page_w: preview_grid.w,
+                                page_h: preview_grid.h,
+                                preview: true,
+                            },
+                        ));
                     }
                 }
             }
@@ -462,11 +478,13 @@ impl Viewer {
         // are skipped by workers, leaving them free for the latest position.
         self.inflight.retain(|key| wanted_tiles.contains(key));
 
-        // Submit nearest tiles first so the viewport fills before nearby pages.
+        // Render coarse previews before detailed tiles so every page appears
+        // quickly and sharpens progressively as higher-quality work completes.
         if let Some(pool) = &self.pool {
             pool.set_wanted_tiles(wanted_tiles);
-            to_schedule.sort_by(|a, b| a.0.total_cmp(&b.0));
-            for (_, job) in to_schedule {
+            preview_jobs.sort_by(|a, b| a.0.total_cmp(&b.0));
+            target_jobs.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for (_, job) in preview_jobs.into_iter().chain(target_jobs) {
                 let key = match &job {
                     Job::Render { key, .. } => *key,
                     Job::Drain => continue,
@@ -634,6 +652,52 @@ impl Viewer {
         self.active_hit = hit;
         self.hit_boxes = boxes;
     }
+}
+
+fn visible_tile_keys(
+    grid: &tile::PageTileGrid,
+    rotation: u16,
+    page_rect: Rect,
+    canvas: Rect,
+    zoom: f32,
+) -> Vec<TileKey> {
+    if rotation == 90 || rotation == 270 {
+        return grid.all_tiles();
+    }
+
+    let visible = page_rect.intersect(canvas);
+    let raster_per_screen = grid.scale / zoom;
+    let x0 = ((visible.left() - page_rect.left()) * raster_per_screen)
+        .floor()
+        .max(0.0) as u32;
+    let y0 = ((visible.top() - page_rect.top()) * raster_per_screen)
+        .floor()
+        .max(0.0) as u32;
+    let x1 = (((visible.right() - page_rect.left()) * raster_per_screen).ceil() as u32)
+        .saturating_sub(1)
+        .min(grid.w.saturating_sub(1));
+    let y1 = (((visible.bottom() - page_rect.top()) * raster_per_screen).ceil() as u32)
+        .saturating_sub(1)
+        .min(grid.h.saturating_sub(1));
+    grid.tiles_in(x0, y0, x1, y1)
+}
+
+fn lower_scale_tiles(
+    key: &TileKey,
+    grid: &tile::PageTileGrid,
+    lower_grid: &tile::PageTileGrid,
+) -> Vec<TileKey> {
+    let (ox, oy) = key.origin();
+    let ratio = lower_grid.scale / grid.scale;
+    let x0 = (ox * ratio) as u32;
+    let y0 = (oy * ratio) as u32;
+    let x1 = (((ox + tile::TILE as f32) * ratio) as u32)
+        .saturating_sub(1)
+        .max(x0);
+    let y1 = (((oy + tile::TILE as f32) * ratio) as u32)
+        .saturating_sub(1)
+        .max(y0);
+    lower_grid.tiles_in(x0, y0, x1, y1)
 }
 
 /// On-screen rect (points) of one tile. Edge tiles are smaller than
@@ -851,6 +915,27 @@ mod tests {
         let ellipse = shape_outline(Tool::Ellipse, start, end, 0.5);
         assert_eq!(ellipse.len(), 33);
         assert!((ellipse[0].0.distance(ellipse[32].0)) < 0.001);
+    }
+
+    #[test]
+    fn target_tiles_map_to_the_coarse_preview_tiles() {
+        let target = tile::PageTileGrid::new(0, 1000.0, 1000.0, 1.5);
+        let preview = tile::PageTileGrid::new(0, 1000.0, 1000.0, 0.25);
+        let key = TileKey {
+            page: 0,
+            tx: 1,
+            ty: 1,
+            scale_step: target.scale_step,
+        };
+        assert_eq!(
+            lower_scale_tiles(&key, &target, &preview),
+            vec![TileKey {
+                page: 0,
+                tx: 0,
+                ty: 0,
+                scale_step: preview.scale_step,
+            }]
+        );
     }
 
     #[test]

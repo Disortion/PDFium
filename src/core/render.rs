@@ -101,11 +101,12 @@ fn worker_loop(
                 key,
                 page_w,
                 page_h,
+                preview,
             } => {
                 if !wanted_tiles.read().contains(&key) {
                     continue;
                 }
-                let out = render_tile(&doc, key, page_w, page_h);
+                let out = render_tile(&doc, key, page_w, page_h, preview);
                 match out {
                     Ok(tile) => {
                         let _ = done.send(Done::Ready(tile));
@@ -133,6 +134,7 @@ pub fn render_tile(
     key: TileKey,
     page_w: u32,
     page_h: u32,
+    preview: bool,
 ) -> Result<RenderedTile, String> {
     let _ = ladder_scale(key.scale_step); // scale already baked into page_w/h
     let page = doc
@@ -159,7 +161,7 @@ pub fn render_tile(
         .set_target_width(page_w as Pixels)
         .set_target_height(page_h as Pixels)
         .set_origin(-x0, -y0)
-        .use_lcd_text_rendering(true) // crisp on IWB panels
+        .use_lcd_text_rendering(!preview)
         .render_annotations(true);
 
     page.render_into_bitmap_with_config(&mut bitmap, &config)
@@ -198,6 +200,7 @@ mod tests {
             key,
             page_w: 512,
             page_h: 512,
+            preview: false,
         });
         match pool
             .done_rx
