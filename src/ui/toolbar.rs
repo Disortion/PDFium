@@ -20,7 +20,7 @@ use crate::ui::font as uifont;
 use crate::ui::icons::{self, Icon};
 use crate::ui::ink::InkStyle;
 use crate::ui::inkbar::{self, InkBarAction};
-use crate::ui::theme::{panel_shadow, Mode, Theme, DIAL_SIZE, TOP_STRIP_HEIGHT, TOUCH_TARGET};
+use crate::ui::theme::{Mode, Theme, DIAL_SIZE, TOP_STRIP_HEIGHT, TOUCH_TARGET};
 
 /// Hit-target size of the ledge buttons (finger / pen friendly).
 const LEDGE_BUTTON: f32 = 48.0;
@@ -228,7 +228,7 @@ pub fn show_ledge(
 
     // -- Left ledge: the pen, and the ink palette while a tool is active --
     let left_anchor = Pos2::new(canvas.left() + margin, canvas.bottom() - margin);
-    egui::Area::new(egui::Id::new("pdfium-ledge-ink"))
+    egui::Area::new(egui::Id::unique("pdfium-ledge-ink"))
         .order(egui::Order::Foreground)
         .pivot(Align2::LEFT_BOTTOM)
         .fixed_pos(left_anchor)
@@ -238,7 +238,7 @@ pub fn show_ledge(
                 .stroke(Stroke::new(1.0, theme.hairline))
                 .corner_radius(14)
                 .inner_margin(Margin::symmetric(8, 6))
-                .shadow(panel_shadow())
+                .shadow(Theme::panel_shadow())
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
@@ -284,7 +284,7 @@ pub fn show_ledge(
 
     // -- Right ledge: zoom and fit, then the page cluster on the corner --
     let right_anchor = Pos2::new(canvas.right() - margin, canvas.bottom() - margin);
-    let nav = egui::Area::new(egui::Id::new("pdfium-ledge-nav"))
+    let nav = egui::Area::new(egui::Id::unique("pdfium-ledge-nav"))
         .order(egui::Order::Foreground)
         .pivot(Align2::RIGHT_BOTTOM)
         .fixed_pos(right_anchor)
@@ -294,7 +294,7 @@ pub fn show_ledge(
                 .stroke(Stroke::new(1.0, theme.hairline))
                 .corner_radius(14)
                 .inner_margin(Margin::symmetric(8, 6))
-                .shadow(panel_shadow())
+                .shadow(Theme::panel_shadow())
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
@@ -504,7 +504,7 @@ fn keypad(
     const KEY: egui::Vec2 = egui::vec2(76.0, 56.0);
     let valid = st.target(view.pages).is_some();
 
-    let area = egui::Area::new(egui::Id::new("pdfium-keypad"))
+    let area = egui::Area::new(egui::Id::unique("pdfium-keypad"))
         .order(egui::Order::Foreground)
         .pivot(Align2::CENTER_BOTTOM)
         .fixed_pos(Pos2::new(dial.center().x, ledge_top - 10.0))
@@ -514,7 +514,7 @@ fn keypad(
                 .stroke(Stroke::new(1.0, theme.hairline))
                 .corner_radius(20)
                 .inner_margin(Margin::same(12))
-                .shadow(panel_shadow())
+                .shadow(Theme::panel_shadow())
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
                     ui.label(

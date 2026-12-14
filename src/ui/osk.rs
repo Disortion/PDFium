@@ -15,7 +15,7 @@
 use egui::{vec2, Align2, Pos2, Sense, Vec2};
 
 use crate::ui::icons::{self, Icon};
-use crate::ui::theme::{panel_shadow, Theme, TOUCH_TARGET};
+use crate::ui::theme::{Theme, TOUCH_TARGET};
 
 /// Keyboard state: visible, and which alphabet is up. Arabic by default —
 /// flipping to Latin is one tap.
@@ -85,7 +85,7 @@ pub fn show(
         .max(screen.left() + 8.0);
     let anchor = Pos2::new(x, screen.bottom() - 88.0);
 
-    egui::Area::new(egui::Id::new("pdfium-osk"))
+    egui::Area::new(egui::Id::unique("pdfium-osk"))
         .order(egui::Order::Foreground)
         .pivot(Align2::LEFT_BOTTOM)
         .fixed_pos(anchor)
@@ -95,7 +95,7 @@ pub fn show(
                 .stroke(egui::Stroke::new(1.0, theme.hairline))
                 .corner_radius(14)
                 .inner_margin(egui::Margin::same(12))
-                .shadow(panel_shadow())
+                .shadow(Theme::panel_shadow())
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = vec2(gap, gap);
 
