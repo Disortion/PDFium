@@ -666,7 +666,9 @@ impl Viewer {
 
         // Touch events -> gesture engine. A press only counts if it starts
         // on the canvas, so taps on the toolbars never leave ink behind.
-        self.gestures.set_drawing(self.style.tool.draws());
+        // While the ink palette is expanded, drawing is suspended so taps
+        // on its chips never land as stray strokes on the page.
+        self.gestures.set_drawing(self.style.drawing_enabled());
         let events: Vec<egui::Event> = ui.input(|i| i.events.clone());
         for ev in &events {
             if !event_in_canvas(ev, canvas) {

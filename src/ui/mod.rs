@@ -13,6 +13,7 @@
 //! * [`sidebar`] — thumbnails + search results panel.
 //! * [`gestures`] — StarBoard/touch handling: pan, pinch, two-finger,
 //!   pen-with-barrel, palm rejection.
+//! * [`icons`] / [`lucide`] — Lucide icon geometry, stroked as polylines.
 
 pub mod filedialog;
 pub mod filepicker;
@@ -21,6 +22,7 @@ pub mod gestures;
 pub mod icons;
 pub mod ink;
 pub mod inkbar;
+pub mod lucide;
 pub mod osk;
 pub mod sidebar;
 pub mod theme;

@@ -1,13 +1,14 @@
-//! Ink palette rendered INSIDE the left ledge while a drawing tool is
-//! active: tool chips, colour swatches, sizes, undo / clear / done. Text
-//! chips and painted swatches only — no icon fonts (see `icons.rs`).
+//! Ink palette rendered INSIDE the left ledge while it is expanded:
+//! tool icons, colour swatches, sizes, undo / clear / done. All Lucide
+//! icons and painted swatches — no icon fonts (see `icons.rs`).
 //!
 //! The chips scroll sideways within the width the ledge gives them (see
 //! `toolbar::show_ledge`), so a small board never pushes the palette over
-//! the navigation ledge on the other side of the screen.
+//! the page dial on the other side of the screen.
 
-use egui::{vec2, Color32, FontId, Sense, Stroke, Ui};
+use egui::{vec2, Color32, Sense, Stroke, Ui};
 
+use crate::ui::icons::{self, Icon};
 use crate::ui::ink::{InkStyle, Tool, PALETTE};
 use crate::ui::theme::{Theme, TOUCH_TARGET};
 
@@ -16,6 +17,20 @@ pub enum InkBarAction {
     Undo,
     Clear,
     Done,
+}
+
+/// The icon each drawing tool shows on its chip.
+fn tool_icon(t: Tool) -> Icon {
+    match t {
+        Tool::Hand => Icon::Pen, // unreachable: the palette lists draw tools only
+        Tool::Pen => Icon::Pen,
+        Tool::Marker => Icon::Marker,
+        Tool::Highlighter => Icon::Highlighter,
+        Tool::Line => Icon::Line,
+        Tool::Rectangle => Icon::Rectangle,
+        Tool::Ellipse => Icon::Ellipse,
+        Tool::Eraser => Icon::Eraser,
+    }
 }
 
 /// Draw the ink palette chips, scrolling horizontally inside `max_w`.
@@ -40,7 +55,7 @@ pub fn chips(ui: &mut Ui, theme: &Theme, style: &mut InkStyle, max_w: f32) -> Op
                     Tool::Ellipse,
                     Tool::Eraser,
                 ] {
-                    if chip(ui, theme, t.label(), style.tool == t) {
+                    if icon_chip(ui, theme, tool_icon(t), t.label(), style.tool == t) {
                         style.select(t);
                     }
                 }
@@ -59,14 +74,11 @@ pub fn chips(ui: &mut Ui, theme: &Theme, style: &mut InkStyle, max_w: f32) -> Op
                     }
                 }
                 ui.separator();
-                if chip(ui, theme, "Undo", false) {
+                if icon_chip(ui, theme, Icon::Undo, "Undo", false) {
                     action = Some(InkBarAction::Undo);
                 }
-                if chip(ui, theme, "Clear", false) {
+                if icon_chip(ui, theme, Icon::Clear, "Clear", false) {
                     action = Some(InkBarAction::Clear);
-                }
-                if chip(ui, theme, "Done", false) {
-                    action = Some(InkBarAction::Done);
                 }
                 ui.add_space(4.0);
             });
@@ -74,28 +86,44 @@ pub fn chips(ui: &mut Ui, theme: &Theme, style: &mut InkStyle, max_w: f32) -> Op
     action
 }
 
-fn chip(ui: &mut Ui, theme: &Theme, label: &str, selected: bool) -> bool {
-    let col = if selected {
-        Color32::WHITE
-    } else {
-        theme.bar_text
-    };
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), FontId::proportional(14.0), col);
-    let size = vec2(galley.size().x + 24.0, TOUCH_TARGET * 0.8);
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+/// The "Done" button that closes the palette and starts drawing.
+/// Kept outside `chips` so the ledge can pin it at the end of the row,
+/// always visible even when the chips are scrolled sideways.
+pub fn done_button(ui: &mut Ui, theme: &Theme) -> bool {
+    let size = TOUCH_TARGET * 0.9;
+    let r = icons::button(ui, Icon::Done, theme.on_accent, theme.accent, size, true);
+    r.on_hover_text("Done — close the palette and draw")
+        .clicked()
+}
+
+fn icon_chip(ui: &mut Ui, theme: &Theme, icon: Icon, tooltip: &str, selected: bool) -> bool {
+    let (rect, resp) =
+        ui.allocate_exact_size(vec2(TOUCH_TARGET * 0.8, TOUCH_TARGET * 0.8), Sense::click());
+    let p = ui.painter();
     let bg = if selected {
-        theme.accent
+        theme.accent.gamma_multiply(0.25)
     } else if resp.hovered() || resp.is_pointer_button_down_on() {
         theme.hairline
     } else {
         Color32::TRANSPARENT
     };
-    ui.painter().rect_filled(rect, 8.0, bg);
-    let pos = rect.center() - galley.size() / 2.0;
-    ui.painter().galley(pos, galley, Color32::WHITE);
-    resp.clicked()
+    p.rect_filled(rect, 8.0, bg);
+    if selected {
+        p.rect_stroke(
+            rect,
+            8.0,
+            Stroke::new(2.0, theme.accent),
+            egui::StrokeKind::Inside,
+        );
+    }
+    icons::paint(
+        ui,
+        icon,
+        rect.center(),
+        TOUCH_TARGET * 0.8 * 0.30,
+        theme.bar_text,
+    );
+    resp.on_hover_text(tooltip).clicked()
 }
 
 fn swatch(ui: &mut Ui, theme: &Theme, color: Color32, selected: bool) -> bool {

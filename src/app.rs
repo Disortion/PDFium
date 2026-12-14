@@ -394,6 +394,14 @@ impl App {
                         .fill(self.theme.bar_bg)
                         .stroke(egui::Stroke::new(1.0, self.theme.hairline))
                         .show(ui, |ui| {
+                            let view = LedgeView {
+                                page: self.viewer.current_page(600.0),
+                                pages: self.viewer.page_count(),
+                                zoom: self.viewer.zoom,
+                                ink_on: self.viewer.style.tool.draws(),
+                                palette_open: self.viewer.style.palette_open(),
+                                ink_color: self.viewer.style.color,
+                            };
                             crate::ui::toolbar::show_top(
                                 ui,
                                 &self.theme,
@@ -401,6 +409,7 @@ impl App {
                                 self.search_open,
                                 self.theme_mode,
                                 self.viewer.doc.is_some(),
+                                view,
                                 ToolbarCtx {
                                     on_action: &mut on_action,
                                 },
@@ -477,6 +486,8 @@ impl App {
                             pages: self.viewer.page_count(),
                             zoom: self.viewer.zoom,
                             ink_on: self.viewer.style.tool.draws(),
+                            palette_open: self.viewer.style.palette_open(),
+                            ink_color: self.viewer.style.color,
                         };
                         let mut push = |a: ToolbarAction| ledge_actions.push(a);
                         crate::ui::toolbar::show_ledge(
@@ -498,12 +509,12 @@ impl App {
             for a in ledge_actions.drain(..) {
                 self.apply_action(a);
             }
-            // The ink palette lives inside the left ledge now; its chips
-            // report undo / clear / done here.
+            // The ink palette lives inside the left ledge; its chips report
+            // undo / clear / done here.
             match ink_action {
                 Some(InkBarAction::Undo) => self.viewer.undo_ink(),
                 Some(InkBarAction::Clear) => self.viewer.clear_ink(),
-                Some(InkBarAction::Done) => self.viewer.style.toggle(),
+                Some(InkBarAction::Done) => self.viewer.style.done(),
                 None => {}
             }
             match empty_action {
@@ -626,6 +637,18 @@ impl App {
         if ctrl && ctx.input(|i| i.key_pressed(egui::Key::G)) && self.viewer.doc.is_some() {
             self.toolbar.open_keypad();
         }
+        // Zoom shortcuts back the toolbar tooltips: both the Equals row
+        // (with or without Shift, i.e. "+" too) and Minus.
+        if self.viewer.doc.is_some() {
+            let zoom_in_key =
+                ctx.input(|i| i.key_pressed(egui::Key::Equals) || i.key_pressed(egui::Key::Plus));
+            if ctrl && zoom_in_key {
+                self.apply_action(ToolbarAction::ZoomIn);
+            }
+            if ctrl && ctx.input(|i| i.key_pressed(egui::Key::Minus)) {
+                self.apply_action(ToolbarAction::ZoomOut);
+            }
+        }
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             // Esc peels one layer at a time: keyboard first, then find.
             if self.sidebar.osk.open {
@@ -737,7 +760,8 @@ impl App {
             ToolbarAction::FitPage => self.viewer.fit_page(),
             ToolbarAction::ActualSize => self.viewer.actual_size(),
             ToolbarAction::InkClear => self.viewer.clear_ink(),
-            ToolbarAction::InkToggle => self.viewer.style.toggle(),
+            ToolbarAction::PenButton => self.viewer.style.pen_button(),
+            ToolbarAction::InkDone => self.viewer.style.done(),
         }
     }
 }

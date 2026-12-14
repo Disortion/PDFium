@@ -257,8 +257,10 @@ impl Theme {
 pub const BAR_HEIGHT: f32 = 52.0;
 /// Height of the slim top strip (title, search, theme).
 pub const TOP_STRIP_HEIGHT: f32 = 48.0;
-/// Size of the page dial at the centre of the ledge.
-pub const DIAL_SIZE: egui::Vec2 = egui::vec2(148.0, 48.0);
+/// Size of the page dial on the right ledge: compact — current number in
+/// semibold, count in muted grey, no arrows around it (the keypad and
+/// PgUp/PgDn cover both directions).
+pub const DIAL_SIZE: egui::Vec2 = egui::vec2(112.0, 44.0);
 /// Minimum hit target for any interactive control.
 pub const TOUCH_TARGET: f32 = 44.0;
 /// Sidebar width.

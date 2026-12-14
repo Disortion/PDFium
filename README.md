@@ -7,18 +7,23 @@ run.**
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│ 📂  كتاب Physics 12.pdf                        🔍  🌙  ⎙ │
+│ 📂 − 100% ＋ ⛶fit ⛶page   كتاب Physics 12.pdf   🔍 🌙 ⎙ │
 ├─────────────┬────────────────────────────────────────────────┤
 │ 🔍 ابحث… ⌨  │                                                │
 │  results    │               page canvas (tiles)               │
 │  ────────   │                                                │
 │  p1 · كتاب  │                                                │
-│  p2 · كتاب  │  ✎pen         − 100% ＋ ⛶fit ⛶page ◀ [3/42] ▶ │
+│  p2 · كتاب  │  ✎pen (in its ink colour)            [3/42] │
 └─────────────┴────────────────────────────────────────────────┘
 ```
 
-The bottom bar is split: **pen and ink dock bottom-left**, **navigation
-(page dial, zoom, fit) docks bottom-right**.
+Zoom and fit live in the top strip. The bottom bar is split for the
+board: **pen and ink dock bottom-left** — one press expands the palette
+(tool, colour, size, undo, clear, Done; press again to put it away) — and
+the **page dial docks bottom-right**, compact and arrow-free: tap it for
+the keypad, or use PgUp/PgDn to turn pages. All toolbar icons are
+Lucide, stroked as vector polylines so they render identically on every
+platform.
 
 ## Why
 
@@ -31,11 +36,14 @@ displays Arabic documents — including search inside them — correctly.
 
 ## Features
 
-- **Edge-style interface** — slim top strip, four color themes, side
-  panel. The bottom bar is split for the board: the **pen and ink palette
-  dock bottom-left**, **page navigation and zoom dock bottom-right**, each
-  within reach of the hand that uses it. Familiar to anyone who has used
-  Edge's built-in reader, at a fraction of the memory.
+- **Edge-style interface** — slim top strip with the zoom cluster, four
+  color themes, side panel. The bottom bar is split for the board: the
+  **pen docks bottom-left** (press to expand the ink palette — tool,
+  colour, size, undo, clear, Done — press again to put it away; the pen
+  button wears the current ink colour) and the **page dial docks
+  bottom-right**, compact and arrow-free. Familiar to anyone who has used
+  Edge's built-in reader, at a fraction of the memory. Icons are Lucide,
+  drawn as vector polylines — identical on every platform.
 - **Smooth tiled rendering** — pages render as GPU texture tiles on worker
   threads with an LRU cache, so panning and pinch-zoom (10%–600%) never
   block the UI, even on weak integrated GPUs (OpenGL/glow renderer).

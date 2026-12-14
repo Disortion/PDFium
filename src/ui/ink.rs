@@ -69,6 +69,11 @@ pub struct InkStyle {
     /// 0 = small, 1 = medium, 2 = large.
     pub size: usize,
     last_draw: Tool,
+    /// True while the ink palette is expanded over the page: the pen
+    /// button opened it and "Done" has not been pressed yet. Strokes
+    /// are suspended while it is up, so taps on the chips never leave
+    /// stray marks on the page behind them.
+    palette_open: bool,
 }
 
 impl Default for InkStyle {
@@ -78,20 +83,50 @@ impl Default for InkStyle {
             color: PALETTE[5],
             size: 1,
             last_draw: Tool::Pen,
+            palette_open: false,
         }
     }
 }
 
 impl InkStyle {
-    /// Toolbar pen button: leave drawing mode, or come back to the tool
-    /// that was in use.
-    pub fn toggle(&mut self) {
-        if self.tool.draws() {
-            self.last_draw = self.tool;
+    /// Pen button press. First press: bring back the tool that was in
+    /// use and open the palette. Second press (palette already open,
+    /// not yet "Done"): the user wants it gone — close palette AND the
+    /// tool. Third state (drawing with palette closed): press opens
+    /// the palette again to re-choose.
+    pub fn pen_button(&mut self) {
+        if self.tool == Tool::Hand {
+            // Idle -> choose: restore the last tool and show the palette.
+            self.tool = self.last_draw;
+            self.palette_open = true;
+        } else if self.palette_open {
+            // Palette up, tool chosen: the same press counts as "put it
+            // away" — no drawing happened with the palette covering the
+            // page anyway.
+            self.palette_open = false;
             self.tool = Tool::Hand;
         } else {
-            self.tool = self.last_draw;
+            // Drawing, palette closed: expand to re-choose.
+            self.palette_open = true;
         }
+    }
+
+    /// "Done": close the palette and keep drawing with what was chosen.
+    pub fn done(&mut self) {
+        if self.tool != Tool::Hand {
+            self.palette_open = false;
+        }
+    }
+
+    /// True while the palette is expanded (strokes suspended).
+    pub fn palette_open(&self) -> bool {
+        self.palette_open
+    }
+
+    /// A drawing tool is active AND the palette is closed: pointer
+    /// events on the page make ink.
+    pub fn drawing_enabled(&self) -> bool {
+        self.tool.draws() && !self.palette_open
     }
 
     pub fn select(&mut self, tool: Tool) {
@@ -130,16 +165,49 @@ mod tests {
     use super::*;
 
     #[test]
-    fn toggle_returns_to_last_tool() {
+    fn pen_button_cycles_idle_choose_reopen() {
         let mut s = InkStyle::default();
         assert!(!s.tool.draws());
-        s.toggle();
+
+        // Idle -> press: last tool back, palette open.
+        s.pen_button();
         assert_eq!(s.tool, Tool::Pen);
+        assert!(s.palette_open());
+        assert!(!s.drawing_enabled(), "palette up blocks drawing");
+
+        // Done: palette closes, drawing goes live.
+        s.done();
+        assert!(s.drawing_enabled());
+
+        // Choose a different tool while expanded, then Done.
+        s.pen_button();
+        assert!(s.palette_open());
         s.select(Tool::Marker);
-        s.toggle();
-        assert_eq!(s.tool, Tool::Hand);
-        s.toggle();
+        s.done();
         assert_eq!(s.tool, Tool::Marker);
+        assert!(s.drawing_enabled());
+
+        // Palette open + press again = put it all away.
+        s.pen_button();
+        assert!(s.palette_open());
+        s.pen_button();
+        assert_eq!(s.tool, Tool::Hand);
+        assert!(!s.palette_open());
+
+        // Idle -> press restores the last chosen tool.
+        s.pen_button();
+        assert_eq!(s.tool, Tool::Marker);
+    }
+
+    #[test]
+    fn eraser_keeps_its_tool_when_palette_reopens() {
+        let mut s = InkStyle::default();
+        s.pen_button();
+        s.select(Tool::Eraser);
+        s.done();
+        s.pen_button();
+        assert_eq!(s.tool, Tool::Eraser);
+        assert!(s.palette_open());
     }
 
     #[test]

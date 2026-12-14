@@ -1,16 +1,16 @@
-//! Chrome: a slim top strip (open, title, find, theme, print) and two
-//! floating ledges at the bottom of the board. **Ink docks left** (the
-//! pen, and while a tool is active the whole ink palette); **navigation
-//! docks right** (previous / the page dial / next on the corner, with zoom
-//! and fit beside them).
+//! Chrome: a top strip (open, zoom cluster, title, find, theme, print)
+//! and two floating ledges at the bottom of the board. **Ink docks left**
+//! (the pen; a press expands the palette: tools, colours, sizes, undo,
+//! clear, done); **the page dial docks right** (small, tap it for the
+//! keypad).
 //!
 //! A presenter at a board draws with one hand and turns pages with the
-//! other, so the two jobs no longer share one centred strip — and every
-//! target stays sized for fingers and pen tips (48 px). The **page dial**
-//! still leads the right ledge: tap it and a keypad opens above it, so
-//! jumping to page 128 needs neither a physical keyboard nor Windows'
-//! touch keyboard (which egui text fields never summon). A real keyboard
-//! works too: click the dial (or press Ctrl+G), type digits, press Enter.
+//! other, so the two jobs never share one strip — and every target stays
+//! sized for fingers and pen tips (44 px+). The **page dial** leads the
+//! right ledge: tap it and a keypad opens above it, so jumping to page
+//! 128 needs neither a physical keyboard nor Windows' touch keyboard
+//! (which egui text fields never summon). A real keyboard works too:
+//! click the dial (or press Ctrl+G), type digits, press Enter.
 
 use egui::{
     Align, Align2, Color32, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke, StrokeKind,
@@ -24,10 +24,6 @@ use crate::ui::theme::{Mode, Theme, DIAL_SIZE, TOP_STRIP_HEIGHT, TOUCH_TARGET};
 
 /// Hit-target size of the ledge buttons (finger / pen friendly).
 const LEDGE_BUTTON: f32 = 48.0;
-/// Below this canvas width the right ledge drops the zoom controls.
-const COMPACT_WIDTH: f32 = 720.0;
-/// Below this canvas width the right ledge also drops the fit buttons.
-const FIT_COMPACT_WIDTH: f32 = 900.0;
 /// Below this canvas width the ledges hug the screen edges more tightly.
 const NARROW_WIDTH: f32 = 480.0;
 
@@ -48,7 +44,10 @@ pub enum ToolbarAction {
     FitWidth,
     FitPage,
     InkClear,
-    InkToggle,
+    /// The pen button: expand the palette / put the tool away.
+    PenButton,
+    /// "Done" in the palette: close it and keep drawing.
+    InkDone,
 }
 
 /// Single dispatcher callback (avoids overlapping `&mut self` borrows).
@@ -110,14 +109,22 @@ pub struct LedgeView {
     pub page: usize,
     pub pages: usize,
     pub zoom: f32,
+    /// A drawing tool is active (palette may be open or closed).
     pub ink_on: bool,
+    /// The palette is expanded over the page.
+    pub palette_open: bool,
+    /// Colour of the active ink, for the pen button's background.
+    pub ink_color: Color32,
 }
 
 // ---------------------------------------------------------------------------
 // Top strip
 // ---------------------------------------------------------------------------
 
-/// Slim strip across the top: open, document title, find, theme, print.
+/// Slim strip across the top: open, zoom cluster, title, find, theme, print.
+///
+/// Zoom lives here — the board stays clean, the readout has room, and
+/// the old right ledge shrank to the page dial alone.
 pub fn show_top(
     ui: &mut egui::Ui,
     theme: &Theme,
@@ -125,6 +132,7 @@ pub fn show_top(
     search_open: bool,
     mode: Mode,
     has_doc: bool,
+    view: LedgeView,
     mut ctx: ToolbarCtx<'_>,
 ) {
     ui.set_min_height(TOP_STRIP_HEIGHT);
@@ -139,6 +147,58 @@ pub fn show_top(
             &mut ctx,
             ToolbarAction::Open,
         );
+        ui.add_space(6.0);
+
+        // Zoom + fit cluster, left of the title: − % + and the two fits.
+        icon_button(
+            ui,
+            theme,
+            Icon::ZoomOut,
+            "Zoom out (Ctrl+Minus)",
+            has_doc,
+            &mut ctx,
+            ToolbarAction::ZoomOut,
+        );
+        let pct = format!("{:.0}%", view.zoom * 100.0);
+        let pct_button = egui::Button::new(RichText::new(pct).size(13.0).color(theme.bar_text))
+            .fill(Color32::TRANSPARENT)
+            .corner_radius(8);
+        if ui
+            .add_sized([52.0, TOP_STRIP_HEIGHT * 0.7], pct_button)
+            .on_hover_text("Actual size (100%)")
+            .clicked()
+        {
+            (ctx.on_action)(ToolbarAction::ActualSize);
+        }
+        icon_button(
+            ui,
+            theme,
+            Icon::ZoomIn,
+            "Zoom in (Ctrl+Plus)",
+            has_doc,
+            &mut ctx,
+            ToolbarAction::ZoomIn,
+        );
+        if ui.available_width() > 640.0 {
+            icon_button(
+                ui,
+                theme,
+                Icon::FitWidth,
+                "Fit width",
+                has_doc,
+                &mut ctx,
+                ToolbarAction::FitWidth,
+            );
+            icon_button(
+                ui,
+                theme,
+                Icon::FitPage,
+                "Fit page",
+                has_doc,
+                &mut ctx,
+                ToolbarAction::FitPage,
+            );
+        }
         ui.add_space(6.0);
 
         // Right-hand group first, so the title can take whatever is left.
@@ -172,7 +232,7 @@ pub fn show_top(
             } else {
                 Color32::TRANSPARENT
             };
-            if icons::button(ui, icon, theme.bar_text, fill, LEDGE_BUTTON, has_doc)
+            if icons::button(ui, icon, theme.bar_text, fill, TOP_STRIP_HEIGHT, has_doc)
                 .on_hover_text(tip)
                 .clicked()
             {
@@ -203,11 +263,12 @@ fn sep(ui: &mut egui::Ui) {
 
 /// Floating ledges at the bottom of `canvas`, plus the keypad when open.
 ///
-/// The bar is split in two so a presenter's two concerns never share one
-/// strip: the **left ledge** carries the pen and, while a tool is active,
-/// the full ink palette (which scrolls if the board is small); the **right
-/// ledge** carries previous / the page dial / next on the corner, with the
-/// zoom and fit controls tucked to their left.
+/// The left ledge carries the pen: one press expands the palette (tools,
+/// colours, sizes, undo, clear) with a pinned Done; Done closes it and
+/// drawing begins; the press toggles in the other direction too. The pen
+/// button's background is the ink's colour, so the chosen colour reads
+/// at a glance across the board. The right ledge is the page dial only,
+/// tucked into the corner.
 pub fn show_ledge(
     ctx: &egui::Context,
     canvas: Rect,
@@ -217,8 +278,6 @@ pub fn show_ledge(
     ink: LedgeInk<'_>,
     mut hctx: ToolbarCtx<'_>,
 ) {
-    let compact = canvas.width() < COMPACT_WIDTH;
-    let medium = canvas.width() < FIT_COMPACT_WIDTH;
     let margin = if canvas.width() < NARROW_WIDTH {
         8.0
     } else {
@@ -226,7 +285,7 @@ pub fn show_ledge(
     };
     let mut dial_rect = Rect::NOTHING;
 
-    // -- Left ledge: the pen, and the ink palette while a tool is active --
+    // -- Left ledge: the pen, and the palette while it is expanded --
     let left_anchor = Pos2::new(canvas.left() + margin, canvas.bottom() - margin);
     egui::Area::new(egui::Id::unique("pdfium-ledge-ink"))
         .order(egui::Order::Foreground)
@@ -242,47 +301,59 @@ pub fn show_ledge(
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
+                        // The pen button wears the ink's colour: the chosen
+                        // colour reads from across the board, and dark ink
+                        // still shows a glyph via the luminance flip.
                         let (pen_fill, pen_color, pen_tip) = if view.ink_on {
-                            (theme.accent, theme.on_accent, "Pen: hide the ink palette")
+                            let lum = luminance(view.ink_color);
+                            let glyph = if lum < 0.55 {
+                                Color32::WHITE
+                            } else {
+                                Color32::BLACK
+                            };
+                            (
+                                view.ink_color,
+                                glyph,
+                                if view.palette_open {
+                                    "Pen: hide the ink palette"
+                                } else {
+                                    "Pen: show the ink palette"
+                                },
+                            )
                         } else {
                             (
                                 Color32::TRANSPARENT,
                                 theme.bar_text,
-                                "Pen: draw on the page",
+                                "Pen: choose a tool, colour and size",
                             )
                         };
                         if icons::button(ui, Icon::Pen, pen_color, pen_fill, LEDGE_BUTTON, true)
                             .on_hover_text(pen_tip)
                             .clicked()
                         {
-                            (hctx.on_action)(ToolbarAction::InkToggle);
+                            (hctx.on_action)(ToolbarAction::PenButton);
                         }
-                        if view.ink_on {
+                        if view.palette_open {
                             sep(ui);
-                            // Leave the right-hand navigation ledge its room;
-                            // the palette scrolls inside whatever remains.
-                            let nav_w = if compact {
-                                300.0
-                            } else if medium {
-                                470.0
-                            } else {
-                                570.0
-                            };
-                            let room = canvas.width() - 2.0 * margin - nav_w - LEDGE_BUTTON - 41.0;
-                            let max_w = if canvas.width() < 420.0 {
-                                room.max(56.0)
-                            } else {
-                                room.max(120.0)
-                            };
-                            if let Some(a) = inkbar::chips(ui, theme, ink.style, max_w) {
+                            // Keep clear of the dial on the right; the
+                            // palette scrolls inside whatever remains.
+                            let room =
+                                (canvas.width() - 2.0 * margin - DIAL_SIZE.x - 120.0).max(56.0);
+                            if let Some(a) = inkbar::chips(ui, theme, ink.style, room) {
                                 *ink.action = Some(a);
+                            }
+                            sep(ui);
+                            // Done is pinned after the scroll area: always
+                            // visible even mid-scroll.
+                            if inkbar::done_button(ui, theme) {
+                                *ink.action = Some(InkBarAction::Done);
                             }
                         }
                     });
                 });
         });
 
-    // -- Right ledge: zoom and fit, then the page cluster on the corner --
+    // -- Right ledge: the page dial alone, on the corner --
     let right_anchor = Pos2::new(canvas.right() - margin, canvas.bottom() - margin);
     let nav = egui::Area::new(egui::Id::unique("pdfium-ledge-nav"))
         .order(egui::Order::Foreground)
@@ -298,85 +369,7 @@ pub fn show_ledge(
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
-
-                        // View cluster first: it ends up left of the page
-                        // cluster, so the dial lands on the corner.
-                        if !compact {
-                            icon_button(
-                                ui,
-                                theme,
-                                Icon::Minus,
-                                "Zoom out (Ctrl+Minus)",
-                                true,
-                                &mut hctx,
-                                ToolbarAction::ZoomOut,
-                            );
-                            let pct = format!("{:.0}%", view.zoom * 100.0);
-                            let pct_button = egui::Button::new(
-                                RichText::new(pct).size(14.0).color(theme.bar_text),
-                            )
-                            .fill(Color32::TRANSPARENT)
-                            .corner_radius(8);
-                            if ui
-                                .add_sized([60.0, LEDGE_BUTTON * 0.7], pct_button)
-                                .on_hover_text("Actual size (100%)")
-                                .clicked()
-                            {
-                                (hctx.on_action)(ToolbarAction::ActualSize);
-                            }
-                            icon_button(
-                                ui,
-                                theme,
-                                Icon::Plus,
-                                "Zoom in (Ctrl+Plus)",
-                                true,
-                                &mut hctx,
-                                ToolbarAction::ZoomIn,
-                            );
-                            if !medium {
-                                icon_button(
-                                    ui,
-                                    theme,
-                                    Icon::FitWidth,
-                                    "Fit width",
-                                    true,
-                                    &mut hctx,
-                                    ToolbarAction::FitWidth,
-                                );
-                                icon_button(
-                                    ui,
-                                    theme,
-                                    Icon::FitPage,
-                                    "Fit page",
-                                    true,
-                                    &mut hctx,
-                                    ToolbarAction::FitPage,
-                                );
-                            }
-                            sep(ui);
-                        }
-
-                        // The page cluster: previous, the dial, next — the
-                        // rightmost controls on the board.
-                        icon_button(
-                            ui,
-                            theme,
-                            Icon::Prev,
-                            "Previous page (PgUp)",
-                            view.page > 0,
-                            &mut hctx,
-                            ToolbarAction::PrevPage,
-                        );
                         dial_rect = page_dial(ui, theme, st, &view, &mut hctx);
-                        icon_button(
-                            ui,
-                            theme,
-                            Icon::Next,
-                            "Next page (PgDn)",
-                            view.page + 1 < view.pages,
-                            &mut hctx,
-                            ToolbarAction::NextPage,
-                        );
                     });
                 });
         });
@@ -385,6 +378,15 @@ pub fn show_ledge(
         let nav_top = nav.response.rect.top();
         keypad(ctx, theme, st, &view, dial_rect, nav_top, &mut hctx);
     }
+}
+
+/// Relative luminance of a colour (0-1), for glyph-on-fill contrast.
+fn luminance(c: Color32) -> f32 {
+    // Perceptual weights (ITU-R BT.601); good enough for a flip test.
+    let r = c.r() as f32 / 255.0;
+    let g = c.g() as f32 / 255.0;
+    let b = c.b() as f32 / 255.0;
+    0.299 * r + 0.587 * g + 0.114 * b
 }
 
 /// The page indicator: current page in semibold, count in muted grey.
@@ -436,14 +438,14 @@ fn page_dial(
     };
     let mid = rect.center().y;
     painter.text(
-        Pos2::new(rect.left() + 84.0, mid),
+        Pos2::new(rect.left() + 74.0, mid),
         Align2::RIGHT_CENTER,
         number,
         egui::FontId::new(22.0, uifont::semibold()),
         number_color,
     );
     painter.text(
-        Pos2::new(rect.left() + 94.0, mid + 1.0),
+        Pos2::new(rect.left() + 84.0, mid + 1.0),
         Align2::LEFT_CENTER,
         format!("of {}", view.pages),
         egui::FontId::new(13.0, egui::FontFamily::Proportional),
@@ -616,7 +618,7 @@ fn icon_button(
         icon,
         theme.bar_text,
         Color32::TRANSPARENT,
-        LEDGE_BUTTON.max(TOUCH_TARGET),
+        TOP_STRIP_HEIGHT.max(TOUCH_TARGET),
         enabled,
     )
     .on_hover_text(tooltip);
@@ -670,5 +672,14 @@ mod tests {
         st.push_digit('x', 50);
         st.push_digit('-', 50);
         assert!(st.keypad_value.is_empty());
+    }
+
+    #[test]
+    fn pen_glyph_flips_with_ink_luminance() {
+        // Dark ink -> white glyph; light ink -> black glyph.
+        assert!(luminance(Color32::BLACK) < 0.55);
+        assert!(luminance(Color32::WHITE) > 0.55);
+        assert!(luminance(Color32::from_rgb(250, 204, 21)) > 0.55); // yellow
+        assert!(luminance(Color32::from_rgb(37, 99, 235)) < 0.55); // blue
     }
 }
