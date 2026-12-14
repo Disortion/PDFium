@@ -214,28 +214,12 @@ pub fn show_top(
             },
         );
         if show_fits {
-            icon_button(
-                ui,
-                theme,
-                Icon::FitWidth,
-                "Fit width",
-                btn,
-                has_doc,
-                || {
-                    act(ToolbarAction::FitWidth);
-                },
-            );
-            icon_button(
-                ui,
-                theme,
-                Icon::FitPage,
-                "Fit page",
-                btn,
-                has_doc,
-                || {
-                    act(ToolbarAction::FitPage);
-                },
-            );
+            icon_button(ui, theme, Icon::FitWidth, "Fit width", btn, has_doc, || {
+                act(ToolbarAction::FitWidth);
+            });
+            icon_button(ui, theme, Icon::FitPage, "Fit page", btn, has_doc, || {
+                act(ToolbarAction::FitPage);
+            });
         }
 
         // Right-hand group first, so the title can take whatever is left.
