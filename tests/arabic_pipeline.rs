@@ -12,9 +12,18 @@ fn fixture() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/arabic.pdf")
 }
 
+/// The engine is loaded once per process: pdfium-render keeps global
+/// bindings, so two tests calling `load_bindings()` at the same time race
+/// that global — the loser gets `PdfiumLibraryBindingsAlreadyInitialized`.
+/// Sharing one engine sidesteps the race entirely.
+fn engine() -> &'static pdfium_render::prelude::Pdfium {
+    static ENGINE: std::sync::OnceLock<pdfium_render::prelude::Pdfium> = std::sync::OnceLock::new();
+    ENGINE.get_or_init(|| library::load_bindings().expect("pdfium library loaded"))
+}
+
 #[test]
 fn arabic_extraction_and_search() {
-    let engine = library::load_bindings().expect("pdfium library loaded");
+    let engine = engine();
     let doc = engine
         .load_pdf_from_file(&fixture(), None)
         .expect("fixture opens");
@@ -58,7 +67,7 @@ fn arabic_extraction_and_search() {
 
 #[test]
 fn render_produces_non_blank_bitmap() {
-    let engine = library::load_bindings().expect("pdfium library loaded");
+    let engine = engine();
     let doc = engine
         .load_pdf_from_file(&fixture(), None)
         .expect("fixture opens");
