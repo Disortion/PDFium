@@ -9,6 +9,8 @@
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, RichText, Sense, Stroke, StrokeKind};
 
 use crate::search::SearchHit;
+use crate::ui::icons::{self, Icon};
+use crate::ui::osk::OskState;
 use crate::ui::theme::Theme;
 
 #[derive(Default)]
@@ -18,6 +20,8 @@ pub struct SidebarState {
     pub hits: Vec<SearchHit>,
     pub searching: bool,
     pub selected: Option<usize>,
+    /// The on-screen keyboard for boards and tablets (see `osk.rs`).
+    pub osk: OskState,
 }
 
 /// Events the sidebar produces.
@@ -25,6 +29,8 @@ pub enum SidebarEvent {
     QueryChanged(String),
     HitSelected(usize),
     PageSelected(usize),
+    /// The keyboard button beside the find field was tapped.
+    OskToggle,
 }
 
 /// Draw the sidebar inside the given panel body.
@@ -85,7 +91,7 @@ pub fn show(
             );
             ui.add_space(6.0);
             let hint = if st.query.is_empty() {
-                if crate::text::has_rtl(&st.last_query) {
+                if crate::text::has_rtl(&st.last_query) || (st.osk.open && st.osk.arabic) {
                     "ابحث…"
                 } else {
                     "Search…"
@@ -93,15 +99,33 @@ pub fn show(
             } else {
                 ""
             };
-            let resp = ui.add_sized(
-                [ui.available_width(), 44.0],
-                egui::TextEdit::singleline(&mut st.query)
-                    .hint_text(hint)
-                    .font(FontId::proportional(15.0)),
-            );
-            if resp.changed() {
-                event = Some(SidebarEvent::QueryChanged(st.query.clone()));
-            }
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let field_w = (ui.available_width() - 50.0).max(80.0);
+                let resp = ui.add_sized(
+                    [field_w, 44.0],
+                    egui::TextEdit::singleline(&mut st.query)
+                        .hint_text(hint)
+                        .font(FontId::proportional(15.0)),
+                );
+                if resp.changed() {
+                    event = Some(SidebarEvent::QueryChanged(st.query.clone()));
+                }
+                // egui never summons the OS touch keyboard, so the find
+                // field carries its own: Arabic (default), Latin, digits —
+                // see `osk.rs`. Accent-filled while it is up.
+                let (kb_color, kb_fill) = if st.osk.open {
+                    (theme.on_accent, theme.accent)
+                } else {
+                    (theme.bar_text_muted, Color32::TRANSPARENT)
+                };
+                if icons::button(ui, Icon::Keyboard, kb_color, kb_fill, 44.0, true)
+                    .on_hover_text("On-screen keyboard: Arabic / Latin / digits")
+                    .clicked()
+                {
+                    event = Some(SidebarEvent::OskToggle);
+                }
+            });
 
             // -- Results --
             if !st.hits.is_empty() {

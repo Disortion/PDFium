@@ -1,11 +1,15 @@
-//! Bottom bar shown while a drawing tool is active: tool, colour, size,
-//! undo / clear / done. Text chips and painted swatches only — no icon
-//! fonts (see `icons.rs`).
+//! Ink palette rendered INSIDE the left ledge while a drawing tool is
+//! active: tool chips, colour swatches, sizes, undo / clear / done. Text
+//! chips and painted swatches only — no icon fonts (see `icons.rs`).
+//!
+//! The chips scroll sideways within the width the ledge gives them (see
+//! `toolbar::show_ledge`), so a small board never pushes the palette over
+//! the navigation ledge on the other side of the screen.
 
 use egui::{vec2, Color32, FontId, Sense, Stroke, Ui};
 
 use crate::ui::ink::{InkStyle, Tool, PALETTE};
-use crate::ui::theme::{Theme, BAR_HEIGHT, TOUCH_TARGET};
+use crate::ui::theme::{Theme, TOUCH_TARGET};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InkBarAction {
@@ -14,16 +18,19 @@ pub enum InkBarAction {
     Done,
 }
 
-pub fn show(ui: &mut Ui, theme: &Theme, style: &mut InkStyle) -> Option<InkBarAction> {
+/// Draw the ink palette chips, scrolling horizontally inside `max_w`.
+/// Tool/colour/size picks apply to `style` immediately; undo / clear /
+/// done are reported back for the app to act on.
+pub fn chips(ui: &mut Ui, theme: &Theme, style: &mut InkStyle, max_w: f32) -> Option<InkBarAction> {
     let mut action = None;
-    // Same trick as the toolbar: pan sideways instead of clipping.
+    // Pan sideways instead of clipping, same trick as the old full-width bar.
     egui::ScrollArea::horizontal()
-        .id_salt("inkbar-scroll")
+        .id_salt("ink-chips")
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .max_width(max_w)
         .show(ui, |ui| {
-            ui.set_min_height(BAR_HEIGHT);
             ui.horizontal_centered(|ui| {
-                ui.add_space(6.0);
+                ui.add_space(4.0);
                 for t in [
                     Tool::Pen,
                     Tool::Marker,
@@ -61,7 +68,7 @@ pub fn show(ui: &mut Ui, theme: &Theme, style: &mut InkStyle) -> Option<InkBarAc
                 if chip(ui, theme, "Done", false) {
                     action = Some(InkBarAction::Done);
                 }
-                ui.add_space(6.0);
+                ui.add_space(4.0);
             });
         });
     action

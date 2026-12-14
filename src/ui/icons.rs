@@ -25,6 +25,10 @@ pub enum Icon {
     Pen,
     Folder,
     File,
+    /// The on-screen keyboard toggle next to the find field.
+    Keyboard,
+    /// Delete-last-char on the on-screen keyboard.
+    Backspace,
 }
 
 /// A square icon button. `fill` is the background (use `Color32::TRANSPARENT`
@@ -180,6 +184,31 @@ pub fn paint(ui: &Ui, icon: Icon, c: Pos2, s: f32, col: Color32) {
                 q(0.55, 1.0),
                 q(0.7, -0.6),
             ]);
+        }
+        Icon::Keyboard => {
+            // keyboard slab
+            poly(vec![q(-1.0, -0.6), q(1.0, -0.6), q(1.0, 0.7), q(-1.0, 0.7)]);
+            // two staggered rows of keys
+            for i in -2..=2 {
+                p.circle_filled(q(i as f32 * 0.34, -0.28), (s * 0.09).max(1.2), col);
+            }
+            for i in -1..=2 {
+                p.circle_filled(q(i as f32 * 0.34 - 0.17, 0.02), (s * 0.09).max(1.2), col);
+            }
+            // space bar
+            line(q(-0.45, 0.35), q(0.45, 0.35));
+        }
+        Icon::Backspace => {
+            // wedge pointing right, with a cross inside
+            poly(vec![
+                q(-1.0, -0.55),
+                q(0.55, -0.55),
+                q(1.0, 0.0),
+                q(0.55, 0.55),
+                q(-1.0, 0.55),
+            ]);
+            line(q(-0.35, -0.3), q(0.35, 0.3));
+            line(q(-0.35, 0.3), q(0.35, -0.3));
         }
     }
 }

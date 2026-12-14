@@ -63,6 +63,14 @@ pub fn normalize_for_match(s: &str) -> String {
     let nfc: String = s.nfc().collect();
     let mut out = String::with_capacity(nfc.len());
     for c in nfc.chars() {
+        // Fold Arabic-Indic (٠–٩) and Eastern (۰–۹) digits to ASCII so a
+        // query typed on the on-screen keyboard matches pages numbered
+        // either way (and vice versa).
+        let c = match c {
+            '\u{0660}'..='\u{0669}' => char::from(b'0' + (c as u32 - 0x0660) as u8),
+            '\u{06F0}'..='\u{06F9}' => char::from(b'0' + (c as u32 - 0x06F0) as u8),
+            _ => c,
+        };
         // Skip combining marks (diacritics) 0300-036F + Arabic 064B-065F, 0670
         let cp = c as u32;
         let is_diacritic = (0x064B..=0x065F).contains(&cp)
@@ -165,6 +173,13 @@ mod tests {
     fn arabic_ratio_works() {
         assert!(arabic_ratio("كتاب") > 0.9);
         assert!(arabic_ratio("hello") < 0.1);
+    }
+
+    #[test]
+    fn arabic_indic_digits_fold_to_ascii() {
+        assert_eq!(normalize_for_match("٢٠٢٤"), "2024");
+        assert_eq!(normalize_for_match("۱۹۹۹"), "1999");
+        assert_eq!(normalize_for_match("2٠2٤"), "2024");
     }
 
     #[test]

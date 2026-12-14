@@ -302,4 +302,14 @@ mod tests {
         let hits = find_in_page(&p, "ab");
         assert_eq!(hits.len(), 3);
     }
+
+    #[test]
+    fn arabic_indic_digit_queries_match_both_ways() {
+        // Page text numbered with Arabic-Indic digits, ASCII query typed.
+        let p = pt("سنة ٢٠٢٤ م", &[]);
+        assert_eq!(find_in_page(&p, "2024").len(), 1);
+        // ASCII page text, Arabic-Indic query from the on-screen digits.
+        let p2 = pt("report 2024 final", &[]);
+        assert_eq!(find_in_page(&p2, "٢٠٢٤").len(), 1);
+    }
 }

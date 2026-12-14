@@ -7,14 +7,18 @@ run.**
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│ 📂  ◀  ▸ [ 3 / 42 ]  − 100% ＋  ⛶fit ⛶page  ✎clear  🔍  🌙  ⎙ │
-├────────────┬─────────────────────────────────────────────────┤
-│  results   │                                                 │
-│  ────────  │              page canvas (tiles)                 │
-│  p1 · كتاب  │                                                 │
-│  p2 · كتاب  │                                                 │
-└────────────┴─────────────────────────────────────────────────┘
+│ 📂  كتاب Physics 12.pdf                        🔍  🌙  ⎙ │
+├─────────────┬────────────────────────────────────────────────┤
+│ 🔍 ابحث… ⌨  │                                                │
+│  results    │               page canvas (tiles)               │
+│  ────────   │                                                │
+│  p1 · كتاب  │                                                │
+│  p2 · كتاب  │  ✎pen         − 100% ＋ ⛶fit ⛶page ◀ [3/42] ▶ │
+└─────────────┴────────────────────────────────────────────────┘
 ```
+
+The bottom bar is split: **pen and ink dock bottom-left**, **navigation
+(page dial, zoom, fit) docks bottom-right**.
 
 ## Why
 
@@ -27,9 +31,11 @@ displays Arabic documents — including search inside them — correctly.
 
 ## Features
 
-- **Edge-style interface** — flat toolbar, four color themes, page selector,
-  zoom controls, side panel. Familiar to anyone who has used Edge's
-  built-in reader, at a fraction of the memory.
+- **Edge-style interface** — slim top strip, four color themes, side
+  panel. The bottom bar is split for the board: the **pen and ink palette
+  dock bottom-left**, **page navigation and zoom dock bottom-right**, each
+  within reach of the hand that uses it. Familiar to anyone who has used
+  Edge's built-in reader, at a fraction of the memory.
 - **Smooth tiled rendering** — pages render as GPU texture tiles on worker
   threads with an LRU cache, so panning and pinch-zoom (10%–600%) never
   block the UI, even on weak integrated GPUs (OpenGL/glow renderer).
@@ -44,13 +50,18 @@ displays Arabic documents — including search inside them — correctly.
 - **Arabic & RTL** — embedded Noto Sans Arabic for UI text, BiDi-aware
   search that matches words written with or without harakat/diacritics and
   tatweel, presentation forms, and both logical- and visual-order PDF text
-  layers; results snippets render joined correctly.
+  layers; Arabic-Indic digits (٢٠٢٤) match ASCII (2024) either way; results
+  snippets render joined correctly. Find has a built-in on-screen
+  **Arabic / Latin / digits keyboard** (⌨), so boards and tablets can search
+  with no physical keyboard at all.
 - **No admin, ever** — per-user MSI, per-user setup EXE, or a portable
   ZIP you can run from a USB stick. All settings live in your user
   profile.
 
 Keyboard: `Ctrl+O` open · `Ctrl+Plus/−` zoom · `PgUp/PgDn` pages ·
-`Ctrl+F` search · `Esc` close search.
+`Ctrl+F` search · `Ctrl+G` go to page · `Esc` close search.
+No keyboard at all? The page dial opens a keypad, and find opens an
+on-screen Arabic/Latin keyboard.
 
 ## Install
 

@@ -13,7 +13,7 @@ use crate::ui::font as uifont;
 use crate::ui::inkbar::InkBarAction;
 use crate::ui::sidebar::{SidebarEvent, SidebarState};
 use crate::ui::theme::{Mode, Theme, TOP_STRIP_HEIGHT};
-use crate::ui::toolbar::{LedgeView, ToolbarAction, ToolbarCtx, ToolbarState};
+use crate::ui::toolbar::{LedgeInk, LedgeView, ToolbarAction, ToolbarCtx, ToolbarState};
 use crate::ui::Viewer;
 use eframe::egui;
 use pdfium_render::prelude::*;
@@ -446,29 +446,18 @@ impl App {
                                 SidebarEvent::PageSelected(p) => {
                                     self.viewer.scroll_to_page(p, 600.0)
                                 }
+                                SidebarEvent::OskToggle => {
+                                    self.sidebar.osk.open = !self.sidebar.osk.open;
+                                }
                             }
                         }
                     });
             }
 
-            if self.viewer.style.tool.draws() && !self.picker.is_open() {
-                let mut act = None;
-                egui::Panel::bottom("ink-bar")
-                    .frame(egui::Frame::new().fill(self.theme.bar_bg))
-                    .show(ui, |ui| {
-                        act = crate::ui::inkbar::show(ui, &self.theme, &mut self.viewer.style);
-                    });
-                match act {
-                    Some(InkBarAction::Undo) => self.viewer.undo_ink(),
-                    Some(InkBarAction::Clear) => self.viewer.clear_ink(),
-                    Some(InkBarAction::Done) => self.viewer.style.toggle(),
-                    None => {}
-                }
-            }
-
             let mut picked: Option<std::path::PathBuf> = None;
             let mut empty_action: Option<EmptyAction> = None;
             let mut ledge_actions: Vec<ToolbarAction> = Vec::new();
+            let mut ink_action: Option<InkBarAction> = None;
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(self.theme.canvas_bg))
                 .show(ui, |ui| {
@@ -496,6 +485,10 @@ impl App {
                             &self.theme,
                             &mut self.toolbar,
                             view,
+                            LedgeInk {
+                                style: &mut self.viewer.style,
+                                action: &mut ink_action,
+                            },
                             ToolbarCtx {
                                 on_action: &mut push,
                             },
@@ -504,6 +497,14 @@ impl App {
                 });
             for a in ledge_actions.drain(..) {
                 self.apply_action(a);
+            }
+            // The ink palette lives inside the left ledge now; its chips
+            // report undo / clear / done here.
+            match ink_action {
+                Some(InkBarAction::Undo) => self.viewer.undo_ink(),
+                Some(InkBarAction::Clear) => self.viewer.clear_ink(),
+                Some(InkBarAction::Done) => self.viewer.style.toggle(),
+                None => {}
             }
             match empty_action {
                 Some(EmptyAction::Open) => self.apply_action(ToolbarAction::Open),
@@ -514,6 +515,24 @@ impl App {
             }
             if let Some(p) = picked {
                 self.open_path(p, self.engine.clone());
+            }
+
+            // On-screen keyboard for the find field (boards and tablets
+            // have no keyboard egui could summon). Floats above the ledges.
+            if self.search_open && self.sidebar.osk.open {
+                let ev = crate::ui::osk::show(
+                    &ctx,
+                    &self.theme,
+                    &mut self.sidebar.osk,
+                    &mut self.sidebar.query,
+                    280.0, // keep clear of the open find sidebar
+                );
+                match ev {
+                    Some(crate::ui::osk::OskEvent::Changed) => self.find_debounce = 0.25,
+                    Some(crate::ui::osk::OskEvent::Search) => self.run_search(),
+                    Some(crate::ui::osk::OskEvent::Close) => self.sidebar.osk.open = false,
+                    None => {}
+                }
             }
 
             if !self.status_message.is_empty() {
@@ -594,7 +613,9 @@ impl App {
         }
         let ctrl = ctx.input(|i| i.modifiers.ctrl);
         if ctrl && ctx.input(|i| i.key_pressed(egui::Key::F)) {
-            self.search_open = !self.search_open;
+            // Same path as the toolbar's find button, so the on-screen
+            // keyboard can never outlive the find panel it edits.
+            self.apply_action(ToolbarAction::SearchToggle(!self.search_open));
         }
         if ctrl && ctx.input(|i| i.key_pressed(egui::Key::O)) {
             self.open_file_dialog();
@@ -605,8 +626,13 @@ impl App {
         if ctrl && ctx.input(|i| i.key_pressed(egui::Key::G)) && self.viewer.doc.is_some() {
             self.toolbar.open_keypad();
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && self.search_open {
-            self.search_open = false;
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            // Esc peels one layer at a time: keyboard first, then find.
+            if self.sidebar.osk.open {
+                self.sidebar.osk.open = false;
+            } else if self.search_open {
+                self.search_open = false;
+            }
         }
         if ctx.input(|i| i.key_pressed(egui::Key::PageUp)) {
             let p = self.viewer.current_page(600.0);
@@ -676,6 +702,10 @@ impl App {
             ToolbarAction::Print => print_current(self),
             ToolbarAction::SearchToggle(v) => {
                 self.search_open = v;
+                if !v {
+                    // No find field on screen, no keyboard for it either.
+                    self.sidebar.osk.open = false;
+                }
                 self.settings.sidebar_open = v;
                 self.settings.save();
             }

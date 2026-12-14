@@ -238,6 +238,17 @@ impl Theme {
     pub fn panel_rounding() -> CornerRadius {
         CornerRadius::same(12)
     }
+
+    /// Shadow under the floating ledges and their popups (page keypad,
+    /// on-screen keyboard): a soft drop that reads on every palette.
+    pub fn panel_shadow() -> egui::epaint::Shadow {
+        egui::epaint::Shadow {
+            offset: [0, 4],
+            blur: 14,
+            spread: 0,
+            color: Color32::from_black_alpha(50),
+        }
+    }
 }
 
 /// Toolbar height in logical px — tall enough for finger taps (≥44 px is the
