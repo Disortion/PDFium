@@ -123,10 +123,14 @@ impl InkStyle {
         self.palette_open
     }
 
-    /// A drawing tool is active AND the palette is closed: pointer
-    /// events on the page make ink.
+    /// A drawing tool is active: pointer events on the page make ink,
+    /// whether or not the palette is expanded — you can tap chips with
+    /// one hand and keep annotating with the other. Presses that land ON
+    /// the floating palette (or the ledges / keypad / OSK) are filtered
+    /// out by the viewer through its blocked-rect list, not by closing
+    /// the palette.
     pub fn drawing_enabled(&self) -> bool {
-        self.tool.draws() && !self.palette_open
+        self.tool.draws()
     }
 
     pub fn select(&mut self, tool: Tool) {
@@ -169,15 +173,18 @@ mod tests {
         let mut s = InkStyle::default();
         assert!(!s.tool.draws());
 
-        // Idle -> press: last tool back, palette open.
+        // Idle -> press: last tool back, palette open, and drawing is
+        // live even with the palette up (presses on the palette itself
+        // are filtered by the viewer, not by this gate).
         s.pen_button();
         assert_eq!(s.tool, Tool::Pen);
         assert!(s.palette_open());
-        assert!(!s.drawing_enabled(), "palette up blocks drawing");
+        assert!(s.drawing_enabled(), "drawing stays live with palette open");
 
-        // Done: palette closes, drawing goes live.
+        // Done: palette closes, drawing continues.
         s.done();
         assert!(s.drawing_enabled());
+        assert!(!s.palette_open());
 
         // Choose a different tool while expanded, then Done.
         s.pen_button();

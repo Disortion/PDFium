@@ -63,14 +63,15 @@ const DIGITS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
 /// Draw the keyboard above the bottom ledges, editing `query` in place.
 /// `left` is the x the keyboard must keep clear of (the open find sidebar).
-/// Returns this frame's action, if any.
+/// Returns this frame's action, if any, and the keyboard's screen rect
+/// (empty when closed) so the viewer can refuse strokes started on it.
 pub fn show(
     ctx: &egui::Context,
     theme: &Theme,
     st: &mut OskState,
     query: &mut String,
     left: f32,
-) -> Option<OskEvent> {
+) -> (Option<OskEvent>, egui::Rect) {
     let mut event = None;
     let screen = ctx.input(|i| i.content_rect());
     // Keys size from the widest row (12 Arabic keys), clamped so the
@@ -85,7 +86,7 @@ pub fn show(
         .max(screen.left() + 8.0);
     let anchor = Pos2::new(x, screen.bottom() - 88.0);
 
-    egui::Area::new(egui::Id::unique("pdfium-osk"))
+    let area = egui::Area::new(egui::Id::unique("pdfium-osk"))
         .order(egui::Order::Foreground)
         .pivot(Align2::LEFT_BOTTOM)
         .fixed_pos(anchor)
@@ -180,7 +181,7 @@ pub fn show(
                     });
                 });
         });
-    event
+    (event, area.response.rect)
 }
 
 /// One painted key with a text label (a letter, digit, or short word).

@@ -461,6 +461,11 @@ impl App {
             let mut empty_action: Option<EmptyAction> = None;
             let mut ledge_actions: Vec<ToolbarAction> = Vec::new();
             let mut ink_action: Option<InkBarAction> = None;
+            // Screen rects of this frame's floating chrome (ink palette,
+            // ledges, keypad, OSK): the viewer refuses to start strokes
+            // inside them, which is what keeps drawing live while the
+            // palette is open.
+            let mut floating: Vec<egui::Rect> = Vec::new();
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(self.theme.canvas_bg))
                 .show(ui, |ui| {
@@ -483,7 +488,7 @@ impl App {
                             ink_color: self.viewer.style.color,
                         };
                         let mut push = |a: ToolbarAction| ledge_actions.push(a);
-                        crate::ui::toolbar::show_ledge(
+                        floating = crate::ui::toolbar::show_ledge(
                             &ctx,
                             ui.max_rect(),
                             &self.theme,
@@ -524,13 +529,14 @@ impl App {
             // On-screen keyboard for the find field (boards and tablets
             // have no keyboard egui could summon). Floats above the ledges.
             if self.search_open && self.sidebar.osk.open {
-                let ev = crate::ui::osk::show(
+                let (ev, osk_rect) = crate::ui::osk::show(
                     &ctx,
                     &self.theme,
                     &mut self.sidebar.osk,
                     &mut self.sidebar.query,
                     280.0, // keep clear of the open find sidebar
                 );
+                floating.push(osk_rect);
                 match ev {
                     Some(crate::ui::osk::OskEvent::Changed) => self.find_debounce = 0.25,
                     Some(crate::ui::osk::OskEvent::Search) => self.run_search(),
@@ -541,7 +547,7 @@ impl App {
 
             if !self.status_message.is_empty() {
                 let mut dismissed = false;
-                egui::Area::new(egui::Id::unique("status-banner"))
+                let banner = egui::Area::new(egui::Id::unique("status-banner"))
                     .order(egui::Order::Foreground)
                     .anchor(egui::Align2::CENTER_TOP, [0.0, TOP_STRIP_HEIGHT + 20.0])
                     .show(&ctx, |ui| {
@@ -563,6 +569,7 @@ impl App {
                                 });
                             });
                     });
+                floating.push(banner.response.rect);
                 if dismissed {
                     self.status_message.clear();
                 }
@@ -615,6 +622,10 @@ impl App {
                 }
             }
         }
+        // Publish this frame's floating-chrome rects to the viewer (one
+        // frame late at worst on the very first paint, which is fine:
+        // they are static for a given palette/keypad/OSK state).
+        self.viewer.floating_rects = floating;
         let ctrl = ctx.input(|i| i.modifiers.ctrl);
         if ctrl && ctx.input(|i| i.key_pressed(egui::Key::F)) {
             // Same path as the toolbar's find button, so the on-screen

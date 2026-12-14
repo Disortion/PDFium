@@ -83,6 +83,11 @@ pub struct Viewer {
     inflight: HashSet<TileKey>,
     /// Smooth-scroll target (doc y); eased toward each frame.
     scroll_target: Option<f32>,
+    /// Screen rects of the floating chrome this frame (ink palette,
+    /// ledges, page keypad, on-screen keyboard). Presses that start
+    /// inside them are button taps, not strokes — the app refreshes
+    /// this list right before the viewer's turn each frame.
+    pub floating_rects: Vec<egui::Rect>,
     /// Kept so the pool can be rebuilt when real page sizes arrive.
     engine: Option<Arc<pdfium_render::prelude::Pdfium>>,
     workers: usize,
@@ -115,6 +120,7 @@ impl Viewer {
             gestures: GestureEngine::new(Default::default()),
             inflight: HashSet::new(),
             scroll_target: None,
+            floating_rects: Vec::new(),
             engine: None,
             workers: 1,
         }
@@ -665,13 +671,16 @@ impl Viewer {
         let pointer = ui.input(|i| i.pointer.hover_pos());
 
         // Touch events -> gesture engine. A press only counts if it starts
-        // on the canvas, so taps on the toolbars never leave ink behind.
-        // While the ink palette is expanded, drawing is suspended so taps
-        // on its chips never land as stray strokes on the page.
+        // on the canvas, so taps on the toolbars never leave ink behind;
+        // presses on the floating chrome (ink palette, ledges, keypad,
+        // on-screen keyboard) are refused the same way, so drawing stays
+        // live even with the palette expanded — a chip tap is a chip tap,
+        // not a stroke under the button.
         self.gestures.set_drawing(self.style.drawing_enabled());
+        let blocked = self.floating_rects.clone();
         let events: Vec<egui::Event> = ui.input(|i| i.events.clone());
         for ev in &events {
-            if !event_in_canvas(ev, canvas) {
+            if !event_in_canvas(ev, canvas) || event_on_floating(ev, &blocked) {
                 continue;
             }
             if let Some(pos) = event_start_pos(ev) {
@@ -1002,6 +1011,27 @@ fn event_start_pos(ev: &egui::Event) -> Option<Pos2> {
         } => Some(*pos),
         _ => None,
     }
+}
+
+/// True when a press lands inside one of the floating chrome rects
+/// (ink palette, ledges, keypad, on-screen keyboard): those presses
+/// belong to the buttons there, not to the ink layer.
+fn event_on_floating(ev: &egui::Event, blocked: &[Rect]) -> bool {
+    if blocked.is_empty() {
+        return false;
+    }
+    let pos = match ev {
+        egui::Event::Touch {
+            phase: egui::TouchPhase::Start,
+            pos,
+            ..
+        }
+        | egui::Event::PointerButton {
+            pressed: true, pos, ..
+        } => *pos,
+        _ => return false,
+    };
+    blocked.iter().any(|r| r.contains(pos))
 }
 
 fn dist_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {

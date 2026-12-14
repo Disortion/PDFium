@@ -37,22 +37,28 @@ displays Arabic documents — including search inside them — correctly.
 ## Features
 
 - **Edge-style interface** — slim top strip with the zoom cluster, four
-  color themes, side panel. The bottom bar is split for the board: the
-  **pen docks bottom-left** (press to expand the ink palette — tool,
-  colour, size, undo, clear, Done — press again to put it away; the pen
-  button wears the current ink colour) and the **page dial docks
-  bottom-right**, compact and arrow-free. Familiar to anyone who has used
-  Edge's built-in reader, at a fraction of the memory. Icons are Lucide,
-  drawn as vector polylines — identical on every platform.
+  color themes, side panel. Top-strip buttons size themselves to the
+  screen (compact on a phone, full-size on a board) and the title
+  yields first when space runs out. The bottom bar is split for the
+  board: the **pen docks bottom-left** (press to expand the ink
+  palette — tool, colour, size, undo, clear, Done — press again to put
+  it away; the pen button wears the current ink colour) and the **page
+  dial docks bottom-right**, compact and arrow-free. Familiar to anyone
+  who has used Edge's built-in reader, at a fraction of the memory.
+  Icons are Lucide, drawn as vector polylines — identical on every
+  platform.
 - **Smooth tiled rendering** — pages render as GPU texture tiles on worker
   threads with an LRU cache, so panning and pinch-zoom (10%–600%) never
   block the UI, even on weak integrated GPUs (OpenGL/glow renderer).
 - **Touch first** — pinch-to-zoom, two-finger pan with one-euro filtering,
-  palm rejection, long-press, double-tap. All targets sized for fingers
-  (48px+). Tested with StarBoard interactive whiteboards.
+  palm rejection, long-press, double-tap. Ledge targets stay finger-sized
+  (44px+); the strip scales down on small screens. Tested with StarBoard
+  interactive whiteboards.
 - **Pen / ink** — pressure-sensitive annotation over the page, with clear
-  button, plus line, rectangle, and ellipse tools. Stroke and shape edits
-  are saved in a companion `.pdfium.json` file after an exit confirmation.
+  button, plus line, rectangle, and ellipse tools. Drawing stays live
+  while the palette is open — taps on the floating chrome are filtered
+  out, never inked under the buttons. Stroke and shape edits are saved
+  in a companion `.pdfium.json` file after an exit confirmation.
   StarBoard pens just work (Windows pointer events).
 - **Four themes** — light (Paper) by default, with dark, sepia, and midnight palettes; the file dialog is the native one and never blocks the window.
 - **Arabic & RTL** — embedded Noto Sans Arabic for UI text, BiDi-aware

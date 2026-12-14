@@ -20,7 +20,7 @@ use crate::ui::font as uifont;
 use crate::ui::icons::{self, Icon};
 use crate::ui::ink::InkStyle;
 use crate::ui::inkbar::{self, InkBarAction};
-use crate::ui::theme::{Mode, Theme, DIAL_SIZE, TOP_STRIP_HEIGHT, TOUCH_TARGET};
+use crate::ui::theme::{Mode, Theme, DIAL_SIZE, TOP_STRIP_HEIGHT};
 
 /// Hit-target size of the ledge buttons (finger / pen friendly).
 const LEDGE_BUTTON: f32 = 48.0;
@@ -131,7 +131,10 @@ pub struct TopState {
 /// Slim strip across the top: open, zoom cluster, title, find, theme, print.
 ///
 /// Zoom lives here — the board stays clean, the readout has room, and
-/// the old right ledge shrank to the page dial alone.
+/// the old right ledge shrank to the page dial alone. Buttons shrink
+/// with the screen (48 px on a big board is enormous on a phone) and
+/// the title yields first — reading it is what the title bar is for,
+/// but on a phone the strip degrades gracefully instead of crowding.
 pub fn show_top(
     ui: &mut egui::Ui,
     theme: &Theme,
@@ -143,92 +146,84 @@ pub fn show_top(
 ) {
     let search_open = st.search_open;
     let mode = st.mode;
+    // Button size tracks the strip: full-size on a board, compact on a
+    // phone. 34 px is still an easy target; the strip is 48 tall so the
+    // icons always clear it.
+    let width = ui.available_width();
+    let btn = if width < 900.0 {
+        34.0
+    } else {
+        44.0
+    };
+    let show_fits = width > 640.0;
+    let show_title = width > 520.0;
+
     ui.set_min_height(TOP_STRIP_HEIGHT);
     ui.horizontal_centered(|ui| {
-        ui.add_space(6.0);
-        icon_button(
-            ui,
-            theme,
-            Icon::Open,
-            "Open a PDF (Ctrl+O)",
-            true,
-            &mut ctx,
-            ToolbarAction::Open,
-        );
-        ui.add_space(6.0);
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let mut act = |a: ToolbarAction| (ctx.on_action)(a);
+        icon_button(ui, theme, Icon::Open, "Open a PDF (Ctrl+O)", btn, true, || {
+            act(ToolbarAction::Open);
+        });
 
-        // Zoom + fit cluster, left of the title: − % + and the two fits.
+        // Zoom + fit cluster: − % + (fit buttons only when there is room).
         icon_button(
             ui,
             theme,
             Icon::ZoomOut,
             "Zoom out (Ctrl+Minus)",
+            btn,
             has_doc,
-            &mut ctx,
-            ToolbarAction::ZoomOut,
+            || {
+                act(ToolbarAction::ZoomOut);
+            },
         );
         let pct = format!("{:.0}%", zoom * 100.0);
+        // Size the readout to its text instead of a fixed 52 px that
+        // clips "1000%" and wastes space on "5%".
+        let pct_galley = ui
+            .painter()
+            .layout_no_wrap(pct.clone(), egui::FontId::proportional(13.0), theme.bar_text);
+        let pct_w = pct_galley.size().x + 16.0;
         let pct_button = egui::Button::new(RichText::new(pct).size(13.0).color(theme.bar_text))
             .fill(Color32::TRANSPARENT)
-            .corner_radius(8);
+            .corner_radius(8)
+            .min_size(egui::vec2(pct_w, btn));
         if ui
-            .add_sized([52.0, TOP_STRIP_HEIGHT * 0.7], pct_button)
+            .add(pct_button)
             .on_hover_text("Actual size (100%)")
             .clicked()
         {
-            (ctx.on_action)(ToolbarAction::ActualSize);
+            act(ToolbarAction::ActualSize);
         }
-        icon_button(
-            ui,
-            theme,
-            Icon::ZoomIn,
-            "Zoom in (Ctrl+Plus)",
-            has_doc,
-            &mut ctx,
-            ToolbarAction::ZoomIn,
-        );
-        if ui.available_width() > 640.0 {
-            icon_button(
-                ui,
-                theme,
-                Icon::FitWidth,
-                "Fit width",
-                has_doc,
-                &mut ctx,
-                ToolbarAction::FitWidth,
-            );
-            icon_button(
-                ui,
-                theme,
-                Icon::FitPage,
-                "Fit page",
-                has_doc,
-                &mut ctx,
-                ToolbarAction::FitPage,
-            );
+        icon_button(ui, theme, Icon::ZoomIn, "Zoom in (Ctrl+Plus)", btn, has_doc, || {
+            act(ToolbarAction::ZoomIn);
+        });
+        if show_fits {
+            icon_button(ui, theme, Icon::FitWidth, "Fit width", btn, has_doc, || {
+                act(ToolbarAction::FitWidth);
+            });
+            icon_button(ui, theme, Icon::FitPage, "Fit page", btn, has_doc, || {
+                act(ToolbarAction::FitPage);
+            });
         }
-        ui.add_space(6.0);
 
         // Right-hand group first, so the title can take whatever is left.
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.add_space(6.0);
-            icon_button(
-                ui,
-                theme,
-                Icon::Print,
-                "Print (Ctrl+P)",
-                has_doc,
-                &mut ctx,
-                ToolbarAction::Print,
-            );
+            icon_button(ui, theme, Icon::Print, "Print (Ctrl+P)", btn, has_doc, || {
+                act(ToolbarAction::Print);
+            });
             icon_button(
                 ui,
                 theme,
                 Icon::Theme,
                 &format!("Change theme (now {})", mode.name()),
+                btn,
                 true,
-                &mut ctx,
-                ToolbarAction::ThemeNext,
+                || {
+                    act(ToolbarAction::ThemeNext);
+                },
             );
             let (icon, tip) = if search_open {
                 (Icon::Close, "Close find (Esc)")
@@ -240,20 +235,24 @@ pub fn show_top(
             } else {
                 Color32::TRANSPARENT
             };
-            if icons::button(ui, icon, theme.bar_text, fill, TOP_STRIP_HEIGHT, has_doc)
+            if icons::button(ui, icon, theme.bar_text, fill, btn, has_doc)
                 .on_hover_text(tip)
                 .clicked()
             {
-                (ctx.on_action)(ToolbarAction::SearchToggle(!search_open));
+                act(ToolbarAction::SearchToggle(!search_open));
             }
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                let color = if has_doc {
-                    theme.bar_text
-                } else {
-                    theme.bar_text_muted
-                };
-                ui.add(egui::Label::new(RichText::new(title).color(color).size(16.0)).truncate());
-            });
+            if show_title {
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    let color = if has_doc {
+                        theme.bar_text
+                    } else {
+                        theme.bar_text_muted
+                    };
+                    ui.add(
+                        egui::Label::new(RichText::new(title).color(color).size(16.0)).truncate(),
+                    );
+                });
+            }
         });
     });
 }
@@ -277,6 +276,12 @@ fn sep(ui: &mut egui::Ui) {
 /// button's background is the ink's colour, so the chosen colour reads
 /// at a glance across the board. The right ledge is the page dial only,
 /// tucked into the corner.
+///
+/// Returns the screen rects of the ledges (and the keypad/OSK when
+/// open) so the viewer can refuse to start strokes on them: drawing
+/// stays live with the palette open — you tap a chip with one hand and
+/// keep annotating with the other; only presses ON the floating chrome
+/// are eaten, so a stroke never lands under a button.
 pub fn show_ledge(
     ctx: &egui::Context,
     canvas: Rect,
@@ -285,17 +290,18 @@ pub fn show_ledge(
     view: LedgeView,
     ink: LedgeInk<'_>,
     mut hctx: ToolbarCtx<'_>,
-) {
+) -> Vec<Rect> {
     let margin = if canvas.width() < NARROW_WIDTH {
         8.0
     } else {
         16.0
     };
     let mut dial_rect = Rect::NOTHING;
+    let mut floating = Vec::new();
 
     // -- Left ledge: the pen, and the palette while it is expanded --
     let left_anchor = Pos2::new(canvas.left() + margin, canvas.bottom() - margin);
-    egui::Area::new(egui::Id::unique("pdfium-ledge-ink"))
+    let left = egui::Area::new(egui::Id::unique("pdfium-ledge-ink"))
         .order(egui::Order::Foreground)
         .pivot(Align2::LEFT_BOTTOM)
         .fixed_pos(left_anchor)
@@ -382,10 +388,14 @@ pub fn show_ledge(
                 });
         });
 
+    floating.push(left.response.rect);
+    floating.push(nav.response.rect);
     if st.keypad_open {
         let nav_top = nav.response.rect.top();
-        keypad(ctx, theme, st, &view, dial_rect, nav_top, &mut hctx);
+        let pad = keypad(ctx, theme, st, &view, dial_rect, nav_top, &mut hctx);
+        floating.push(pad);
     }
+    floating
 }
 
 /// Relative luminance of a colour (0-1), for glyph-on-fill contrast.
@@ -444,21 +454,32 @@ fn page_dial(
     } else {
         theme.bar_text
     };
-    let mid = rect.center().y;
-    painter.text(
-        Pos2::new(rect.left() + 74.0, mid),
-        Align2::RIGHT_CENTER,
+    // Measure both texts, then centre the pair as one unit: the number
+    // and "of N" read as a single line instead of at fixed offsets from
+    // the left edge (which the compact dial no longer fits).
+    let painter = ui.painter();
+    let number_galley = painter.layout_no_wrap(
         number,
         egui::FontId::new(22.0, uifont::semibold()),
         number_color,
     );
-    painter.text(
-        Pos2::new(rect.left() + 84.0, mid + 1.0),
-        Align2::LEFT_CENTER,
+    let of_galley = painter.layout_no_wrap(
         format!("of {}", view.pages),
         egui::FontId::new(13.0, egui::FontFamily::Proportional),
         theme.bar_text_muted,
     );
+    let gap = 8.0;
+    let total_w = number_galley.size().x + gap + of_galley.size().x;
+    let x0 = rect.center().x - total_w / 2.0;
+    let mid = rect.center().y;
+    // galley() takes the top-left of the text block.
+    let number_top = Pos2::new(x0, mid - number_galley.size().y / 2.0);
+    let of_top = Pos2::new(
+        x0 + number_galley.size().x + gap,
+        mid + 2.0 - of_galley.size().y / 2.0,
+    );
+    painter.galley(number_top, number_galley, Color32::WHITE);
+    painter.galley(of_top, of_galley, Color32::WHITE);
 
     // Keyboard: digits, Backspace, Enter, Esc.
     if st.keypad_open {
@@ -501,7 +522,7 @@ fn commit(st: &mut ToolbarState, pages: usize, hctx: &mut ToolbarCtx<'_>) {
     }
 }
 
-/// Number pad that floats above the dial.
+/// Number pad that floats above the dial. Returns its screen rect.
 fn keypad(
     ctx: &egui::Context,
     theme: &Theme,
@@ -510,7 +531,7 @@ fn keypad(
     dial: Rect,
     ledge_top: f32,
     hctx: &mut ToolbarCtx<'_>,
-) {
+) -> Rect {
     const KEY: egui::Vec2 = egui::vec2(76.0, 56.0);
     let valid = st.target(view.pages).is_some();
 
@@ -576,6 +597,7 @@ fn keypad(
     if pressed_outside {
         st.close_keypad();
     }
+    keypad_rect
 }
 
 fn key_button(
@@ -611,27 +633,22 @@ pub fn page_index_from_input(input: &str, pages: usize) -> Option<usize> {
     }
 }
 
-/// Icon button at ledge size; greyed out and inert when not `enabled`.
+/// Icon button; greyed out and inert when not `enabled`. `on_click` fires
+/// when enabled and clicked (kept as a closure to stay under clippy's
+/// argument limit).
 fn icon_button(
     ui: &mut egui::Ui,
     theme: &Theme,
     icon: Icon,
     tooltip: &str,
+    size: f32,
     enabled: bool,
-    ctx: &mut ToolbarCtx<'_>,
-    action: ToolbarAction,
+    on_click: impl FnOnce(),
 ) {
-    let r = icons::button(
-        ui,
-        icon,
-        theme.bar_text,
-        Color32::TRANSPARENT,
-        TOP_STRIP_HEIGHT.max(TOUCH_TARGET),
-        enabled,
-    )
-    .on_hover_text(tooltip);
+    let r = icons::button(ui, icon, theme.bar_text, Color32::TRANSPARENT, size, enabled)
+        .on_hover_text(tooltip);
     if enabled && r.clicked() {
-        (ctx.on_action)(action);
+        on_click();
     }
 }
 
