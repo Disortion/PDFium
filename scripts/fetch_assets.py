@@ -2,7 +2,7 @@
 """Fetch/generate the binary assets the build needs, so the repository stays
 text-only (small clone) while `cargo build` works with zero manual steps.
 
-  1. Fonts  — Noto Sans Arabic Regular/Bold from the official Noto repo
+  1. Fonts  — Noto Sans + Noto Sans Arabic from the official Noto repo
               (embedded into the exe for UI Arabic via include_bytes!)
   2. Icons  — PNG sizes + Windows .ico rendered from assets/icons/icon.svg
   3. Fixture — tests/fixtures/arabic.pdf used by the integration test
@@ -29,6 +29,14 @@ ICON_DIR = os.path.join(ROOT, "assets", "icons")
 
 # Official Noto fonts repository — stable raw URLs.
 FONT_URLS = {
+    "NotoSans-Regular.ttf": (
+        "https://raw.githubusercontent.com/notofonts/notofonts.github.io/"
+        "main/fonts/NotoSans/hinted/ttf/NotoSans-Regular.ttf"
+    ),
+    "NotoSans-SemiBold.ttf": (
+        "https://raw.githubusercontent.com/notofonts/notofonts.github.io/"
+        "main/fonts/NotoSans/hinted/ttf/NotoSans-SemiBold.ttf"
+    ),
     "NotoSansArabic-Regular.ttf": (
         "https://raw.githubusercontent.com/notofonts/notofonts.github.io/"
         "main/fonts/NotoSansArabic/hinted/ttf/NotoSansArabic-Regular.ttf"

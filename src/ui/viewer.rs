@@ -22,6 +22,25 @@ use crate::ui::gestures::{Gesture, GestureEngine, InkStroke};
 use crate::ui::ink::{InkStyle, Tool};
 use crate::ui::theme::Theme;
 
+/// (page index, fraction down that page) of a document-space y.
+fn anchor_at(layout: &PageLayout, y: f32) -> (usize, f32) {
+    match layout.page_at_y(y) {
+        Some(p) => (p.index, ((y - p.top) / p.height.max(1.0)).clamp(0.0, 1.0)),
+        None => {
+            let last = layout.pages.len().saturating_sub(1);
+            (layout.pages.partition_point(|p| p.top < y).min(last), 0.0)
+        }
+    }
+}
+
+fn y_from_anchor(layout: &PageLayout, (index, frac): (usize, f32)) -> f32 {
+    layout
+        .pages
+        .get(index)
+        .map(|p| p.top + frac * p.height)
+        .unwrap_or(0.0)
+}
+
 /// GPU textures for tiles. The handle must stay alive for as long as the tile
 /// is drawn: dropping it frees the texture (tiles then vanish after a frame).
 type TextureCache = HashMap<TileKey, (Arc<Vec<u8>>, egui::TextureHandle)>;
@@ -64,6 +83,9 @@ pub struct Viewer {
     inflight: HashSet<TileKey>,
     /// Smooth-scroll target (doc y); eased toward each frame.
     scroll_target: Option<f32>,
+    /// Kept so the pool can be rebuilt when real page sizes arrive.
+    engine: Option<Arc<pdfium_render::prelude::Pdfium>>,
+    workers: usize,
 }
 
 impl Viewer {
@@ -93,6 +115,8 @@ impl Viewer {
             gestures: GestureEngine::new(Default::default()),
             inflight: HashSet::new(),
             scroll_target: None,
+            engine: None,
+            workers: 1,
         }
     }
 
@@ -135,8 +159,79 @@ impl Viewer {
         } else {
             source
         };
-        self.pool = Some(RenderPool::spawn(engine, source, workers));
+        self.pool = Some(RenderPool::spawn(engine.clone(), source, workers));
+        self.engine = Some(engine);
+        self.workers = workers;
         self.doc = Some(doc);
+    }
+
+    /// Replace the provisional page geometry (every page sized like page 1)
+    /// with the measured one, keeping the reader exactly where they were.
+    pub fn set_page_infos(&mut self, infos: Vec<crate::core::document::PageInfo>) {
+        let Some(doc) = self.doc.clone() else { return };
+        if infos.len() != doc.pages.len() || infos == doc.pages {
+            return; // uniform pages: nothing moves, nothing re-renders
+        }
+        let top_anchor = anchor_at(&self.layout, self.scroll_top);
+        let target_anchor = self.scroll_target.map(|y| anchor_at(&self.layout, y));
+        let new_doc = Arc::new(doc.with_pages(infos));
+        self.layout = PageLayout::compute(&new_doc, 1.0, Default::default(), 24.0, 12.0);
+        self.doc = Some(new_doc.clone());
+        self.scroll_top = y_from_anchor(&self.layout, top_anchor);
+        self.scroll_target = target_anchor.map(|a| y_from_anchor(&self.layout, a));
+        self.clamp_scroll();
+
+        // Tiles and queued jobs were sized for the provisional geometry.
+        self.cache.clear();
+        self.textures.clear();
+        self.inflight.clear();
+        if let Some(engine) = self.engine.clone() {
+            if let Some(old) = self.pool.take() {
+                old.set_wanted_tiles(HashSet::new());
+            }
+            let source = match new_doc.path.as_ref() {
+                Some(p) => Source::File(p.clone()),
+                None => return,
+            };
+            self.pool = Some(RenderPool::spawn(engine, source, self.workers));
+        }
+    }
+
+    /// Follow the memory governor: resize the tile cache, and under real
+    /// pressure drop everything but a minimal working set.
+    pub fn apply_memory(&mut self, reading: crate::core::memory::Reading) {
+        use crate::core::memory::{Pressure, MIN_TILE_BUDGET};
+        self.cache.set_budget(reading.budget);
+        if reading.pressure == Pressure::Panic {
+            self.cache.trim_to(MIN_TILE_BUDGET / 2);
+        }
+    }
+
+    /// Zoom so the widest page fills the canvas (with a small margin).
+    pub fn fit_width(&mut self) {
+        let page = self.current_page(self.canvas_h.max(1.0));
+        let avail = (self.canvas_w - 48.0).max(120.0);
+        self.set_zoom(avail / self.layout.content_width.max(1.0));
+        self.scroll_to_page(page, 0.0);
+    }
+
+    /// Zoom so the current page fits the canvas entirely.
+    pub fn fit_page(&mut self) {
+        let page = self.current_page(self.canvas_h.max(1.0));
+        let Some(p) = self.layout.pages.get(page) else {
+            return;
+        };
+        let by_h = (self.canvas_h - 48.0).max(120.0) / p.height.max(1.0);
+        let by_w = (self.canvas_w - 48.0).max(120.0) / p.width.max(1.0);
+        self.set_zoom(by_h.min(by_w));
+        self.scroll_to_page(page, 0.0);
+    }
+
+    /// Reset to 100 %.
+    pub fn actual_size(&mut self) {
+        let page = self.current_page(self.canvas_h.max(1.0));
+        self.set_zoom(1.0);
+        self.scroll_to_page(page, 0.0);
     }
 
     pub fn close(&mut self) {

@@ -7,13 +7,14 @@
 //! * The UI thread only ever *schedules* renders (a flume channel) and
 //!   *blits* finished RGBA buffers — zero pdfium calls on the UI thread
 //!   after a page's first paint.
-//! * An LRU caps cached RGBA tiles; the app configures a 32 MiB budget.
-//!   Eviction happens on the worker side so the UI never stalls on a free().
+//! * A true LRU caps cached RGBA tiles; the budget is live and follows the
+//!   memory governor (see `core::memory`).
 //! * Scales are snapped to a ladder (½, ⅔, 1, 1½, 2 …) so a tile rendered
 //!   for zoom 1.00 also serves 1.03 without a re-render.
 
 use std::collections::HashMap;
 use std::num::NonZeroU64;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use parking_lot::RwLock;
@@ -90,56 +91,98 @@ pub enum Done {
     Failed { key: TileKey, reason: String },
 }
 
+struct Entry {
+    tile: Arc<RenderedTile>,
+    /// Logical clock value of the last `get`/`insert`; smallest is evicted.
+    last_used: AtomicU64,
+}
+
+/// Decoded-tile cache with a *live* byte budget.
+///
+/// Eviction is true least-recently-used: every `get` stamps the tile, so a
+/// tile that is on screen right now is never the victim, however old it is.
+/// The budget can be changed at any time ([`TileCache::set_budget`]), which
+/// is how the memory governor keeps the whole app under its ceiling.
 pub struct TileCache {
-    /// scale_step -> (key -> tile)
-    store: RwLock<HashMap<u8, HashMap<TileKey, Arc<RenderedTile>>>>,
-    /// LRU order (front = oldest). Guarded by `store`'s write lock.
-    lru: RwLock<Vec<TileKey>>,
-    budget_bytes: usize,
-    pub bytes_used: RwLock<usize>,
+    store: RwLock<HashMap<TileKey, Entry>>,
+    clock: AtomicU64,
+    used: AtomicUsize,
+    budget: AtomicUsize,
 }
 
 impl TileCache {
     pub fn new(budget_bytes: usize) -> Self {
         Self {
             store: RwLock::new(HashMap::new()),
-            lru: RwLock::new(Vec::new()),
-            budget_bytes,
-            bytes_used: RwLock::new(0),
+            clock: AtomicU64::new(0),
+            used: AtomicUsize::new(0),
+            budget: AtomicUsize::new(budget_bytes),
         }
     }
 
+    fn tick(&self) -> u64 {
+        self.clock.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
     pub fn get(&self, key: &TileKey) -> Option<Arc<RenderedTile>> {
-        self.store.read().get(&key.scale_step)?.get(key).cloned()
+        let store = self.store.read();
+        let entry = store.get(key)?;
+        entry.last_used.store(self.tick(), Ordering::Relaxed);
+        Some(Arc::clone(&entry.tile))
     }
 
     pub fn insert(&self, tile: RenderedTile) {
         let key = tile.key;
         let size = tile.rgba.len();
-        let tile = Arc::new(tile);
+        let entry = Entry {
+            tile: Arc::new(tile),
+            last_used: AtomicU64::new(self.tick()),
+        };
         {
             let mut store = self.store.write();
-            store.entry(key.scale_step).or_default().insert(key, tile);
-            let mut used = self.bytes_used.write();
-            *used += size;
+            if let Some(old) = store.insert(key, entry) {
+                self.used.fetch_sub(old.tile.rgba.len(), Ordering::Relaxed);
+            }
+            self.used.fetch_add(size, Ordering::Relaxed);
         }
-        self.lru.write().push(key);
-        self.evict_locked();
+        self.trim_to(self.budget_bytes());
     }
 
     pub fn clear(&self) {
-        let mut store = self.store.write();
-        store.clear();
-        self.lru.write().clear();
-        *self.bytes_used.write() = 0;
+        self.store.write().clear();
+        self.used.store(0, Ordering::Relaxed);
     }
 
     pub fn bytes_used(&self) -> usize {
-        *self.bytes_used.read()
+        self.used.load(Ordering::Relaxed)
     }
 
     pub fn budget_bytes(&self) -> usize {
-        self.budget_bytes
+        self.budget.load(Ordering::Relaxed)
+    }
+
+    /// Change the budget and evict immediately if the cache is now over it.
+    pub fn set_budget(&self, bytes: usize) {
+        self.budget.store(bytes, Ordering::Relaxed);
+        self.trim_to(bytes);
+    }
+
+    /// Evict least-recently-used tiles until at most `limit` bytes remain.
+    pub fn trim_to(&self, limit: usize) {
+        if self.bytes_used() <= limit {
+            return;
+        }
+        let mut store = self.store.write();
+        while self.used.load(Ordering::Relaxed) > limit {
+            let victim = store
+                .iter()
+                .min_by_key(|(_, e)| e.last_used.load(Ordering::Relaxed))
+                .map(|(k, _)| *k);
+            let Some(victim) = victim else { break };
+            if let Some(e) = store.remove(&victim) {
+                self.used.fetch_sub(e.tile.rgba.len(), Ordering::Relaxed);
+            }
+        }
     }
 
     /// Drop tiles at scale steps far from `current` — during a pinch the
@@ -150,49 +193,15 @@ impl TileCache {
 
     pub fn purge_scales(&self, current_steps: &[u8]) {
         let mut store = self.store.write();
-        let dead: Vec<u8> = store
-            .keys()
-            .copied()
-            .filter(|scale| {
-                !current_steps
-                    .iter()
-                    .any(|step| (*scale).abs_diff(*step) <= 1)
-            })
-            .collect();
-        for s in dead {
-            if let Some(map) = store.remove(&s) {
-                for (k, t) in map {
-                    *self.bytes_used.write() -= t.rgba.len();
-                    let _ = k;
-                }
+        store.retain(|k, e| {
+            let keep = current_steps
+                .iter()
+                .any(|step| k.scale_step.abs_diff(*step) <= 1);
+            if !keep {
+                self.used.fetch_sub(e.tile.rgba.len(), Ordering::Relaxed);
             }
-        }
-        self.lru
-            .write()
-            .retain(|k| store.contains_key(&k.scale_step));
-    }
-
-    fn evict_locked(&self) {
-        let mut lru = self.lru.write();
-        let mut used = self.bytes_used.write();
-        while *used > self.budget_bytes {
-            let Some(victim) = lru.first().copied() else {
-                break;
-            };
-            lru.remove(0);
-            let mut store = self.store.write();
-            let mut freed = 0;
-            if let Some(map) = store.get_mut(&victim.scale_step) {
-                if let Some(tile) = map.remove(&victim) {
-                    freed = tile.rgba.len();
-                }
-            }
-            *used -= freed;
-            if freed == 0 {
-                // Entry vanished concurrently; avoid spinning.
-                break;
-            }
-        }
+            keep
+        });
     }
 }
 

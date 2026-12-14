@@ -1,8 +1,18 @@
-//! Edge-derived visual tokens and selectable color palettes.
+//! Visual tokens and selectable colour palettes.
 //!
-//! Palette tracks Edge's PDF chrome: cool gray chrome bar, white canvas,
-//! accent #2563eb (slightly bluer than Edge's #0078d4 for better contrast on
-//! projector/IWB panels, which crush dark blues).
+//! The look is borrowed from the classroom board itself: the chrome is the
+//! board's frame and marker ledge, the accent is a marker colour, and the
+//! page sits on the board like paper. Tokens (all hex, per mode):
+//!
+//! | token        | Board (dark) | Chalk (light) |
+//! |--------------|--------------|---------------|
+//! | ledge        | #153B44      | #EDF1EF       |
+//! | canvas       | #0E2A31      | #D5DCD9       |
+//! | text         | #E8F0EE      | #14262B       |
+//! | accent       | #F5B83D felt amber | #2850C8 marker blue |
+//!
+//! Accents are picked to stay legible on projectors and IWB panels, which
+//! crush dark blues and wash out thin greys.
 
 use egui::{Color32, CornerRadius};
 
@@ -28,8 +38,8 @@ impl Mode {
 
     pub fn name(self) -> &'static str {
         match self {
-            Mode::Light => "Light",
-            Mode::Dark => "Dark",
+            Mode::Light => "Chalk",
+            Mode::Dark => "Board",
             Mode::Sepia => "Sepia",
             Mode::Midnight => "Midnight",
         }
@@ -67,6 +77,14 @@ pub struct Theme {
     pub hairline: Color32,
     /// Sidebar background.
     pub panel_bg: Color32,
+    /// The page dial's surface (raised above the ledge).
+    pub dial_bg: Color32,
+    /// Keypad key surface.
+    pub key_bg: Color32,
+    /// Errors and invalid input.
+    pub danger: Color32,
+    /// Text drawn on top of `accent`.
+    pub on_accent: Color32,
 }
 
 impl Theme {
@@ -74,33 +92,41 @@ impl Theme {
         match mode {
             Mode::Light => Self {
                 mode,
-                bar_bg: Color32::from_rgb(245, 246, 248),
-                canvas_bg: Color32::from_rgb(223, 226, 230),
+                bar_bg: Color32::from_rgb(237, 241, 239),
+                canvas_bg: Color32::from_rgb(213, 220, 217),
                 paper: Color32::WHITE,
-                page_shadow: Color32::from_black_alpha(28),
-                bar_text: Color32::from_rgb(28, 32, 38),
-                bar_text_muted: Color32::from_rgb(108, 116, 126),
-                accent: Color32::from_rgb(37, 99, 235),
-                accent_hover: Color32::from_rgb(29, 78, 216),
+                page_shadow: Color32::from_black_alpha(34),
+                bar_text: Color32::from_rgb(20, 38, 43),
+                bar_text_muted: Color32::from_rgb(94, 115, 120),
+                accent: Color32::from_rgb(40, 80, 200),
+                accent_hover: Color32::from_rgb(31, 64, 165),
                 find_highlight: Color32::from_rgba_premultiplied(255, 220, 0, 110),
                 ink: Color32::from_rgb(210, 32, 32),
-                hairline: Color32::from_rgb(221, 224, 228),
-                panel_bg: Color32::from_rgb(251, 251, 252),
+                hairline: Color32::from_rgb(201, 211, 207),
+                panel_bg: Color32::from_rgb(246, 248, 247),
+                dial_bg: Color32::WHITE,
+                key_bg: Color32::from_rgb(225, 232, 229),
+                danger: Color32::from_rgb(179, 38, 30),
+                on_accent: Color32::WHITE,
             },
             Mode::Dark => Self {
                 mode,
-                bar_bg: Color32::from_rgb(43, 45, 48),
-                canvas_bg: Color32::from_rgb(28, 30, 33),
-                paper: Color32::from_rgb(250, 250, 250), // pages stay light like Edge dark mode
-                page_shadow: Color32::from_black_alpha(90),
-                bar_text: Color32::from_rgb(238, 240, 242),
-                bar_text_muted: Color32::from_rgb(154, 160, 166),
-                accent: Color32::from_rgb(96, 165, 250),
-                accent_hover: Color32::from_rgb(147, 197, 253),
+                bar_bg: Color32::from_rgb(21, 59, 68),
+                canvas_bg: Color32::from_rgb(14, 42, 49),
+                paper: Color32::from_rgb(250, 250, 248), // pages stay light, like paper on a board
+                page_shadow: Color32::from_black_alpha(100),
+                bar_text: Color32::from_rgb(232, 240, 238),
+                bar_text_muted: Color32::from_rgb(157, 181, 181),
+                accent: Color32::from_rgb(245, 184, 61),
+                accent_hover: Color32::from_rgb(255, 203, 102),
                 find_highlight: Color32::from_rgba_premultiplied(255, 220, 0, 130),
                 ink: Color32::from_rgb(255, 96, 96),
-                hairline: Color32::from_rgb(60, 62, 66),
-                panel_bg: Color32::from_rgb(36, 38, 41),
+                hairline: Color32::from_rgb(37, 80, 90),
+                panel_bg: Color32::from_rgb(18, 50, 57),
+                dial_bg: Color32::from_rgb(29, 76, 87),
+                key_bg: Color32::from_rgb(27, 72, 82),
+                danger: Color32::from_rgb(255, 138, 122),
+                on_accent: Color32::from_rgb(22, 32, 36),
             },
             Mode::Sepia => Self {
                 mode,
@@ -116,6 +142,10 @@ impl Theme {
                 ink: Color32::from_rgb(142, 50, 37),
                 hairline: Color32::from_rgb(207, 190, 163),
                 panel_bg: Color32::from_rgb(246, 238, 221),
+                dial_bg: Color32::from_rgb(252, 246, 232),
+                key_bg: Color32::from_rgb(229, 217, 193),
+                danger: Color32::from_rgb(160, 50, 36),
+                on_accent: Color32::from_rgb(253, 248, 236),
             },
             Mode::Midnight => Self {
                 mode,
@@ -131,8 +161,71 @@ impl Theme {
                 ink: Color32::from_rgb(255, 121, 121),
                 hairline: Color32::from_rgb(55, 66, 87),
                 panel_bg: Color32::from_rgb(30, 39, 56),
+                dial_bg: Color32::from_rgb(40, 52, 76),
+                key_bg: Color32::from_rgb(36, 47, 68),
+                danger: Color32::from_rgb(255, 130, 130),
+                on_accent: Color32::from_rgb(13, 19, 30),
             },
         }
+    }
+
+    /// Push this palette into egui's global style: colours, type scale and
+    /// spacing. Call once at start-up and whenever the mode changes.
+    pub fn apply(&self, ctx: &egui::Context) {
+        let t = *self;
+        ctx.all_styles_mut(move |style| {
+            let v = &mut style.visuals;
+            v.dark_mode = t.mode.is_dark();
+            v.panel_fill = t.canvas_bg;
+            v.window_fill = t.panel_bg;
+            v.window_stroke = egui::Stroke::new(1.0, t.hairline);
+            v.window_corner_radius = Theme::panel_rounding();
+            v.extreme_bg_color = t.dial_bg;
+            v.faint_bg_color = t.key_bg;
+            v.override_text_color = Some(t.bar_text);
+            v.selection.bg_fill = t.accent.gamma_multiply(0.35);
+            v.selection.stroke = egui::Stroke::new(1.0, t.accent);
+            v.widgets.noninteractive.bg_fill = t.panel_bg;
+            v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, t.hairline);
+            v.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, t.bar_text);
+            v.widgets.inactive.weak_bg_fill = t.key_bg;
+            v.widgets.inactive.bg_fill = t.key_bg;
+            v.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, t.bar_text);
+            v.widgets.hovered.weak_bg_fill = t.bar_text.gamma_multiply(0.12);
+            v.widgets.hovered.bg_fill = t.bar_text.gamma_multiply(0.12);
+            v.widgets.hovered.fg_stroke = egui::Stroke::new(1.5, t.bar_text);
+            v.widgets.active.weak_bg_fill = t.accent.gamma_multiply(0.35);
+            v.widgets.active.bg_fill = t.accent.gamma_multiply(0.35);
+            v.widgets.active.fg_stroke = egui::Stroke::new(1.5, t.bar_text);
+            for w in [
+                &mut v.widgets.inactive,
+                &mut v.widgets.hovered,
+                &mut v.widgets.active,
+            ] {
+                w.corner_radius = Theme::button_rounding();
+            }
+
+            // Type scale: one family, sized for a board read from a few
+            // metres away. The dial uses its own semibold face (see font.rs).
+            let prop = egui::FontFamily::Proportional;
+            style.text_styles.insert(
+                egui::TextStyle::Heading,
+                egui::FontId::new(24.0, prop.clone()),
+            );
+            style
+                .text_styles
+                .insert(egui::TextStyle::Body, egui::FontId::new(16.0, prop.clone()));
+            style.text_styles.insert(
+                egui::TextStyle::Button,
+                egui::FontId::new(16.0, prop.clone()),
+            );
+            style
+                .text_styles
+                .insert(egui::TextStyle::Small, egui::FontId::new(13.0, prop));
+            style.spacing.item_spacing = egui::vec2(8.0, 8.0);
+            style.spacing.button_padding = egui::vec2(14.0, 8.0);
+            style.spacing.interact_size.y = TOUCH_TARGET;
+        });
     }
 
     pub fn button_rounding() -> CornerRadius {
@@ -140,7 +233,7 @@ impl Theme {
     }
 
     pub fn panel_rounding() -> CornerRadius {
-        CornerRadius::same(10)
+        CornerRadius::same(12)
     }
 }
 
@@ -148,6 +241,10 @@ impl Theme {
 /// Microsoft touch guidance minimum; StarBoard pens report a ~2 mm tip which
 /// maps to about the same target size).
 pub const BAR_HEIGHT: f32 = 52.0;
+/// Height of the slim top strip (title, search, theme).
+pub const TOP_STRIP_HEIGHT: f32 = 48.0;
+/// Size of the page dial at the centre of the ledge.
+pub const DIAL_SIZE: egui::Vec2 = egui::vec2(176.0, 64.0);
 /// Minimum hit target for any interactive control.
 pub const TOUCH_TARGET: f32 = 44.0;
 /// Sidebar width.

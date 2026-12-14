@@ -131,39 +131,94 @@ impl From<LoadError> for DocumentError {
     }
 }
 
+/// Geometry of one page.
+fn page_info(page: &PdfPage<'_>) -> PageInfo {
+    PageInfo {
+        width_pt: page.width().value,
+        height_pt: page.height().value,
+        rotation: match page.rotation() {
+            Ok(PdfPageRenderRotation::Degrees90) => 90,
+            Ok(PdfPageRenderRotation::Degrees180) => 180,
+            Ok(PdfPageRenderRotation::Degrees270) => 270,
+            _ => 0,
+        },
+    }
+}
+
+fn read_meta(doc: &PdfDocument<'_>) -> DocMeta {
+    let tag = |t| doc.metadata().get(t).map(|v| v.value().to_string());
+    DocMeta {
+        title: tag(PdfDocumentMetadataTagType::Title),
+        author: tag(PdfDocumentMetadataTagType::Author),
+        subject: tag(PdfDocumentMetadataTagType::Subject),
+        producer: tag(PdfDocumentMetadataTagType::Producer),
+    }
+}
+
+/// Geometry of every page. This touches each page object, so on a book-sized
+/// file it takes long enough that it must never run on the UI thread.
+pub fn gather_page_infos(doc: &PdfDocument<'_>) -> Vec<PageInfo> {
+    doc.pages().iter().map(|page| page_info(&page)).collect()
+}
+
+/// Everything needed to paint the first frame: page count, page 0 and the
+/// metadata. Cheap (no per-page work) whatever the file size.
+pub fn first_look(doc: &PdfDocument<'_>) -> Option<(usize, PageInfo, DocMeta)> {
+    let count = doc.pages().len() as usize;
+    if count == 0 {
+        return None;
+    }
+    let first = doc.pages().get(0).ok()?;
+    Some((count, page_info(&first), read_meta(doc)))
+}
+
+impl Document {
+    /// A document whose every page is assumed to look like page 0. Exact for
+    /// the overwhelming majority of files (slides, scans, books); the real
+    /// geometry replaces it moments later via [`Document::with_pages`].
+    pub fn provisional(
+        path: Option<PathBuf>,
+        count: usize,
+        first: PageInfo,
+        meta: DocMeta,
+    ) -> Self {
+        Self {
+            path,
+            pages: vec![first; count],
+            meta,
+        }
+    }
+
+    /// The same document with measured page geometry.
+    pub fn with_pages(&self, pages: Vec<PageInfo>) -> Self {
+        Self {
+            path: self.path.clone(),
+            pages,
+            meta: self.meta.clone(),
+        }
+    }
+}
+
 /// Collect page geometry + metadata from an open document handle.
 fn gather(doc: &PdfDocument<'_>) -> (Vec<PageInfo>, DocMeta) {
-    let pages: Vec<PageInfo> = doc
-        .pages()
-        .iter()
-        .map(|page| PageInfo {
-            width_pt: page.width().value,
-            height_pt: page.height().value,
-            rotation: match page.rotation() {
-                Ok(PdfPageRenderRotation::Degrees90) => 90,
-                Ok(PdfPageRenderRotation::Degrees180) => 180,
-                Ok(PdfPageRenderRotation::Degrees270) => 270,
-                _ => 0,
-            },
-        })
-        .collect();
-    let meta = DocMeta {
-        title: doc
-            .metadata()
-            .get(PdfDocumentMetadataTagType::Title)
-            .map(|t| t.value().to_string()),
-        author: doc
-            .metadata()
-            .get(PdfDocumentMetadataTagType::Author)
-            .map(|t| t.value().to_string()),
-        subject: doc
-            .metadata()
-            .get(PdfDocumentMetadataTagType::Subject)
-            .map(|t| t.value().to_string()),
-        producer: doc
-            .metadata()
-            .get(PdfDocumentMetadataTagType::Producer)
-            .map(|t| t.value().to_string()),
-    };
-    (pages, meta)
+    (gather_page_infos(doc), read_meta(doc))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provisional_document_repeats_the_first_page() {
+        let first = PageInfo {
+            width_pt: 595.0,
+            height_pt: 842.0,
+            rotation: 0,
+        };
+        let doc = Document::provisional(None, 300, first, DocMeta::default());
+        assert_eq!(doc.page_count(), 300);
+        assert!(doc.pages.iter().all(|p| *p == first));
+        let measured = vec![first; 3];
+        assert_eq!(doc.with_pages(measured).page_count(), 3);
+    }
 }

@@ -3,6 +3,8 @@
 pub mod document;
 pub mod layout;
 pub mod library;
+pub mod loader;
+pub mod memory;
 pub mod render;
 pub mod tile;
 

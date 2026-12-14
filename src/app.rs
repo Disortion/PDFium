@@ -3,18 +3,18 @@
 //! Everything here is platform-agnostic. The desktop entry point lives in
 //! `src/main.rs`; the Android entry point (`android_main`) lives in
 //! `src/platform/android.rs`. Both create the same `App`.
-use crate::core::document::Document;
 use crate::core::library;
+use crate::core::loader::{self, OpenEvent};
+use crate::core::memory;
 use crate::search;
 use crate::ui::filepicker::FilePicker;
 use crate::ui::font as uifont;
 use crate::ui::inkbar::InkBarAction;
 use crate::ui::sidebar::{SidebarEvent, SidebarState};
-use crate::ui::theme::{Mode, Theme};
-use crate::ui::toolbar::{ToolbarAction, ToolbarCtx, ToolbarState};
+use crate::ui::theme::{Mode, Theme, TOP_STRIP_HEIGHT};
+use crate::ui::toolbar::{LedgeView, ToolbarAction, ToolbarCtx, ToolbarState};
 use crate::ui::Viewer;
 use eframe::egui;
-use eframe::egui::Pos2;
 use pdfium_render::prelude::*;
 use std::sync::Arc;
 
@@ -154,6 +154,22 @@ pub struct App {
     exit_confirmation_open: bool,
     exit_error: String,
     allow_exit: bool,
+    governor: memory::Governor,
+    /// Answers from the background loader for the file being opened.
+    open_rx: Option<flume::Receiver<loader::OpenMessage>>,
+    /// Bumped per open request so stale loader answers are ignored.
+    open_gen: u64,
+    /// Display name of the file being opened (None when idle).
+    opening: Option<String>,
+    /// Path of the file being opened, recorded as "recent" once it loads.
+    opening_path: Option<std::path::PathBuf>,
+    theme_dirty: bool,
+}
+
+/// What the empty screen asked for.
+enum EmptyAction {
+    Open,
+    Recent(String),
 }
 
 impl App {
@@ -164,7 +180,7 @@ impl App {
         } else {
             Mode::Light
         });
-        let mut viewer = Viewer::new(32 * 1024 * 1024);
+        let mut viewer = Viewer::new(memory::FALLBACK_TILE_BUDGET);
         viewer.theme_mode = theme_mode;
         Self {
             engine,
@@ -182,6 +198,12 @@ impl App {
             exit_confirmation_open: false,
             exit_error: String::new(),
             allow_exit: false,
+            governor: memory::Governor::new(),
+            open_rx: None,
+            open_gen: 0,
+            opening: None,
+            opening_path: None,
+            theme_dirty: true,
         }
     }
 
@@ -189,34 +211,67 @@ impl App {
         self.status_message = message;
     }
 
+    /// Start opening `path`. Returns at once: a background thread reads the
+    /// first page and the rest of the bookkeeping (see `core::loader`), and
+    /// `poll_open` swaps the result in as it arrives.
     fn open_path(&mut self, path: std::path::PathBuf, engine: Arc<Pdfium>) {
-        match Document::open(engine.as_ref(), &path) {
-            Ok(doc) => {
-                let annotations = crate::storage::load_annotations(&path);
-                let workers = std::thread::available_parallelism()
-                    .map(|n| n.get().clamp(1, 2))
-                    .unwrap_or(2);
-                self.viewer.open(self.engine.clone(), doc, workers);
-                let annotation_error = match annotations {
-                    Ok(ink) => {
-                        self.viewer.load_ink(ink);
-                        None
-                    }
-                    Err(e) => {
-                        self.viewer.load_ink(Vec::new());
-                        Some(format!("Could not load saved annotations: {e}"))
-                    }
-                };
-                self.sidebar.hits.clear();
-                self.sidebar.selected = None;
-                self.sidebar.last_query.clear();
-                self.settings.recent.insert(0, path.display().to_string());
-                self.settings.recent.truncate(8);
-                self.settings.last_dir = path.parent().map(|p| p.display().to_string());
-                self.settings.save();
-                self.status_message = annotation_error.unwrap_or_default();
+        self.open_gen += 1;
+        self.opening = Some(file_label(&path));
+        self.opening_path = Some(path.clone());
+        self.status_message.clear();
+        self.open_rx = Some(loader::spawn(engine, path, self.open_gen));
+    }
+
+    fn poll_open(&mut self) {
+        let Some(rx) = self.open_rx.clone() else {
+            return;
+        };
+        while let Ok((generation, event)) = rx.try_recv() {
+            if generation != self.open_gen {
+                continue;
             }
-            Err(e) => self.status_message = format!("{e}"),
+            match event {
+                OpenEvent::First { doc, preview, ink } => {
+                    let workers = std::thread::available_parallelism()
+                        .map(|n| n.get().clamp(1, 2))
+                        .unwrap_or(2);
+                    self.viewer.open(self.engine.clone(), doc, workers);
+                    for tile in preview {
+                        self.viewer.cache.insert(tile);
+                    }
+                    match ink {
+                        Ok(strokes) => self.viewer.load_ink(strokes),
+                        Err(e) => {
+                            self.viewer.load_ink(Vec::new());
+                            self.status_message =
+                                format!("Your saved drawings could not be loaded: {e}");
+                        }
+                    }
+                    self.sidebar.hits.clear();
+                    self.sidebar.selected = None;
+                    self.sidebar.last_query.clear();
+                    if let Some(path) = self.opening_path.take() {
+                        self.settings
+                            .recent
+                            .retain(|r| *r != path.display().to_string());
+                        self.settings.recent.insert(0, path.display().to_string());
+                        self.settings.recent.truncate(8);
+                        self.settings.last_dir = path.parent().map(|p| p.display().to_string());
+                        self.settings.save();
+                    }
+                    self.opening = None;
+                }
+                OpenEvent::Pages(infos) => {
+                    self.viewer.set_page_infos(infos);
+                    self.open_rx = None;
+                }
+                OpenEvent::Failed(reason) => {
+                    let name = self.opening.take().unwrap_or_else(|| "that file".into());
+                    self.opening_path = None;
+                    self.open_rx = None;
+                    self.status_message = format!("Couldn't open {name}. {reason}");
+                }
+            }
         }
     }
 
@@ -270,6 +325,15 @@ impl App {
     fn tick(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let dt = ctx.input(|i| i.predicted_dt) as f64;
+        if self.theme_dirty {
+            self.theme.apply(&ctx);
+            self.theme_dirty = false;
+        }
+        self.poll_open();
+        let now = ctx.input(|i| i.time);
+        if let Some(reading) = self.governor.poll(now, self.viewer.cache.bytes_used()) {
+            self.viewer.apply_memory(reading);
+        }
         if ctx.input(|i| i.viewport().close_requested()) && !self.allow_exit {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             if self.viewer.has_unsaved_ink() {
@@ -297,23 +361,22 @@ impl App {
         // which under panic=abort is an instant SIGABRT on the first frame
         // — the on-device "keeps crashing". Draw into the Ui we were given.
         {
-            let page = self.viewer.current_page(600.0);
-            let pages = self.viewer.page_count();
             let mut pending: Vec<ToolbarAction> = Vec::new();
+            let title = match (&self.opening, &self.viewer.doc) {
+                (Some(name), _) => format!("Opening {name}\u{2026}"),
+                (None, Some(doc)) => doc.display_name(),
+                (None, None) => "PDFium".to_owned(),
+            };
             {
                 let mut on_action = |a: ToolbarAction| pending.push(a);
                 egui::Panel::top("toolbar-panel").show(ui, |ui| {
                     egui::Frame::new().fill(self.theme.bar_bg).show(ui, |ui| {
-                        crate::ui::toolbar::show(
+                        crate::ui::toolbar::show_top(
                             ui,
                             &self.theme,
-                            &mut self.toolbar,
-                            page,
-                            pages,
-                            self.viewer.zoom,
+                            &title,
                             self.search_open,
                             self.theme_mode,
-                            self.viewer.style.tool.draws(),
                             self.viewer.doc.is_some(),
                             ToolbarCtx {
                                 on_action: &mut on_action,
@@ -381,26 +444,82 @@ impl App {
             }
 
             let mut picked: Option<std::path::PathBuf> = None;
+            let mut empty_action: Option<EmptyAction> = None;
+            let mut ledge_actions: Vec<ToolbarAction> = Vec::new();
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(self.theme.canvas_bg))
                 .show(ui, |ui| {
                     if self.picker.is_open() {
                         picked = self.picker.ui(ui, &self.theme);
+                    } else if self.viewer.doc.is_none() {
+                        empty_action = empty_state(
+                            ui,
+                            &self.theme,
+                            &self.settings.recent,
+                            self.opening.as_deref(),
+                        );
                     } else {
                         self.viewer.ui(ui, &self.theme);
+                        let view = LedgeView {
+                            page: self.viewer.current_page(600.0),
+                            pages: self.viewer.page_count(),
+                            zoom: self.viewer.zoom,
+                            ink_on: self.viewer.style.tool.draws(),
+                        };
+                        let mut push = |a: ToolbarAction| ledge_actions.push(a);
+                        crate::ui::toolbar::show_ledge(
+                            &ctx,
+                            ui.max_rect(),
+                            &self.theme,
+                            &mut self.toolbar,
+                            view,
+                            ToolbarCtx {
+                                on_action: &mut push,
+                            },
+                        );
                     }
                 });
+            for a in ledge_actions.drain(..) {
+                self.apply_action(a);
+            }
+            match empty_action {
+                Some(EmptyAction::Open) => self.apply_action(ToolbarAction::Open),
+                Some(EmptyAction::Recent(path)) => {
+                    self.open_path(std::path::PathBuf::from(path), self.engine.clone())
+                }
+                None => {}
+            }
             if let Some(p) = picked {
                 self.open_path(p, self.engine.clone());
             }
 
             if !self.status_message.is_empty() {
-                egui::Window::new("status")
-                    .title_bar(false)
-                    .fixed_pos(Pos2::new(24.0, 48.0))
-                    .show(ui, |ui| {
-                        ui.colored_label(egui::Color32::RED, &self.status_message);
+                let mut dismissed = false;
+                egui::Area::new(egui::Id::new("status-banner"))
+                    .order(egui::Order::Foreground)
+                    .anchor(egui::Align2::CENTER_TOP, [0.0, TOP_STRIP_HEIGHT + 20.0])
+                    .show(&ctx, |ui| {
+                        egui::Frame::new()
+                            .fill(self.theme.panel_bg)
+                            .stroke(egui::Stroke::new(1.5, self.theme.danger))
+                            .corner_radius(14)
+                            .inner_margin(egui::Margin::symmetric(16, 10))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(&self.status_message)
+                                            .size(15.0)
+                                            .color(self.theme.bar_text),
+                                    );
+                                    if ui.button("Dismiss").clicked() {
+                                        dismissed = true;
+                                    }
+                                });
+                            });
                     });
+                if dismissed {
+                    self.status_message.clear();
+                }
             }
 
             if self.exit_confirmation_open {
@@ -412,8 +531,8 @@ impl App {
                     .open(&mut confirmation_open)
                     .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                     .show(ui, |ui| {
-                        ui.label("Your annotations have not been saved.");
-                        ui.label("Save them in PDFium's companion annotation file?");
+                        ui.label("You drew on this PDF and have not saved yet.");
+                        ui.label("Save your drawings next to the PDF so they are here next time?");
                         if !self.exit_error.is_empty() {
                             ui.colored_label(egui::Color32::RED, &self.exit_error);
                         }
@@ -421,10 +540,10 @@ impl App {
                             if ui.button("Save").clicked() {
                                 exit_action = Some(Some(true));
                             }
-                            if ui.button("Discard").clicked() {
+                            if ui.button("Don't save").clicked() {
                                 exit_action = Some(Some(false));
                             }
-                            if ui.button("Cancel").clicked() {
+                            if ui.button("Keep editing").clicked() {
                                 exit_action = Some(None);
                             }
                         });
@@ -461,6 +580,9 @@ impl App {
         }
         if ctrl && ctx.input(|i| i.key_pressed(egui::Key::P)) {
             print_current(self);
+        }
+        if ctrl && ctx.input(|i| i.key_pressed(egui::Key::G)) && self.viewer.doc.is_some() {
+            self.toolbar.open_keypad();
         }
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && self.search_open {
             self.search_open = false;
@@ -539,6 +661,7 @@ impl App {
             ToolbarAction::ThemeNext => {
                 self.theme_mode = self.theme_mode.next();
                 self.theme = Theme::new(self.theme_mode);
+                self.theme_dirty = true;
                 self.viewer.theme_mode = self.theme_mode;
                 self.settings.theme = Some(self.theme_mode);
                 self.settings.dark = self.theme_mode.is_dark();
@@ -559,12 +682,112 @@ impl App {
             }
             ToolbarAction::ZoomIn => self.viewer.set_zoom(self.viewer.zoom * 1.25),
             ToolbarAction::ZoomOut => self.viewer.set_zoom(self.viewer.zoom / 1.25),
-            ToolbarAction::FitWidth => self.viewer.set_zoom(1.35),
-            ToolbarAction::FitPage => self.viewer.set_zoom(1.0),
+            ToolbarAction::FitWidth => self.viewer.fit_width(),
+            ToolbarAction::FitPage => self.viewer.fit_page(),
+            ToolbarAction::ActualSize => self.viewer.actual_size(),
             ToolbarAction::InkClear => self.viewer.clear_ink(),
             ToolbarAction::InkToggle => self.viewer.style.toggle(),
         }
     }
+}
+
+/// File name without the `.pdf` extension, for titles and the recent list.
+fn file_label(path: &std::path::Path) -> String {
+    path.file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
+}
+
+/// The screen with no document: one clear action, then recent files.
+fn empty_state(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    recent: &[String],
+    opening: Option<&str>,
+) -> Option<EmptyAction> {
+    let mut action = None;
+    let area = ui.max_rect();
+    let column = (area.width() - 32.0).clamp(240.0, 460.0);
+    let column_rect = egui::Rect::from_center_size(
+        area.center(),
+        egui::vec2(column, (area.height() - 32.0).max(200.0)),
+    );
+    ui.scope_builder(egui::UiBuilder::new().max_rect(column_rect), |ui| {
+        ui.vertical_centered(|ui| {
+            ui.add_space((column_rect.height() * 0.22).min(120.0));
+            if let Some(name) = opening {
+                ui.add(egui::Spinner::new().size(32.0).color(theme.accent));
+                ui.add_space(12.0);
+                ui.label(
+                    egui::RichText::new(format!("Opening {name}\u{2026}"))
+                        .size(18.0)
+                        .color(theme.bar_text_muted),
+                );
+                return;
+            }
+            ui.label(
+                egui::RichText::new("Open a PDF")
+                    .font(egui::FontId::new(34.0, uifont::semibold()))
+                    .color(theme.bar_text),
+            );
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new("Drop a file on this window, or choose one.")
+                    .size(16.0)
+                    .color(theme.bar_text_muted),
+            );
+            ui.add_space(20.0);
+            let open = egui::Button::new(
+                egui::RichText::new("Choose a PDF")
+                    .size(18.0)
+                    .color(theme.on_accent),
+            )
+            .fill(theme.accent)
+            .corner_radius(14)
+            .min_size(egui::vec2(240.0, 60.0));
+            if ui.add(open).clicked() {
+                action = Some(EmptyAction::Open);
+            }
+            if !recent.is_empty() {
+                ui.add_space(28.0);
+                ui.label(
+                    egui::RichText::new("Recent")
+                        .size(14.0)
+                        .color(theme.bar_text_muted),
+                );
+                ui.add_space(4.0);
+                for path in recent.iter().take(5) {
+                    let p = std::path::Path::new(path);
+                    let (rect, resp) =
+                        ui.allocate_exact_size(egui::vec2(column, 52.0), egui::Sense::click());
+                    let painter = ui.painter_at(rect);
+                    if resp.hovered() {
+                        painter.rect_filled(rect, 12, theme.bar_bg);
+                    }
+                    painter.text(
+                        rect.left_center() + egui::vec2(14.0, -9.0),
+                        egui::Align2::LEFT_CENTER,
+                        file_label(p),
+                        egui::FontId::new(17.0, egui::FontFamily::Proportional),
+                        theme.bar_text,
+                    );
+                    painter.text(
+                        rect.left_center() + egui::vec2(14.0, 11.0),
+                        egui::Align2::LEFT_CENTER,
+                        p.parent()
+                            .map(|d| d.display().to_string())
+                            .unwrap_or_default(),
+                        egui::FontId::new(13.0, egui::FontFamily::Proportional),
+                        theme.bar_text_muted,
+                    );
+                    if resp.clicked() {
+                        action = Some(EmptyAction::Recent(path.clone()));
+                    }
+                }
+            }
+        });
+    });
+    action
 }
 
 pub fn pick_file() -> Option<std::path::PathBuf> {
