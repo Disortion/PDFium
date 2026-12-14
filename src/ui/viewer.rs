@@ -683,6 +683,11 @@ impl Viewer {
         for g in self.gestures.on_frame(pointer, time) {
             self.apply_gesture(g, &response, canvas);
         }
+        if self.gestures.has_pending() {
+            // Ink is briefly held back so a second finger can pan instead;
+            // wake up again to release it when the window closes.
+            ui.ctx().request_repaint();
+        }
 
         // Wheel zoom (Ctrl+wheel) and plain-wheel scroll.
         let scroll = ui.input(|i| i.smooth_scroll_delta);

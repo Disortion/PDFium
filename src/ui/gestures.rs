@@ -10,6 +10,12 @@
 //!   identical positions are dropped.
 //! * **Palm rejection** — a contact wider than a pen barrel that lands
 //!   *after* the pen is treated as a palm and ignored.
+//! * **Two-finger pan in every tool** — a finger that lands while a drawing
+//!   tool (pen, highlighter, eraser, shapes) is active does not draw at once.
+//!   For a few hundredths of a second its points are held back; if a second
+//!   finger arrives, the pair pans and pinches the page and nothing is drawn
+//!   or erased. Otherwise the held points are replayed, so the stroke keeps
+//!   its full shape and only starts ~40 ms late.
 //! * **Pinch zoom** — two contacts: classic distance ratio, clamped and
 //!   zoomed about the midpoint, then handed to the viewer as one discrete
 //!   zoom event per frame (not per report) to keep UI math on-frame.
@@ -67,6 +73,9 @@ pub struct GestureConfig {
     pub long_press: f32,
     pub zoom_min: f32,
     pub zoom_max: f32,
+    /// How long (s) a drawing contact is held back so a second finger can
+    /// turn it into a two-finger pan. 0 disables the delay.
+    pub pan_grace: f32,
 }
 
 impl Default for GestureConfig {
@@ -80,6 +89,7 @@ impl Default for GestureConfig {
             long_press: 0.55,
             zoom_min: 0.10,
             zoom_max: 6.0,
+            pan_grace: 0.04,
         }
     }
 }
@@ -158,6 +168,15 @@ pub struct GestureEngine {
     moved_since_down: bool,
     long_press_fired: bool,
     last_pointer: Option<Pos2>,
+    /// A drawing contact that has not started inking yet (see `pan_grace`).
+    pending: Option<PendingStroke>,
+}
+
+/// Points of a contact held back during the two-finger grace window.
+#[derive(Debug, Clone)]
+struct PendingStroke {
+    since: f64,
+    points: Vec<(Pos2, f32)>,
 }
 
 /// One finished (or in-progress) stroke. Points are in **document space**,
@@ -187,6 +206,30 @@ impl GestureEngine {
             moved_since_down: false,
             long_press_fired: false,
             last_pointer: None,
+            pending: None,
+        }
+    }
+
+    /// True while a stroke is being held back; the caller should keep
+    /// repainting so `on_frame` can release it when the grace window ends.
+    pub fn has_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// Start inking with everything held back so far.
+    fn flush_pending(&mut self, out: &mut Vec<Gesture>) {
+        let Some(held) = self.pending.take() else {
+            return;
+        };
+        let mut points = held.points.into_iter();
+        if let Some((pos, pressure)) = points.next() {
+            self.pen_active = true;
+            self.last_pen = Some(pos);
+            out.push(Gesture::PenDown { pos, pressure });
+            for (pos, pressure) in points {
+                self.last_pen = Some(pos);
+                out.push(Gesture::PenMove { pos, pressure });
+            }
         }
     }
 
@@ -201,6 +244,7 @@ impl GestureEngine {
         if !on {
             self.pen_active = false;
             self.last_pen = None;
+            self.pending = None;
         }
     }
 
@@ -235,6 +279,8 @@ impl GestureEngine {
                             self.contacts.push(contact);
                             self.filters.push((*id, EuroFilter::new(&self.cfg)));
                             if self.contacts.len() == 2 {
+                                // Two fingers: this is a pan/pinch, not ink.
+                                self.pending = None;
                                 if self.pen_active {
                                     self.pen_active = false;
                                     self.last_pen = None;
@@ -253,12 +299,20 @@ impl GestureEngine {
                                 self.moved_since_down = false;
                                 self.long_press_fired = false;
                                 if self.drawing && self.draw_allowed {
-                                    self.pen_active = true;
-                                    self.last_pen = Some(*pos);
-                                    out.push(Gesture::PenDown {
-                                        pos: *pos,
-                                        pressure: force.unwrap_or(0.5),
-                                    });
+                                    let pressure = force.unwrap_or(0.5);
+                                    if self.cfg.pan_grace > 0.0 {
+                                        self.pending = Some(PendingStroke {
+                                            since: time,
+                                            points: vec![(*pos, pressure)],
+                                        });
+                                    } else {
+                                        self.pen_active = true;
+                                        self.last_pen = Some(*pos);
+                                        out.push(Gesture::PenDown {
+                                            pos: *pos,
+                                            pressure,
+                                        });
+                                    }
                                 }
                             }
                         }
@@ -279,20 +333,27 @@ impl GestureEngine {
                                     let b = self.contacts[1].pos;
                                     let mid = ((a.to_vec2() + b.to_vec2()) / 2.0).to_pos2();
                                     let dist = a.distance(b).max(1.0);
-                                    if let Some((prev_mid, start_dist)) = self.pinch_anchor {
-                                        let factor = dist / start_dist;
+                                    if let Some((prev_mid, prev_dist)) = self.pinch_anchor {
+                                        let factor = dist / prev_dist.max(1.0);
                                         let pan = mid - prev_mid;
-                                        self.pinch_anchor = Some((mid, dist));
+                                        let pan_ok = pan.length() > 0.5;
+                                        let zoom_ok = (factor - 1.0).abs() > 0.01;
                                         // Two fingers also drag the page.
-                                        if pan.length() > 0.5 {
+                                        if pan_ok {
                                             out.push(Gesture::Pan(pan));
                                         }
-                                        if (factor - 1.0).abs() > 0.01 {
+                                        if zoom_ok {
                                             out.push(Gesture::Pinch {
                                                 factor,
                                                 center: mid,
                                             });
                                         }
+                                        // Only advance what was consumed, so slow
+                                        // movement accumulates instead of vanishing.
+                                        self.pinch_anchor = Some((
+                                            if pan_ok { mid } else { prev_mid },
+                                            if zoom_ok { dist } else { prev_dist },
+                                        ));
                                     } else {
                                         self.pinch_anchor = Some((mid, dist));
                                     }
@@ -300,7 +361,15 @@ impl GestureEngine {
                                 _ => {}
                             }
                             if self.contacts.len() == 1 {
-                                if self.pen_active
+                                let mut due = false;
+                                if let Some(held) = self.pending.as_mut() {
+                                    held.points.push((*pos, force.unwrap_or(0.5)));
+                                    due = time - held.since >= self.cfg.pan_grace as f64;
+                                }
+                                if due {
+                                    self.flush_pending(&mut out);
+                                } else if self.pending.is_none()
+                                    && self.pen_active
                                     && self.last_pen.is_none_or(|l| l.distance(*pos) > 0.75)
                                 {
                                     self.last_pen = Some(*pos);
@@ -326,6 +395,12 @@ impl GestureEngine {
                         }
                         if self.contacts.is_empty() {
                             self.pinch_anchor = None;
+                            if matches!(phase, egui::TouchPhase::Cancel) {
+                                self.pending = None;
+                            } else {
+                                // A quick tap or short flick still inks.
+                                self.flush_pending(&mut out);
+                            }
                             if self.pen_active {
                                 self.pen_active = false;
                                 self.last_pen = None;
@@ -421,6 +496,17 @@ impl GestureEngine {
     pub fn on_frame(&mut self, pointer: Option<Pos2>, time: f64) -> Vec<Gesture> {
         let mut out = Vec::new();
 
+        // Grace window over: nobody joined, so the held contact inks.
+        let grace = self.cfg.pan_grace as f64;
+        if self.contacts.len() == 1
+            && self
+                .pending
+                .as_ref()
+                .is_some_and(|p| time - p.since >= grace)
+        {
+            self.flush_pending(&mut out);
+        }
+
         // Long-press detection (untouched press).
         if let (Some(_), Some(t0)) = (self.down_pos, self.down_time) {
             if !self.moved_since_down
@@ -436,7 +522,7 @@ impl GestureEngine {
 
         // Pan: diff pointer position between frames while a single contact
         // (or a mouse drag without an ink stroke) is active.
-        let dragging_touch = self.contacts.len() == 1 && !self.pen_active;
+        let dragging_touch = self.contacts.len() == 1 && !self.pen_active && self.pending.is_none();
         let dragging_mouse =
             self.contacts.is_empty() && self.down_pos.is_some() && !self.pen_active;
         if dragging_touch || dragging_mouse {
@@ -496,8 +582,10 @@ mod tests {
         let mut g = engine();
         g.set_drawing(true);
         let evs = g.on_event(&touch(1, egui::TouchPhase::Start, (100.0, 100.0)), 0.0);
-        assert!(matches!(evs[0], Gesture::PenDown { .. }));
+        assert!(evs.is_empty(), "ink is held back during the grace window");
         let evs = g.on_event(&touch(1, egui::TouchPhase::End, (101.0, 100.0)), 0.10);
+        assert!(evs.iter().any(|e| matches!(e, Gesture::PenDown { .. })));
+        assert!(evs.iter().any(|e| matches!(e, Gesture::PenUp { .. })));
         assert!(evs
             .iter()
             .any(|e| matches!(e, Gesture::Tap { double: false, .. })));
@@ -532,8 +620,75 @@ mod tests {
         let mut g = engine();
         g.set_drawing(true);
         g.on_event(&touch(1, egui::TouchPhase::Start, (100.0, 100.0)), 0.0);
-        let evs = g.on_event(&touch(2, egui::TouchPhase::Start, (200.0, 100.0)), 0.05);
+        // Grace window passes: the first finger is now inking.
+        let evs = g.on_frame(Some(Pos2::new(100.0, 100.0)), 0.06);
+        assert!(evs.iter().any(|e| matches!(e, Gesture::PenDown { .. })));
+        let evs = g.on_event(&touch(2, egui::TouchPhase::Start, (200.0, 100.0)), 0.07);
         assert!(evs.iter().any(|e| matches!(e, Gesture::PenCancel)));
+    }
+
+    #[test]
+    fn two_fingers_pan_without_drawing_in_a_drawing_tool() {
+        let mut g = engine();
+        g.set_drawing(true);
+        let mut all = Vec::new();
+        all.extend(g.on_event(&touch(1, egui::TouchPhase::Start, (100.0, 100.0)), 0.0));
+        all.extend(g.on_event(&touch(2, egui::TouchPhase::Start, (200.0, 100.0)), 0.02));
+        all.extend(g.on_event(&touch(1, egui::TouchPhase::Move, (100.0, 140.0)), 0.05));
+        all.extend(g.on_event(&touch(2, egui::TouchPhase::Move, (200.0, 140.0)), 0.05));
+        all.extend(g.on_frame(Some(Pos2::new(100.0, 140.0)), 0.10));
+        assert!(all.iter().any(|e| matches!(e, Gesture::Pan(_))), "{all:?}");
+        assert!(
+            !all.iter().any(|e| matches!(
+                e,
+                Gesture::PenDown { .. } | Gesture::PenMove { .. } | Gesture::PenCancel
+            )),
+            "no ink (or erasing) before or during the pan: {all:?}"
+        );
+        assert!(!g.has_pending());
+    }
+
+    #[test]
+    fn held_back_points_are_replayed_when_nobody_joins() {
+        let mut g = engine();
+        g.set_drawing(true);
+        g.on_event(&touch(1, egui::TouchPhase::Start, (100.0, 100.0)), 0.0);
+        g.on_event(&touch(1, egui::TouchPhase::Move, (110.0, 100.0)), 0.01);
+        let evs = g.on_event(&touch(1, egui::TouchPhase::Move, (120.0, 100.0)), 0.05);
+        assert!(matches!(evs[0], Gesture::PenDown { pos, .. } if pos.x == 100.0));
+        let moves = evs
+            .iter()
+            .filter(|e| matches!(e, Gesture::PenMove { .. }))
+            .count();
+        assert_eq!(moves, 2, "the whole stroke is kept: {evs:?}");
+        assert!(!g.has_pending());
+    }
+
+    #[test]
+    fn a_held_finger_does_not_pan_the_page_while_waiting() {
+        let mut g = engine();
+        g.set_drawing(true);
+        g.on_event(&touch(1, egui::TouchPhase::Start, (100.0, 100.0)), 0.0);
+        g.on_frame(Some(Pos2::new(100.0, 100.0)), 0.01);
+        let evs = g.on_frame(Some(Pos2::new(112.0, 100.0)), 0.02);
+        assert!(!evs.iter().any(|e| matches!(e, Gesture::Pan(_))));
+    }
+
+    #[test]
+    fn slow_two_finger_movement_still_pans() {
+        let mut g = engine();
+        g.on_event(&touch(1, egui::TouchPhase::Start, (100.0, 100.0)), 0.0);
+        g.on_event(&touch(2, egui::TouchPhase::Start, (200.0, 100.0)), 0.01);
+        let mut all = Vec::new();
+        for i in 1..=6 {
+            let y = 100.0 + 0.4 * i as f32;
+            all.extend(g.on_event(&touch(1, egui::TouchPhase::Move, (100.0, y)), 0.1));
+            all.extend(g.on_event(&touch(2, egui::TouchPhase::Move, (200.0, y)), 0.1));
+        }
+        assert!(
+            all.iter().any(|e| matches!(e, Gesture::Pan(_))),
+            "sub-pixel steps accumulate into a pan: {all:?}"
+        );
     }
 
     #[test]
