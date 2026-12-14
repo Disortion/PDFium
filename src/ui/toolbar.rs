@@ -103,12 +103,11 @@ impl ToolbarState {
     }
 }
 
-/// What the ledge needs to know about the document.
+/// What the ledge needs to know about the document and the ink.
 #[derive(Clone, Copy)]
 pub struct LedgeView {
     pub page: usize,
     pub pages: usize,
-    pub zoom: f32,
     /// A drawing tool is active (palette may be open or closed).
     pub ink_on: bool,
     /// The palette is expanded over the page.
@@ -121,6 +120,14 @@ pub struct LedgeView {
 // Top strip
 // ---------------------------------------------------------------------------
 
+/// What the top strip needs to know besides its inputs: the find
+/// panel's open state and the theme mode (both drive button looks).
+#[derive(Clone, Copy)]
+pub struct TopState {
+    pub search_open: bool,
+    pub mode: Mode,
+}
+
 /// Slim strip across the top: open, zoom cluster, title, find, theme, print.
 ///
 /// Zoom lives here — the board stays clean, the readout has room, and
@@ -129,12 +136,13 @@ pub fn show_top(
     ui: &mut egui::Ui,
     theme: &Theme,
     title: &str,
-    search_open: bool,
-    mode: Mode,
+    st: TopState,
+    zoom: f32,
     has_doc: bool,
-    view: LedgeView,
     mut ctx: ToolbarCtx<'_>,
 ) {
+    let search_open = st.search_open;
+    let mode = st.mode;
     ui.set_min_height(TOP_STRIP_HEIGHT);
     ui.horizontal_centered(|ui| {
         ui.add_space(6.0);
@@ -159,7 +167,7 @@ pub fn show_top(
             &mut ctx,
             ToolbarAction::ZoomOut,
         );
-        let pct = format!("{:.0}%", view.zoom * 100.0);
+        let pct = format!("{:.0}%", zoom * 100.0);
         let pct_button = egui::Button::new(RichText::new(pct).size(13.0).color(theme.bar_text))
             .fill(Color32::TRANSPARENT)
             .corner_radius(8);

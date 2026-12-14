@@ -394,22 +394,16 @@ impl App {
                         .fill(self.theme.bar_bg)
                         .stroke(egui::Stroke::new(1.0, self.theme.hairline))
                         .show(ui, |ui| {
-                            let view = LedgeView {
-                                page: self.viewer.current_page(600.0),
-                                pages: self.viewer.page_count(),
-                                zoom: self.viewer.zoom,
-                                ink_on: self.viewer.style.tool.draws(),
-                                palette_open: self.viewer.style.palette_open(),
-                                ink_color: self.viewer.style.color,
-                            };
                             crate::ui::toolbar::show_top(
                                 ui,
                                 &self.theme,
                                 &title,
-                                self.search_open,
-                                self.theme_mode,
+                                crate::ui::toolbar::TopState {
+                                    search_open: self.search_open,
+                                    mode: self.theme_mode,
+                                },
+                                self.viewer.zoom,
                                 self.viewer.doc.is_some(),
-                                view,
                                 ToolbarCtx {
                                     on_action: &mut on_action,
                                 },
@@ -484,7 +478,6 @@ impl App {
                         let view = LedgeView {
                             page: self.viewer.current_page(600.0),
                             pages: self.viewer.page_count(),
-                            zoom: self.viewer.zoom,
                             ink_on: self.viewer.style.tool.draws(),
                             palette_open: self.viewer.style.palette_open(),
                             ink_color: self.viewer.style.color,
