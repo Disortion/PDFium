@@ -201,7 +201,7 @@ pub fn show_ledge(
     let anchor = Pos2::new(canvas.center().x, canvas.bottom() - 16.0);
     let mut dial_rect = Rect::NOTHING;
 
-    let ledge = egui::Area::new(egui::Id::new("pdfium-ledge"))
+    let ledge = egui::Area::new(egui::Id::unique("pdfium-ledge"))
         .order(egui::Order::Foreground)
         .pivot(Align2::CENTER_BOTTOM)
         .fixed_pos(anchor)
@@ -430,7 +430,7 @@ fn keypad(
     const KEY: egui::Vec2 = egui::vec2(76.0, 56.0);
     let valid = st.target(view.pages).is_some();
 
-    let area = egui::Area::new(egui::Id::new("pdfium-keypad"))
+    let area = egui::Area::new(egui::Id::unique("pdfium-keypad"))
         .order(egui::Order::Foreground)
         .pivot(Align2::CENTER_BOTTOM)
         .fixed_pos(Pos2::new(dial.center().x, ledge_top - 10.0))

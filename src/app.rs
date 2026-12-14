@@ -495,7 +495,7 @@ impl App {
 
             if !self.status_message.is_empty() {
                 let mut dismissed = false;
-                egui::Area::new(egui::Id::new("status-banner"))
+                egui::Area::new(egui::Id::unique("status-banner"))
                     .order(egui::Order::Foreground)
                     .anchor(egui::Align2::CENTER_TOP, [0.0, TOP_STRIP_HEIGHT + 20.0])
                     .show(&ctx, |ui| {
