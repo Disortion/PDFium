@@ -1,6 +1,6 @@
 [package]
 name = "pdfium-viewer"
-version = "3.2.0"
+version = "3.3.0"
 edition = "2021"
 rust-version = "1.82"
 description = "PDFium — a fast, lightweight, PDFium-powered PDF viewer with an Edge-inspired interface, built for touch screens (StarBoard and other Windows IWBs), with full RTL/Arabic support"
