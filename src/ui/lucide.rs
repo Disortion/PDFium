@@ -6,7 +6,7 @@
 //! (x, y) points in Lucide's 24px viewBox. `icons.rs` scales them
 //! to the button at draw time.
 
-use super::Icon;
+use super::icons::Icon;
 
 /// Icon geometry, in the 24px Lucide viewBox.
 pub(super) fn paths(icon: Icon) -> &'static [&'static [(f32, f32)]] {
