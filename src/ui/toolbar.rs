@@ -4,11 +4,10 @@
 //!
 //! The controls a presenter reaches for while standing at a board live at the
 //! bottom, within arm's reach, and are sized for fingers and pen tips (48 px).
-//! The **page dial** is the one loud element: a large number you can read
-//! from the back of the room. Tap it and a keypad opens above it, so jumping
-//! to page 128 needs neither a physical keyboard nor Windows' touch keyboard
-//! (which egui text fields never summon). A real keyboard works too: click the
-//! dial (or press Ctrl+G), type digits, press Enter.
+//! The **page dial** still leads: tap it and a keypad opens above it, so
+//! jumping to page 128 needs neither a physical keyboard nor Windows' touch
+//! keyboard (which egui text fields never summon). A real keyboard works too:
+//! click the dial (or press Ctrl+G), type digits, press Enter.
 
 use egui::{
     Align, Align2, Color32, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke, StrokeKind,
@@ -181,11 +180,18 @@ pub fn show_top(
 
 fn panel_shadow() -> egui::epaint::Shadow {
     egui::epaint::Shadow {
-        offset: [0, 6],
-        blur: 20,
+        offset: [0, 4],
+        blur: 14,
         spread: 0,
-        color: Color32::from_black_alpha(90),
+        color: Color32::from_black_alpha(50),
     }
+}
+
+/// A thin, even separator between control groups on the ledge.
+fn sep(ui: &mut egui::Ui) {
+    ui.add_space(2.0);
+    ui.separator();
+    ui.add_space(2.0);
 }
 
 /// Floating ledge at the bottom of `canvas`, plus the keypad when open.
@@ -209,8 +215,8 @@ pub fn show_ledge(
             egui::Frame::new()
                 .fill(theme.bar_bg)
                 .stroke(Stroke::new(1.0, theme.hairline))
-                .corner_radius(20)
-                .inner_margin(Margin::symmetric(10, 8))
+                .corner_radius(14)
+                .inner_margin(Margin::symmetric(8, 6))
                 .shadow(panel_shadow())
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
@@ -236,9 +242,7 @@ pub fn show_ledge(
                         );
 
                         if !compact {
-                            ui.add_space(6.0);
-                            ui.separator();
-                            ui.add_space(6.0);
+                            sep(ui);
                             icon_button(
                                 ui,
                                 theme,
@@ -250,12 +254,12 @@ pub fn show_ledge(
                             );
                             let pct = format!("{:.0}%", view.zoom * 100.0);
                             let pct_button = egui::Button::new(
-                                RichText::new(pct).size(15.0).color(theme.bar_text),
+                                RichText::new(pct).size(14.0).color(theme.bar_text),
                             )
                             .fill(Color32::TRANSPARENT)
-                            .corner_radius(10);
+                            .corner_radius(8);
                             if ui
-                                .add_sized([64.0, LEDGE_BUTTON * 0.8], pct_button)
+                                .add_sized([60.0, LEDGE_BUTTON * 0.7], pct_button)
                                 .on_hover_text("Actual size (100%)")
                                 .clicked()
                             {
@@ -290,9 +294,7 @@ pub fn show_ledge(
                             );
                         }
 
-                        ui.add_space(6.0);
-                        ui.separator();
-                        ui.add_space(6.0);
+                        sep(ui);
                         let (pen_fill, pen_color) = if view.ink_on {
                             (theme.accent, theme.on_accent)
                         } else {
@@ -314,7 +316,8 @@ pub fn show_ledge(
     }
 }
 
-/// The big page number. Returns its rectangle (the keypad hangs above it).
+/// The page indicator: current page in semibold, count in muted grey.
+/// Returns its rectangle (the keypad hangs above it).
 fn page_dial(
     ui: &mut egui::Ui,
     theme: &Theme,
@@ -336,13 +339,13 @@ fn page_dial(
     let typing = st.keypad_open && !st.keypad_value.is_empty();
     let invalid = typing && st.target(view.pages).is_none();
     let painter = ui.painter();
-    painter.rect_filled(rect, 16, theme.dial_bg);
+    painter.rect_filled(rect, 12, theme.dial_bg);
     if st.keypad_open {
-        painter.rect_stroke(rect, 16, Stroke::new(2.0, theme.accent), StrokeKind::Inside);
+        painter.rect_stroke(rect, 12, Stroke::new(2.0, theme.accent), StrokeKind::Inside);
     } else if hovered {
         painter.rect_stroke(
             rect,
-            16,
+            12,
             Stroke::new(1.0, theme.hairline),
             StrokeKind::Inside,
         );
@@ -362,17 +365,17 @@ fn page_dial(
     };
     let mid = rect.center().y;
     painter.text(
-        Pos2::new(rect.left() + 104.0, mid),
+        Pos2::new(rect.left() + 84.0, mid),
         Align2::RIGHT_CENTER,
         number,
-        egui::FontId::new(32.0, uifont::semibold()),
+        egui::FontId::new(22.0, uifont::semibold()),
         number_color,
     );
     painter.text(
-        Pos2::new(rect.left() + 114.0, mid + 2.0),
+        Pos2::new(rect.left() + 94.0, mid + 1.0),
         Align2::LEFT_CENTER,
         format!("of {}", view.pages),
-        egui::FontId::new(16.0, egui::FontFamily::Proportional),
+        egui::FontId::new(13.0, egui::FontFamily::Proportional),
         theme.bar_text_muted,
     );
 

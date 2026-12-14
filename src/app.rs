@@ -7,6 +7,7 @@ use crate::core::library;
 use crate::core::loader::{self, OpenEvent};
 use crate::core::memory;
 use crate::search;
+use crate::ui::filedialog::FileDialog;
 use crate::ui::filepicker::FilePicker;
 use crate::ui::font as uifont;
 use crate::ui::inkbar::InkBarAction;
@@ -95,7 +96,11 @@ fn icon_rgba() -> Vec<u8> {
             v
         })
 }
-#[derive(serde::Serialize, serde::Deserialize)]
+/// Persisted preferences. `dark` is a legacy flag from before themes were
+/// explicit; it is only written for old settings-file compatibility and never
+/// read for theme resolution — a missing/never-chosen `theme` means the
+/// default (Light).
+#[derive(serde::Serialize, serde::Deserialize, Default)]
 #[serde(default)]
 struct Settings {
     dark: bool,
@@ -105,17 +110,6 @@ struct Settings {
     recent: Vec<String>,
 }
 
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            dark: true,
-            theme: None,
-            sidebar_open: false,
-            last_dir: None,
-            recent: Vec::new(),
-        }
-    }
-}
 impl Settings {
     fn path() -> Option<std::path::PathBuf> {
         directories::ProjectDirs::from("", "", "PDFium").map(|d| d.data_dir().join("settings.json"))
@@ -155,6 +149,8 @@ pub struct App {
     exit_error: String,
     allow_exit: bool,
     governor: memory::Governor,
+    /// Native open-file dialog running on its own thread, if any.
+    dialog: Option<FileDialog>,
     /// Answers from the background loader for the file being opened.
     open_rx: Option<flume::Receiver<loader::OpenMessage>>,
     /// Bumped per open request so stale loader answers are ignored.
@@ -175,11 +171,9 @@ enum EmptyAction {
 impl App {
     fn new(engine: Arc<Pdfium>) -> Self {
         let settings = Settings::load();
-        let theme_mode = settings.theme.unwrap_or(if settings.dark {
-            Mode::Dark
-        } else {
-            Mode::Light
-        });
+        // No explicit theme pick (never chosen, or a pre-theme settings
+        // file) means the default: Light. Users who picked a theme keep it.
+        let theme_mode = settings.theme.unwrap_or_default();
         let mut viewer = Viewer::new(memory::FALLBACK_TILE_BUDGET);
         viewer.theme_mode = theme_mode;
         Self {
@@ -193,6 +187,7 @@ impl App {
             settings,
             status_message: String::new(),
             picker: FilePicker::default(),
+            dialog: None,
             find_debounce: 0.0,
             find_rx: None,
             exit_confirmation_open: false,
@@ -275,6 +270,30 @@ impl App {
         }
     }
 
+    /// Collect the answer from the native open-file dialog, if it has one.
+    /// Called every frame; the UI thread is never blocked (see
+    /// `ui::filedialog`).
+    fn poll_dialog(&mut self) {
+        if let Some(d) = &self.dialog {
+            match d.poll() {
+                Ok(Some(path)) => {
+                    self.dialog = None;
+                    self.open_path(path, self.engine.clone());
+                }
+                Ok(None) => self.dialog = None, // cancelled
+                Err(std::sync::mpsc::TryRecvError::Empty) => {} // still open
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.dialog = None,
+            }
+        }
+    }
+
+    /// Open the native "pick a PDF" dialog off the UI thread.
+    fn open_file_dialog(&mut self) {
+        // Replacing any dialog still running is fine: the worker thread
+        // outlives its receiver being dropped.
+        self.dialog = Some(FileDialog::open());
+    }
+
     fn run_search(&mut self) {
         let doc = match self.viewer.doc.clone() {
             Some(d) => d,
@@ -330,6 +349,7 @@ impl App {
             self.theme_dirty = false;
         }
         self.poll_open();
+        self.poll_dialog();
         let now = ctx.input(|i| i.time);
         if let Some(reading) = self.governor.poll(now, self.viewer.cache.bytes_used()) {
             self.viewer.apply_memory(reading);
@@ -370,19 +390,22 @@ impl App {
             {
                 let mut on_action = |a: ToolbarAction| pending.push(a);
                 egui::Panel::top("toolbar-panel").show(ui, |ui| {
-                    egui::Frame::new().fill(self.theme.bar_bg).show(ui, |ui| {
-                        crate::ui::toolbar::show_top(
-                            ui,
-                            &self.theme,
-                            &title,
-                            self.search_open,
-                            self.theme_mode,
-                            self.viewer.doc.is_some(),
-                            ToolbarCtx {
-                                on_action: &mut on_action,
-                            },
-                        );
-                    });
+                    egui::Frame::new()
+                        .fill(self.theme.bar_bg)
+                        .stroke(egui::Stroke::new(1.0, self.theme.hairline))
+                        .show(ui, |ui| {
+                            crate::ui::toolbar::show_top(
+                                ui,
+                                &self.theme,
+                                &title,
+                                self.search_open,
+                                self.theme_mode,
+                                self.viewer.doc.is_some(),
+                                ToolbarCtx {
+                                    on_action: &mut on_action,
+                                },
+                            );
+                        });
                 });
             }
             for a in pending.drain(..) {
@@ -574,9 +597,7 @@ impl App {
             self.search_open = !self.search_open;
         }
         if ctrl && ctx.input(|i| i.key_pressed(egui::Key::O)) {
-            if let Some(f) = pick_file() {
-                self.open_path(f, self.engine.clone());
-            }
+            self.open_file_dialog();
         }
         if ctrl && ctx.input(|i| i.key_pressed(egui::Key::P)) {
             print_current(self);
@@ -648,8 +669,8 @@ impl App {
                         .map(std::path::PathBuf::from)
                         .unwrap_or_else(crate::storage::start_dir);
                     self.picker.open(start);
-                } else if let Some(f) = pick_file() {
-                    self.open_path(f, self.engine.clone());
+                } else {
+                    self.open_file_dialog();
                 }
             }
             ToolbarAction::Print => print_current(self),
@@ -788,43 +809,6 @@ fn empty_state(
         });
     });
     action
-}
-
-pub fn pick_file() -> Option<std::path::PathBuf> {
-    #[cfg(target_os = "windows")]
-    {
-        let ps = r#"
-Add-Type -AssemblyName System.Windows.Forms
-$d = New-Object System.Windows.Forms.OpenFileDialog
-$d.Filter = 'PDF files (*.pdf)|*.pdf|All files (*.*)|*.*'
-if ($d.ShowDialog() -eq 'OK') { Write-Output $d.FileName }
-"#;
-        if let Ok(out) = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command", ps])
-            .output()
-        {
-            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if !s.is_empty() {
-                return Some(std::path::PathBuf::from(s));
-            }
-        }
-        None
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        for tool in ["zenity", "yad"] {
-            if let Ok(out) = std::process::Command::new(tool)
-                .args(["--file-selection", "--file-filter", "PDF files | *.pdf"])
-                .output()
-            {
-                let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                if !s.is_empty() {
-                    return Some(std::path::PathBuf::from(s));
-                }
-            }
-        }
-        None
-    }
 }
 
 fn print_current(app: &mut App) {

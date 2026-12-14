@@ -40,7 +40,7 @@ displays Arabic documents — including search inside them — correctly.
   button, plus line, rectangle, and ellipse tools. Stroke and shape edits
   are saved in a companion `.pdfium.json` file after an exit confirmation.
   StarBoard pens just work (Windows pointer events).
-- **Four themes** — dark by default, with light, sepia, and midnight palettes.
+- **Four themes** — light (Paper) by default, with dark, sepia, and midnight palettes; the file dialog is the native one and never blocks the window.
 - **Arabic & RTL** — embedded Noto Sans Arabic for UI text, BiDi-aware
   search that matches words written with or without harakat/diacritics and
   tatweel, presentation forms, and both logical- and visual-order PDF text
