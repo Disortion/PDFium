@@ -520,7 +520,11 @@ fn key_button(
 /// Parse the dial's digits into a zero-based page index.
 pub fn page_index_from_input(input: &str, pages: usize) -> Option<usize> {
     let page = input.parse::<usize>().ok()?;
-    (page > 0 && page <= pages).then_some(page - 1)
+    if page == 0 || page > pages {
+        None
+    } else {
+        Some(page - 1)
+    }
 }
 
 /// Icon button at ledge size; greyed out and inert when not `enabled`.

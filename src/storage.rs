@@ -59,7 +59,10 @@ pub fn load_annotations(pdf: &std::path::Path) -> std::io::Result<Vec<InkStroke>
                 .into_iter()
                 .map(|p| (egui::Pos2::new(p.x, p.y), p.pressure.clamp(0.0, 1.0)))
                 .collect(),
-            color: egui::Color32::from_rgba_unmultiplied(
+            // Saved with `Color32::to_array`, which is premultiplied; reading
+            // it back as unmultiplied would darken translucent strokes
+            // (highlighters) a little more on every save and reload.
+            color: egui::Color32::from_rgba_premultiplied(
                 stroke.color[0],
                 stroke.color[1],
                 stroke.color[2],
