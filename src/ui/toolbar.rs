@@ -10,7 +10,7 @@
 //! click the dial (or press Ctrl+G), type digits, press Enter.
 
 use egui::{
-    Align, Align2, Color32, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
+    Align, Align2, Color32, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke, StrokeKind,
 };
 
 use crate::ui::font as uifont;

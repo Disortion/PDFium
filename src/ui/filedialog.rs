@@ -63,6 +63,15 @@ fn run_dialog() -> Option<PathBuf> {
     }
 }
 
+// `GetOpenFileNameW` from comdlg32, at module level so it is in scope for
+// `win32_open_dialog`. Returns nonzero when the user picked a file.
+// `comdlg32` is not in the default link set, hence the explicit `#[link]`.
+#[cfg(target_os = "windows")]
+#[link(name = "comdlg32")]
+extern "system" {
+    fn GetOpenFileNameW(lpofn: *mut win::OpenFileNameW) -> i32;
+}
+
 // ---------------------------------------------------------------------------
 // Windows: the common dialog, on the worker thread
 // ---------------------------------------------------------------------------
@@ -102,14 +111,6 @@ mod win {
         pub flagsEx: u32,
     }
 
-    /// `GetOpenFileNameW` from comdlg32. Returns nonzero when the user
-    /// picked a file. `comdlg32` is not in the default link set, hence the
-    /// explicit `#[link]`.
-    #[link(name = "comdlg32")]
-    extern "system" {
-        fn GetOpenFileNameW(lpofn: *mut OpenFileNameW) -> i32;
-    }
-
     pub const OFN_HIDEREADONLY: u32 = 0x4;
     pub const OFN_PATHMUSTEXIST: u32 = 0x800;
     pub const OFN_FILEMUSTEXIST: u32 = 0x1000;
@@ -117,7 +118,7 @@ mod win {
 
 #[cfg(target_os = "windows")]
 fn win32_open_dialog() -> Option<PathBuf> {
-    use win::*;
+    use win::{OpenFileNameW, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY, OFN_PATHMUSTEXIST};
 
     // Wide strings, nul-terminated, as the common dialog wants them. The
     // filter is display-entry / pattern pairs, each pair nul-terminated.

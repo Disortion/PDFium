@@ -96,7 +96,11 @@ fn icon_rgba() -> Vec<u8> {
             v
         })
 }
-#[derive(serde::Serialize, serde::Deserialize)]
+/// Persisted preferences. `dark` is a legacy flag from before themes were
+/// explicit; it is only written for old settings-file compatibility and never
+/// read for theme resolution — a missing/never-chosen `theme` means the
+/// default (Light).
+#[derive(serde::Serialize, serde::Deserialize, Default)]
 #[serde(default)]
 struct Settings {
     dark: bool,
@@ -106,20 +110,6 @@ struct Settings {
     recent: Vec<String>,
 }
 
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            // `dark` is a legacy flag from before themes were explicit; the
-            // theme itself is only ever written through `theme`. New users
-            // (and pre-theme files with no explicit pick) get Light.
-            dark: false,
-            theme: None,
-            sidebar_open: false,
-            last_dir: None,
-            recent: Vec::new(),
-        }
-    }
-}
 impl Settings {
     fn path() -> Option<std::path::PathBuf> {
         directories::ProjectDirs::from("", "", "PDFium").map(|d| d.data_dir().join("settings.json"))
