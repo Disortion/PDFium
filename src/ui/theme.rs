@@ -1,26 +1,27 @@
 //! Visual tokens and selectable colour palettes.
 //!
-//! The look is borrowed from the classroom board itself: the chrome is the
-//! board's frame and marker ledge, the accent is a marker colour, and the
-//! page sits on the board like paper. Tokens (all hex, per mode):
+//! Light ("Paper") is the default: warm near-white chrome, one brick-red
+//! marker accent, near-black ink text — deliberately not the default blue
+//! every generated app ships. The dark mode ("Board") keeps the classroom
+//! whiteboard look the viewer was built for. Tokens (all hex, per mode):
 //!
-//! | token        | Board (dark) | Chalk (light) |
-//! |--------------|--------------|---------------|
-//! | ledge        | #153B44      | #EDF1EF       |
-//! | canvas       | #0E2A31      | #D5DCD9       |
-//! | text         | #E8F0EE      | #14262B       |
-//! | accent       | #F5B83D felt amber | #2850C8 marker blue |
+//! | token        | Paper (light) | Board (dark)  |
+//! |--------------|---------------|---------------|
+//! | bar          | #FAF9F7       | #153B44       |
+//! | canvas       | #EBE9E4       | #0E2A31       |
+//! | text         | #21201C       | #E8F0EE       |
+//! | accent       | #C13A2B brick | #F5B83D amber |
 //!
-//! Accents are picked to stay legible on projectors and IWB panels, which
-//! crush dark blues and wash out thin greys.
+//! The accent is picked to read on projectors and IWB panels, which crush
+//! dark blues and wash out thin greys — a red marker on paper carries.
 
 use egui::{Color32, CornerRadius};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
-    Light,
     #[default]
+    Light,
     Dark,
     Sepia,
     Midnight,
@@ -38,8 +39,8 @@ impl Mode {
 
     pub fn name(self) -> &'static str {
         match self {
-            Mode::Light => "Chalk",
-            Mode::Dark => "Board",
+            Mode::Light => "Light",
+            Mode::Dark => "Dark",
             Mode::Sepia => "Sepia",
             Mode::Midnight => "Midnight",
         }
@@ -92,20 +93,22 @@ impl Theme {
         match mode {
             Mode::Light => Self {
                 mode,
-                bar_bg: Color32::from_rgb(237, 241, 239),
-                canvas_bg: Color32::from_rgb(213, 220, 217),
+                // Warm neutral chrome with a single brick-red marker accent:
+                // an editorial light theme, not a cold blue-grey default.
+                bar_bg: Color32::from_rgb(250, 249, 247),
+                canvas_bg: Color32::from_rgb(235, 233, 228),
                 paper: Color32::WHITE,
-                page_shadow: Color32::from_black_alpha(34),
-                bar_text: Color32::from_rgb(20, 38, 43),
-                bar_text_muted: Color32::from_rgb(94, 115, 120),
-                accent: Color32::from_rgb(40, 80, 200),
-                accent_hover: Color32::from_rgb(31, 64, 165),
+                page_shadow: Color32::from_black_alpha(30),
+                bar_text: Color32::from_rgb(33, 32, 28),
+                bar_text_muted: Color32::from_rgb(138, 131, 120),
+                accent: Color32::from_rgb(193, 58, 43),
+                accent_hover: Color32::from_rgb(167, 47, 34),
                 find_highlight: Color32::from_rgba_premultiplied(255, 220, 0, 110),
                 ink: Color32::from_rgb(210, 32, 32),
-                hairline: Color32::from_rgb(201, 211, 207),
-                panel_bg: Color32::from_rgb(246, 248, 247),
-                dial_bg: Color32::WHITE,
-                key_bg: Color32::from_rgb(225, 232, 229),
+                hairline: Color32::from_rgb(227, 223, 215),
+                panel_bg: Color32::from_rgb(246, 244, 239),
+                dial_bg: Color32::from_rgb(242, 239, 233),
+                key_bg: Color32::from_rgb(239, 236, 229),
                 danger: Color32::from_rgb(179, 38, 30),
                 on_accent: Color32::WHITE,
             },
@@ -244,7 +247,7 @@ pub const BAR_HEIGHT: f32 = 52.0;
 /// Height of the slim top strip (title, search, theme).
 pub const TOP_STRIP_HEIGHT: f32 = 48.0;
 /// Size of the page dial at the centre of the ledge.
-pub const DIAL_SIZE: egui::Vec2 = egui::vec2(176.0, 64.0);
+pub const DIAL_SIZE: egui::Vec2 = egui::vec2(148.0, 48.0);
 /// Minimum hit target for any interactive control.
 pub const TOUCH_TARGET: f32 = 44.0;
 /// Sidebar width.
@@ -269,6 +272,6 @@ mod tests {
         assert_ne!(l.bar_bg, d.bar_bg);
         assert_ne!(l.accent, d.accent);
         assert_ne!(Theme::new(Mode::Sepia).canvas_bg, l.canvas_bg);
-        assert!(Mode::default().is_dark());
+        assert!(!Mode::default().is_dark());
     }
 }

@@ -3,6 +3,13 @@
 //! Android's entry point is `android_main` in `src/platform_android.rs`;
 //! this file is not compiled into the Android build (see Cargo.toml
 //! `[[target]]` filtering via `src/main.rs` only building on non-Android).
+
+// No console window on Windows: without this the PE header marks the exe as
+// a console application, so double-clicking it also spawns a black terminal
+// beside the window. Debug builds keep the console so `cargo run` still
+// shows env_logger output.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use pdfium_viewer::app;
 
 fn main() -> eframe::Result {

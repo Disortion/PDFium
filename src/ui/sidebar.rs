@@ -1,6 +1,12 @@
-//! Left panel: page thumbnails + search results (Edge's "hub" strip).
+//! Left panel: find-in-document, results, and the page grid.
+//!
+//! Quiet and paper-like: one column of content, no boxed cards, no
+//! decoration — the results are the design. Rows carry a page column and a
+//! snippet (ellipsised by hand, since the painter has no truncation); the
+//! selected row gets a soft accent wash and a small accent bar instead of
+//! full-colour inversion.
 
-use egui::{Pos2, Vec2};
+use egui::{pos2, vec2, Align2, Color32, FontId, Rect, RichText, Sense, Stroke, StrokeKind};
 
 use crate::search::SearchHit;
 use crate::ui::theme::Theme;
@@ -35,30 +41,50 @@ pub fn show(
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            // -- Document card --
+            // -- Document head: title and quiet meta lines, no boxed card --
             if let Some(meta) = doc_meta {
-                ui.add_space(6.0);
-                egui::Frame::new()
-                    .fill(theme.panel_bg)
-                    .stroke(egui::Stroke::new(1.0, theme.hairline))
-                    .inner_margin(egui::Margin::same(10))
-                    .show(ui, |ui| {
-                        ui.strong(
-                            egui::RichText::new("Document")
-                                .color(theme.bar_text)
-                                .size(13.0),
-                        );
-                        ui.add_space(4.0);
-                        label_row(ui, theme, "Title", meta.title.as_deref().unwrap_or("—"));
-                        label_row(ui, theme, "Author", meta.author.as_deref().unwrap_or("—"));
-                        label_row(ui, theme, "Pages", &page_count.to_string());
-                    });
+                let title = meta
+                    .title
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or("Untitled document");
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(title)
+                            .size(16.0)
+                            .strong()
+                            .color(theme.bar_text),
+                    )
+                    .truncate(),
+                );
+                if let Some(author) = meta
+                    .author
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|a| !a.is_empty())
+                {
+                    ui.label(RichText::new(author).size(12.0).color(theme.bar_text_muted));
+                }
+                ui.label(
+                    RichText::new(format!("{} pages", page_count))
+                        .size(12.0)
+                        .color(theme.bar_text_muted),
+                );
+                ui.add_space(10.0);
+                ui.separator();
+                ui.add_space(4.0);
             }
 
-            ui.add_space(8.0);
-
-            // -- Search box --
-            let search_label = if st.query.is_empty() {
+            // -- Find field --
+            ui.label(
+                RichText::new("Find in document")
+                    .size(12.0)
+                    .strong()
+                    .color(theme.bar_text_muted),
+            );
+            ui.add_space(6.0);
+            let hint = if st.query.is_empty() {
                 if crate::text::has_rtl(&st.last_query) {
                     "ابحث…"
                 } else {
@@ -67,97 +93,61 @@ pub fn show(
             } else {
                 ""
             };
-            let resp = ui.add(
+            let resp = ui.add_sized(
+                [ui.available_width(), 44.0],
                 egui::TextEdit::singleline(&mut st.query)
-                    .hint_text(search_label)
-                    .font(egui::FontId::proportional(14.0))
-                    .desired_width(f32::INFINITY),
+                    .hint_text(hint)
+                    .font(FontId::proportional(15.0)),
             );
             if resp.changed() {
                 event = Some(SidebarEvent::QueryChanged(st.query.clone()));
             }
-            let _ = search_label;
 
             // -- Results --
             if !st.hits.is_empty() {
-                ui.add_space(6.0);
+                ui.add_space(8.0);
                 ui.label(
-                    egui::RichText::new(format!("{} results", st.hits.len()))
-                        .color(theme.bar_text_muted)
-                        .size(12.0),
+                    RichText::new(format!("{} results", st.hits.len()))
+                        .size(12.0)
+                        .color(theme.bar_text_muted),
                 );
                 ui.add_space(4.0);
                 for (i, hit) in st.hits.iter().enumerate() {
-                    let selected = Some(i) == st.selected;
-                    let fill = if selected {
-                        theme.accent
-                    } else {
-                        egui::Color32::TRANSPARENT
-                    };
-                    let text_color = if selected {
-                        egui::Color32::WHITE
-                    } else {
-                        theme.bar_text
-                    };
-                    let r = ui.add(
-                        egui::Button::new(
-                            egui::RichText::new(format!("p{} · {}", hit.page + 1, hit.snippet))
-                                .color(text_color)
-                                .size(13.0),
-                        )
-                        .fill(fill)
-                        .min_size(Vec2::new(ui.available_width(), 44.0)),
-                    );
-                    if r.clicked() {
+                    if result_row(ui, theme, Some(i) == st.selected, hit) {
                         st.selected = Some(i);
                         event = Some(SidebarEvent::HitSelected(i));
                     }
                 }
             } else if !st.last_query.is_empty() {
-                ui.add_space(6.0);
+                ui.add_space(8.0);
                 ui.label(
-                    egui::RichText::new("No matches")
-                        .color(theme.bar_text_muted)
-                        .size(13.0),
+                    RichText::new(format!("No matches for “{}”", st.last_query))
+                        .size(13.0)
+                        .color(theme.bar_text_muted),
                 );
             }
 
-            ui.add_space(10.0);
-
-            // -- Page thumbnails strip (numbers as placeholders; tiles feed
-            //    real thumbnails later) --
-            ui.label(
-                egui::RichText::new("Pages")
-                    .color(theme.bar_text)
-                    .size(13.0)
-                    .strong(),
-            );
-            ui.add_space(4.0);
-            for p in 0..page_count {
-                let active = p == current_page;
-                let label = format!("{}", p + 1);
-                let fill = if active {
-                    theme.accent
-                } else {
-                    egui::Color32::from_gray(200)
-                };
-                let txt = if active {
-                    egui::Color32::WHITE
-                } else {
-                    theme.bar_text
-                };
-                let r = ui.add(
-                    egui::Button::new(egui::RichText::new(label).size(14.0).color(txt))
-                        .fill(fill)
-                        .min_size(Vec2::new(44.0, 44.0)),
+            // -- Page grid --
+            if page_count > 0 {
+                ui.add_space(14.0);
+                ui.label(
+                    RichText::new("Pages")
+                        .size(12.0)
+                        .strong()
+                        .color(theme.bar_text_muted),
                 );
-                if r.clicked() {
-                    event = Some(SidebarEvent::PageSelected(p));
-                }
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                    for p in 0..page_count {
+                        if page_tile(ui, theme, p, p == current_page) {
+                            event = Some(SidebarEvent::PageSelected(p));
+                        }
+                    }
+                });
             }
         });
 
-    let _ = Pos2::ZERO;
     event
 }
 
@@ -167,15 +157,100 @@ impl SidebarState {
     }
 }
 
-fn label_row(ui: &mut egui::Ui, theme: &Theme, key: &str, value: &str) {
-    ui.horizontal(|ui| {
-        ui.label(
-            egui::RichText::new(format!("{key}:"))
-                .color(theme.bar_text_muted)
-                .size(12.0),
+/// One search result: page column, snippet, soft wash when selected.
+fn result_row(ui: &mut egui::Ui, theme: &Theme, selected: bool, hit: &SearchHit) -> bool {
+    let h = 52.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter_at(rect);
+        if selected {
+            p.rect_filled(rect, 10.0, theme.accent.gamma_multiply(0.10));
+            // small accent bar on the left edge, clear of the rounded corners
+            let bar = Rect::from_min_max(
+                pos2(rect.left(), rect.top() + 10.0),
+                pos2(rect.left() + 3.0, rect.bottom() - 10.0),
+            );
+            p.rect_filled(bar, 1.0, theme.accent);
+        } else if resp.hovered() {
+            p.rect_filled(rect, 10.0, theme.key_bg);
+        }
+        let page_col = format!("page {}", hit.page + 1);
+        let page_color = if selected {
+            theme.accent
+        } else {
+            theme.bar_text_muted
+        };
+        p.text(
+            rect.left_top() + vec2(14.0, rect.height() * 0.5),
+            Align2::LEFT_CENTER,
+            page_col,
+            FontId::proportional(12.0),
+            page_color,
         );
-        ui.label(egui::RichText::new(value).color(theme.bar_text).size(12.0));
-    });
+        let snippet_font = FontId::proportional(13.0);
+        let max_w = (rect.width() - 84.0).max(20.0);
+        let snippet = fit_text(&p, &hit.snippet, &snippet_font, theme.bar_text, max_w);
+        p.text(
+            rect.left_top() + vec2(70.0, rect.height() * 0.5),
+            Align2::LEFT_CENTER,
+            snippet,
+            snippet_font,
+            theme.bar_text,
+        );
+    }
+    resp.clicked()
+}
+
+/// A numbered page tile: hairline outline, accent fill for the current page.
+fn page_tile(ui: &mut egui::Ui, theme: &Theme, page: usize, active: bool) -> bool {
+    let size = vec2(38.0, 38.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter_at(rect);
+        if active {
+            p.rect_filled(rect, 9.0, theme.accent);
+        } else {
+            let stroke = if resp.hovered() {
+                Stroke::new(1.0, theme.bar_text_muted)
+            } else {
+                Stroke::new(1.0, theme.hairline)
+            };
+            p.rect_stroke(rect, 9.0, stroke, StrokeKind::Inside);
+        }
+        let col = if active {
+            theme.on_accent
+        } else {
+            theme.bar_text_muted
+        };
+        p.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            (page + 1).to_string(),
+            FontId::proportional(14.0),
+            col,
+        );
+    }
+    resp.clicked()
+}
+
+/// Trim `text` with a trailing ellipsis so it paints inside `max_w`.
+fn fit_text(p: &egui::Painter, text: &str, font: &FontId, color: Color32, max_w: f32) -> String {
+    let mut s = text.to_owned();
+    loop {
+        let candidate = if s.len() < text.len() {
+            format!("{s}…")
+        } else {
+            s.clone()
+        };
+        let g = p.layout_no_wrap(candidate.clone(), font.clone(), color);
+        if g.size().x <= max_w {
+            return candidate;
+        }
+        if s.is_empty() {
+            return String::new();
+        }
+        s.pop();
+    }
 }
 
 #[cfg(test)]
