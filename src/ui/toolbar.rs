@@ -142,7 +142,7 @@ pub fn show_top(
     st: TopState,
     zoom: f32,
     has_doc: bool,
-    mut ctx: ToolbarCtx<'_>,
+    ctx: ToolbarCtx<'_>,
 ) {
     let search_open = st.search_open;
     let mode = st.mode;
@@ -150,11 +150,7 @@ pub fn show_top(
     // phone. 34 px is still an easy target; the strip is 48 tall so the
     // icons always clear it.
     let width = ui.available_width();
-    let btn = if width < 900.0 {
-        34.0
-    } else {
-        44.0
-    };
+    let btn = if width < 900.0 { 34.0 } else { 44.0 };
     let show_fits = width > 640.0;
     let show_title = width > 520.0;
 
@@ -162,9 +158,17 @@ pub fn show_top(
     ui.horizontal_centered(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         let mut act = |a: ToolbarAction| (ctx.on_action)(a);
-        icon_button(ui, theme, Icon::Open, "Open a PDF (Ctrl+O)", btn, true, || {
-            act(ToolbarAction::Open);
-        });
+        icon_button(
+            ui,
+            theme,
+            Icon::Open,
+            "Open a PDF (Ctrl+O)",
+            btn,
+            true,
+            || {
+                act(ToolbarAction::Open);
+            },
+        );
 
         // Zoom + fit cluster: − % + (fit buttons only when there is room).
         icon_button(
@@ -181,9 +185,11 @@ pub fn show_top(
         let pct = format!("{:.0}%", zoom * 100.0);
         // Size the readout to its text instead of a fixed 52 px that
         // clips "1000%" and wastes space on "5%".
-        let pct_galley = ui
-            .painter()
-            .layout_no_wrap(pct.clone(), egui::FontId::proportional(13.0), theme.bar_text);
+        let pct_galley = ui.painter().layout_no_wrap(
+            pct.clone(),
+            egui::FontId::proportional(13.0),
+            theme.bar_text,
+        );
         let pct_w = pct_galley.size().x + 16.0;
         let pct_button = egui::Button::new(RichText::new(pct).size(13.0).color(theme.bar_text))
             .fill(Color32::TRANSPARENT)
@@ -196,24 +202,56 @@ pub fn show_top(
         {
             act(ToolbarAction::ActualSize);
         }
-        icon_button(ui, theme, Icon::ZoomIn, "Zoom in (Ctrl+Plus)", btn, has_doc, || {
-            act(ToolbarAction::ZoomIn);
-        });
+        icon_button(
+            ui,
+            theme,
+            Icon::ZoomIn,
+            "Zoom in (Ctrl+Plus)",
+            btn,
+            has_doc,
+            || {
+                act(ToolbarAction::ZoomIn);
+            },
+        );
         if show_fits {
-            icon_button(ui, theme, Icon::FitWidth, "Fit width", btn, has_doc, || {
-                act(ToolbarAction::FitWidth);
-            });
-            icon_button(ui, theme, Icon::FitPage, "Fit page", btn, has_doc, || {
-                act(ToolbarAction::FitPage);
-            });
+            icon_button(
+                ui,
+                theme,
+                Icon::FitWidth,
+                "Fit width",
+                btn,
+                has_doc,
+                || {
+                    act(ToolbarAction::FitWidth);
+                },
+            );
+            icon_button(
+                ui,
+                theme,
+                Icon::FitPage,
+                "Fit page",
+                btn,
+                has_doc,
+                || {
+                    act(ToolbarAction::FitPage);
+                },
+            );
         }
 
         // Right-hand group first, so the title can take whatever is left.
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.add_space(6.0);
-            icon_button(ui, theme, Icon::Print, "Print (Ctrl+P)", btn, has_doc, || {
-                act(ToolbarAction::Print);
-            });
+            icon_button(
+                ui,
+                theme,
+                Icon::Print,
+                "Print (Ctrl+P)",
+                btn,
+                has_doc,
+                || {
+                    act(ToolbarAction::Print);
+                },
+            );
             icon_button(
                 ui,
                 theme,
@@ -645,8 +683,15 @@ fn icon_button(
     enabled: bool,
     on_click: impl FnOnce(),
 ) {
-    let r = icons::button(ui, icon, theme.bar_text, Color32::TRANSPARENT, size, enabled)
-        .on_hover_text(tooltip);
+    let r = icons::button(
+        ui,
+        icon,
+        theme.bar_text,
+        Color32::TRANSPARENT,
+        size,
+        enabled,
+    )
+    .on_hover_text(tooltip);
     if enabled && r.clicked() {
         on_click();
     }

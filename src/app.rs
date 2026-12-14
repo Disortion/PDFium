@@ -380,6 +380,11 @@ impl App {
         // Calling ctx.root_ui here panics ("root Ui was already borrowed"),
         // which under panic=abort is an instant SIGABRT on the first frame
         // — the on-device "keeps crashing". Draw into the Ui we were given.
+        // `floating` collects this frame's floating-chrome rects (ink
+        // palette, ledges, keypad, OSK, status banner); it is declared
+        // here at fn scope so it survives the draw block below and can
+        // be published to the viewer afterwards.
+        let mut floating: Vec<egui::Rect> = Vec::new();
         {
             let mut pending: Vec<ToolbarAction> = Vec::new();
             let title = match (&self.opening, &self.viewer.doc) {
@@ -461,11 +466,6 @@ impl App {
             let mut empty_action: Option<EmptyAction> = None;
             let mut ledge_actions: Vec<ToolbarAction> = Vec::new();
             let mut ink_action: Option<InkBarAction> = None;
-            // Screen rects of this frame's floating chrome (ink palette,
-            // ledges, keypad, OSK): the viewer refuses to start strokes
-            // inside them, which is what keeps drawing live while the
-            // palette is open.
-            let mut floating: Vec<egui::Rect> = Vec::new();
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(self.theme.canvas_bg))
                 .show(ui, |ui| {
