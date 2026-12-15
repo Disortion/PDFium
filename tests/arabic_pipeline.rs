@@ -16,9 +16,8 @@ fn fixture() -> std::path::PathBuf {
 /// bindings, so two tests calling `load_bindings()` at the same time race
 /// that global — the loser gets `PdfiumLibraryBindingsAlreadyInitialized`.
 /// Sharing one engine sidesteps the race entirely.
-fn engine() -> &'static pdfium_render::prelude::Pdfium {
-    static ENGINE: std::sync::OnceLock<pdfium_render::prelude::Pdfium> = std::sync::OnceLock::new();
-    ENGINE.get_or_init(|| library::load_bindings().expect("pdfium library loaded"))
+fn engine() -> std::sync::Arc<pdfium_render::prelude::Pdfium> {
+    library::load_bindings().expect("pdfium library loaded")
 }
 
 #[test]

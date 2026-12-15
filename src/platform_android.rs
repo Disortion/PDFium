@@ -76,6 +76,11 @@ fn android_main(app: android_activity::AndroidApp) {
     // Tell the loader where the APK keeps its native libraries.
     library::set_android_native_dir(guess_native_library_dir(&app));
 
+    // Persist settings (recents, theme) in the app's private storage:
+    // NativeActivity sets no HOME, so the desktop per-user lookup has no
+    // path to offer here.
+    app::set_android_data_dir(imported_files_dir(&app));
+
     // Fold the launch intent's PDF (if any) into persistent app storage,
     // where the rest of the app treats it like a normal file.
     let (start_file, import_error) = match cache_intent_pdf(&app) {
@@ -202,8 +207,13 @@ fn cache_intent_pdf(app: &android_activity::AndroidApp) -> Result<Option<PathBuf
                 )?
                 .l()?;
             if uri.is_null() {
+                // WhatsApp & co put the PDF in EXTRA_STREAM, not in the
+                // intent data. It is usually a bare Uri, but some senders
+                // wrap it in an ArrayList even for a single file — peel
+                // the first element off whichever container arrived,
+                // checking types instead of blind-casting to Uri.
                 let extra_stream = env.new_string("android.intent.extra.STREAM")?;
-                uri = env
+                let stream = env
                     .call_method(
                         &intent,
                         jni_str!("getParcelableExtra"),
@@ -211,6 +221,23 @@ fn cache_intent_pdf(app: &android_activity::AndroidApp) -> Result<Option<PathBuf
                         &[(&extra_stream).into()],
                     )?
                     .l()?;
+                if !stream.is_null() {
+                    if env.is_instance_of(&stream, jni_str!("android/net/Uri"))? {
+                        uri = stream;
+                    } else if env.is_instance_of(&stream, jni_str!("java/util/List"))? {
+                        let first = env
+                            .call_method(
+                                &stream,
+                                jni_str!("get"),
+                                jni_sig!("(I)Ljava/lang/Object;"),
+                                &[0i32.into()],
+                            )?
+                            .l()?;
+                        if !first.is_null() {
+                            uri = first;
+                        }
+                    }
+                }
             }
             if uri.is_null() {
                 let clip = env
@@ -275,13 +302,13 @@ fn cache_intent_pdf(app: &android_activity::AndroidApp) -> Result<Option<PathBuf
                 &[(&stream).into(), 65536i32.into()],
             )?;
             let buffer = env.byte_array_from_slice(&[0u8; 64 * 1024][..])?;
-            let name = format!(
-                "intent-{}.pdf",
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_nanos()
-            );
+            // Unique per share (seconds), so the same file shared twice
+            // keeps both copies and their annotation sidecars apart.
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            let name = format!("shared-{stamp}.pdf");
             let path = dest.join(&name);
             partial_path = Some(path.clone());
             let mut out = std::fs::File::create(&path)?;

@@ -501,6 +501,62 @@ impl Viewer {
         self.doc.as_ref().map(|d| d.page_count()).unwrap_or(0)
     }
 
+    // --- Test hooks (integration test: tests/snap_pipeline.rs) ---
+
+    /// Drive the row-fetch pump from outside the paint loop (test only).
+    #[doc(hidden)]
+    pub fn poll_text_rows(&mut self) {
+        Self::poll_rows_impl(self);
+    }
+
+    /// Begin a stroke with the active tool (test only).
+    #[doc(hidden)]
+    pub fn test_pen_down(&mut self, pos: Pos2, pressure: f32, canvas: Rect) {
+        self.begin_stroke(pos, pressure, canvas);
+    }
+
+    /// Extend the live stroke (test only).
+    #[doc(hidden)]
+    pub fn test_pen_move(&mut self, pos: Pos2, pressure: f32, canvas: Rect) {
+        self.extend_stroke(pos, pressure, canvas);
+    }
+
+    /// Commit or drop the live stroke (test only).
+    #[doc(hidden)]
+    pub fn test_pen_up(&mut self) {
+        self.end_stroke();
+    }
+
+    /// Has at least one page's text rows landed? (test only)
+    #[doc(hidden)]
+    pub fn text_rows_fetched(&self) -> bool {
+        !self.text_rows.is_empty()
+    }
+
+    /// How many pages have rows cached. (test only)
+    #[doc(hidden)]
+    pub fn text_rows_page_count(&self) -> usize {
+        self.text_rows.len()
+    }
+
+    /// Committed strokes on the page. (test only)
+    #[doc(hidden)]
+    pub fn ink_len(&self) -> usize {
+        self.ink.len()
+    }
+
+    /// The most recently committed stroke. (test only)
+    #[doc(hidden)]
+    pub fn last_stroke(&self) -> Option<InkStroke> {
+        self.ink.last().cloned()
+    }
+
+    /// Clone of every committed stroke. (test only)
+    #[doc(hidden)]
+    pub fn strokes_clone(&self) -> Vec<InkStroke> {
+        self.ink.clone()
+    }
+
     pub fn current_page(&self, view_h: f32) -> usize {
         self.layout
             .dominant_page(
@@ -635,7 +691,7 @@ impl Viewer {
         }
 
         // Snap-highlighter row fetches landing this frame become rows.
-        self.poll_text_rows();
+        self.poll_rows_impl();
 
         // Inertia + eased target scroll.
         if let Some(target) = self.scroll_target {
@@ -1099,21 +1155,29 @@ impl Viewer {
         let (tx, rx) = flume::bounded::<RowFetchResult>(1);
         self.text_rows_rx.push((page, rx));
         std::thread::spawn(move || {
-            let boxes = engine
-                .load_pdf_from_file(&path, None)
-                .ok()
-                .and_then(|d| d.pages().get(page as PdfPageIndex).ok())
-                .map(|pg| {
-                    let pt = crate::search::extract_page_text(&pg, page);
-                    pt.char_boxes
-                })
-                .unwrap_or_default();
+            // The document handle MUST outlive the page handle: pdfium-render's
+            // PdfPage stores raw FPDF pointers with only a PhantomData lifetime,
+            // so dropping the PdfDocument here (as a chained `.and_then` did)
+            // closes the C document under the page -> use-after-free segfault.
+            let boxes = match engine.load_pdf_from_file(&path, None) {
+                Ok(d) => match d.pages().get(page as PdfPageIndex) {
+                    Ok(pg) => {
+                        let pt = crate::search::extract_page_text(&pg, page);
+                        let boxes = pt.char_boxes;
+                        drop(pg);
+                        drop(d);
+                        boxes
+                    }
+                    Err(_) => Vec::new(),
+                },
+                Err(_) => Vec::new(),
+            };
             let _ = tx.send((page, boxes));
         });
     }
 
     /// Move fetched char boxes into the row cache, once per frame.
-    fn poll_text_rows(&mut self) {
+    fn poll_rows_impl(&mut self) {
         if self.text_rows_rx.is_empty() {
             return;
         }
@@ -1193,12 +1257,13 @@ impl Viewer {
             self.ensure_text_rows(p);
             if let Some(drag) = &mut self.snap_drag {
                 drag.band = drag.band.union(Rect::from_min_size(p, Vec2::ZERO));
+                let rects = drag.band_rects(&self.text_rows);
                 self.live = Some(InkStroke {
                     points: Vec::new(),
                     color: self.style.stroke_color(),
                     width: self.style.width_at_zoom(self.zoom_display),
                     anchors: Vec::new(),
-                    rects: drag.band_rects(&self.text_rows),
+                    rects,
                 });
             }
         } else if tool.is_shape() {

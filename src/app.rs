@@ -56,7 +56,7 @@ pub fn bootstrap(
     let mut fonts = egui::FontDefinitions::default();
     uifont::install(&mut fonts);
     cc.egui_ctx.set_fonts(fonts);
-    let engine: Arc<Pdfium> = Arc::new(library::load_bindings()?);
+    let engine: Arc<Pdfium> = library::load_bindings()?;
     let mut app = App::new(engine.clone());
     for f in start_files {
         app.open_path(f);
@@ -120,6 +120,16 @@ struct Settings {
 
 impl Settings {
     fn path() -> Option<std::path::PathBuf> {
+        // Desktop: the OS per-user data dir. Android: NativeActivity sets
+        // no HOME, so `ProjectDirs` is None there and recents/themes would
+        // silently never persist — fall back to the app's private files
+        // dir, registered by `platform_android` at startup.
+        #[cfg(target_os = "android")]
+        {
+            if let Some(dir) = android_data_dir() {
+                return Some(dir.join("settings.json"));
+            }
+        }
         directories::ProjectDirs::from("", "", "PDFium").map(|d| d.data_dir().join("settings.json"))
     }
     fn load() -> Self {
@@ -137,6 +147,24 @@ impl Settings {
                 let _ = std::fs::write(p, json);
             }
         }
+    }
+}
+
+/// The app's persistent private directory on Android (set once from
+/// `android_main`, before any settings load).
+#[cfg(target_os = "android")]
+fn android_data_dir() -> Option<std::path::PathBuf> {
+    ANDROID_DATA_DIR.get().cloned()
+}
+
+#[cfg(target_os = "android")]
+static ANDROID_DATA_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// Register where settings live on Android (call from `android_main`).
+#[cfg(target_os = "android")]
+pub fn set_android_data_dir(dir: Option<std::path::PathBuf>) {
+    if let Some(dir) = dir {
+        let _ = ANDROID_DATA_DIR.set(dir);
     }
 }
 

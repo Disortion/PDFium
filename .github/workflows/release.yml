@@ -64,8 +64,10 @@ jobs:
           # accepting the OSMF terms first (https://wixtoolset.org/osmf/).
           dotnet tool install --global wix --version 6.0.2
           $bin = Join-Path $pwd "dist/bin"
+          # WiX needs #.#.#.# — tags like v4.5.0A would fail WIX0108.
+          $wixVersion = ($env:VERSION -replace '[^0-9\.].*$','')
           wix build -arch x64 `
-            -d Version=$env:VERSION `
+            -d Version=$wixVersion `
             -d BinDir="$bin" `
             installer/wix/pdfium.wxs `
             -o "dist/PDFium-$($env:VERSION)-x64.msi"

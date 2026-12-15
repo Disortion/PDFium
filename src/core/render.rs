@@ -183,7 +183,7 @@ mod tests {
 
     #[test]
     fn pool_reports_open_failure() {
-        let engine = Arc::new(library::load_bindings().expect("test pdfium"));
+        let engine = library::load_bindings().expect("test pdfium");
         let pool = RenderPool::spawn(
             engine,
             Source::File(PathBuf::from("/nonexistent/whatever.pdf")),
