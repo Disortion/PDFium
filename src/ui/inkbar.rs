@@ -72,6 +72,17 @@ pub fn chips(ui: &mut Ui, theme: &Theme, style: &mut InkStyle, max_w: f32) -> Op
                     }
                 }
                 ui.separator();
+                // Connect: shapes snap onto each other's anchor dots.
+                if icon_chip(
+                    ui,
+                    theme,
+                    Icon::Snap,
+                    "Connect: snap shapes and lines together at their dots",
+                    style.snap,
+                ) {
+                    style.snap = !style.snap;
+                }
+                ui.separator();
                 if style.tool != Tool::Eraser {
                     for c in PALETTE {
                         if swatch(ui, theme, c, style.color == c) {

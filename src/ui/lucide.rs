@@ -4,8 +4,8 @@
 //!
 //! Hand-added after generation (the generator has to learn them before
 //! it is rerun): `Redo` is `Undo` mirrored left to right (Lucide
-//! `redo-2`), and `Triangle`, `Diamond`, `Arrow`, `Star`, `Heart` and
-//! `Cloud` are simple outlines for the shape tools.
+//! `redo-2`), and `Triangle`, `Diamond`, `Arrow`, `Star`, `Heart`,
+//! `Cloud` and `Snap` are simple outlines for the shape tools.
 //!
 //! Each entry is a list of subpaths; each subpath is a list of
 //! (x, y) points in Lucide's 24px viewBox. `icons.rs` scales them
@@ -726,6 +726,47 @@ pub(super) fn paths(icon: Icon) -> &'static [&'static [(f32, f32)]] {
             (2.071, 14.424),
             (2.28, 13.794),
         ]],
+        Icon::Snap => &[
+            &[
+                (9.5, 18.0),
+                (9.234, 19.339),
+                (8.475, 20.475),
+                (7.339, 21.234),
+                (6.0, 21.5),
+                (4.661, 21.234),
+                (3.525, 20.475),
+                (2.766, 19.339),
+                (2.5, 18.0),
+                (2.766, 16.661),
+                (3.525, 15.525),
+                (4.661, 14.766),
+                (6.0, 14.5),
+                (7.339, 14.766),
+                (8.475, 15.525),
+                (9.234, 16.661),
+                (9.5, 18.0),
+            ],
+            &[
+                (21.5, 6.0),
+                (21.234, 7.339),
+                (20.475, 8.475),
+                (19.339, 9.234),
+                (18.0, 9.5),
+                (16.661, 9.234),
+                (15.525, 8.475),
+                (14.766, 7.339),
+                (14.5, 6.0),
+                (14.766, 4.661),
+                (15.525, 3.525),
+                (16.661, 2.766),
+                (18.0, 2.5),
+                (19.339, 2.766),
+                (20.475, 3.525),
+                (21.234, 4.661),
+                (21.5, 6.0),
+            ],
+            &[(8.5, 15.5), (15.5, 8.5)],
+        ],
         Icon::Eraser => &[
             &[
                 (21.0, 21.0),

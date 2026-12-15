@@ -44,6 +44,8 @@ pub enum Icon {
     Star,
     Heart,
     Cloud,
+    /// The connect toggle: two dots joined by a line.
+    Snap,
     Eraser,
     // Top-strip history, then palette actions.
     Undo,

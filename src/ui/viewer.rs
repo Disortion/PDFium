@@ -20,7 +20,7 @@ use crate::core::tile::{self, Done, Job, RenderedTile, TileCache, TileKey};
 use crate::search::SearchHit;
 use crate::ui::gestures::{Gesture, GestureEngine, InkStroke};
 use crate::ui::ink::{InkStyle, Tool};
-use crate::ui::shapes::shape_outline;
+use crate::ui::shapes::{shape_anchors, shape_outline};
 use crate::ui::theme::Theme;
 
 /// (page index, fraction down that page) of a document-space y.
@@ -45,6 +45,9 @@ fn y_from_anchor(layout: &PageLayout, (index, frac): (usize, f32)) -> f32 {
 /// GPU textures for tiles. The handle must stay alive for as long as the tile
 /// is drawn: dropping it frees the texture (tiles then vanish after a frame).
 type TextureCache = HashMap<TileKey, (Arc<Vec<u8>>, egui::TextureHandle)>;
+
+/// How close (screen px) a shape point must be to an anchor dot to snap.
+const SNAP_RADIUS: f32 = 20.0;
 
 /// How many ink edits undo can walk back through.
 const UNDO_LIMIT: usize = 200;
@@ -132,6 +135,10 @@ pub struct Viewer {
     /// Strokes the eraser has taken in the gesture now underway, with
     /// their positions in the ink as the gesture found it.
     erase_group: Vec<(usize, InkStroke)>,
+    /// Where the shape being dragged began (after snapping).
+    shape_origin: Pos2,
+    /// The anchor the shape point is snapped to right now, for the ring.
+    snap_hint: Option<Pos2>,
     pub show_ink: bool,
     /// Active tool, colour and size.
     pub style: InkStyle,
@@ -178,6 +185,8 @@ impl Viewer {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             erase_group: Vec::new(),
+            shape_origin: Pos2::ZERO,
+            snap_hint: None,
             show_ink: true,
             style: InkStyle::default(),
             live: None,
@@ -737,6 +746,21 @@ impl Viewer {
                     stroke.width * self.zoom_display,
                 );
             }
+            // Connect mode: show every anchor dot a shape can snap onto,
+            // and ring the one the shape being dragged has caught.
+            if self.style.snap && self.style.tool.is_shape() {
+                for stroke in &self.ink {
+                    for a in &stroke.anchors {
+                        let c = self.doc_to_screen(a.x, a.y, canvas);
+                        painter.circle_filled(c, 5.0, theme.accent);
+                        painter.circle_stroke(c, 5.0, egui::Stroke::new(1.5, Color32::WHITE));
+                    }
+                }
+                if let Some(h) = self.snap_hint {
+                    let c = self.doc_to_screen(h.x, h.y, canvas);
+                    painter.circle_stroke(c, 11.0, egui::Stroke::new(2.5, theme.accent));
+                }
+            }
         }
 
         // ---- Interaction ----
@@ -809,6 +833,7 @@ impl Viewer {
             Gesture::PenCancel => {
                 self.live = None;
                 self.last_erase = None;
+                self.snap_hint = None;
             }
             Gesture::Tap { .. } | Gesture::LongPress { .. } => {}
         }
@@ -826,10 +851,14 @@ impl Viewer {
             self.last_erase = Some(p);
             self.erase_between(p, p);
         } else {
+            let (p, hit) = self.snapped(p);
+            self.shape_origin = p;
+            self.snap_hint = hit.then_some(p);
             self.live = Some(InkStroke {
                 points: vec![(p, pressure)],
                 color: self.style.stroke_color(),
                 width: self.style.width_at_zoom(self.zoom_display),
+                anchors: Vec::new(),
             });
         }
     }
@@ -841,19 +870,46 @@ impl Viewer {
             let from = self.last_erase.unwrap_or(p);
             self.erase_between(from, p);
             self.last_erase = Some(p);
-        } else if let Some(s) = &mut self.live {
-            if tool.is_shape() {
-                if let Some((start, _)) = s.points.first().copied() {
-                    s.points = shape_outline(tool, start, p, pressure);
-                }
-            } else {
-                s.points.push((p, pressure));
+        } else if tool.is_shape() {
+            let origin = self.shape_origin;
+            let (end, hit) = self.snapped(p);
+            self.snap_hint = hit.then_some(end);
+            if let Some(s) = &mut self.live {
+                s.points = shape_outline(tool, origin, end, pressure);
+                s.anchors = shape_anchors(tool, origin, end);
             }
+        } else if let Some(s) = &mut self.live {
+            s.points.push((p, pressure));
+        }
+    }
+
+    /// With connect on, a shape point near another shape's anchor dot
+    /// jumps onto it. Returns the point to use and whether it snapped.
+    fn snapped(&self, p: Pos2) -> (Pos2, bool) {
+        if !self.style.snap || !self.style.tool.is_shape() {
+            return (p, false);
+        }
+        let reach = SNAP_RADIUS / self.zoom_display.max(0.1);
+        let mut best_distance = f32::INFINITY;
+        let mut best = None;
+        for stroke in &self.ink {
+            for &anchor in &stroke.anchors {
+                let d = anchor.distance(p);
+                if d <= reach && d < best_distance {
+                    best_distance = d;
+                    best = Some(anchor);
+                }
+            }
+        }
+        match best {
+            Some(anchor) => (anchor, true),
+            None => (p, false),
         }
     }
 
     fn end_stroke(&mut self) {
         self.last_erase = None;
+        self.snap_hint = None;
         if !self.erase_group.is_empty() {
             let group = std::mem::take(&mut self.erase_group);
             self.push_undo(InkEdit::Insert(group));
@@ -1193,6 +1249,7 @@ mod tests {
             points: vec![(Pos2::new(0.0, 0.0), 0.5), (Pos2::new(100.0, 0.0), 0.5)],
             color: Color32::BLACK,
             width: 2.0,
+            anchors: Vec::new(),
         };
         assert!(stroke_hit(&s, Pos2::new(50.0, 5.0), 10.0));
         assert!(!stroke_hit(&s, Pos2::new(50.0, 40.0), 10.0));
@@ -1204,6 +1261,7 @@ mod tests {
             points: vec![(Pos2::new(x, 0.0), 0.5)],
             color: Color32::BLACK,
             width: 2.0,
+            anchors: Vec::new(),
         }
     }
 
@@ -1267,6 +1325,32 @@ mod tests {
         v.ink.push(stroke(9.0));
         v.push_undo(InkEdit::RemoveLast);
         assert!(!v.can_redo());
+    }
+
+    #[test]
+    fn shape_points_snap_to_anchors_only_in_connect_mode() {
+        let mut v = Viewer::new(64 << 20);
+        let mut square = stroke(0.0);
+        square.anchors = vec![Pos2::new(100.0, 100.0)];
+        v.ink.push(square);
+        v.style.tool = Tool::Line;
+
+        // Off by default: the point stays where it is.
+        let near = Pos2::new(110.0, 104.0);
+        assert_eq!(v.snapped(near), (near, false));
+
+        // On: close enough jumps onto the dot, far away does not.
+        v.style.snap = true;
+        assert_eq!(v.snapped(near), (Pos2::new(100.0, 100.0), true));
+        let far = Pos2::new(160.0, 100.0);
+        assert_eq!(v.snapped(far), (far, false));
+
+        // Freehand tools never snap, and the reach shrinks as you zoom in.
+        v.style.tool = Tool::Pen;
+        assert_eq!(v.snapped(near), (near, false));
+        v.style.tool = Tool::Line;
+        v.zoom_display = 4.0;
+        assert_eq!(v.snapped(near), (near, false));
     }
 
     #[test]

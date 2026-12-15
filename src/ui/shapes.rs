@@ -32,7 +32,53 @@ const CLOUD_CENTER: (f32, f32) = (0.5, 0.58);
 /// The polyline for `tool` dragged from `start` to `end`, every point
 /// carrying `pressure`. Tools that are not shapes give a straight line.
 pub fn shape_outline(tool: Tool, start: Pos2, end: Pos2, pressure: f32) -> Vec<(Pos2, f32)> {
-    let pts: Vec<Pos2> = match tool {
+    let pts = outline_points(tool, start, end);
+    pts.into_iter().map(|p| (p, pressure)).collect()
+}
+
+/// The connection points of the shape `tool` dragged from `start` to
+/// `end`: where another shape's line or corner can snap on. A line has
+/// its two ends; a rectangle its corners, edge middles and centre; a
+/// triangle its corners and edge middles; the curved shapes the four
+/// outermost points of their outline and the middle. Freehand tools
+/// have none.
+pub fn shape_anchors(tool: Tool, start: Pos2, end: Pos2) -> Vec<Pos2> {
+    match tool {
+        Tool::Line | Tool::Arrow => vec![start, end],
+        Tool::Rectangle => {
+            let (min, max) = bounds(start, end);
+            let mid = Pos2::new((min.x + max.x) * 0.5, (min.y + max.y) * 0.5);
+            vec![
+                min,
+                Pos2::new(mid.x, min.y),
+                Pos2::new(max.x, min.y),
+                Pos2::new(max.x, mid.y),
+                max,
+                Pos2::new(mid.x, max.y),
+                Pos2::new(min.x, max.y),
+                Pos2::new(min.x, mid.y),
+                mid,
+            ]
+        }
+        Tool::Triangle => {
+            let (min, max) = bounds(start, end);
+            let mid = Pos2::new((min.x + max.x) * 0.5, (min.y + max.y) * 0.5);
+            vec![
+                Pos2::new(mid.x, min.y),
+                Pos2::new(max.x, max.y),
+                Pos2::new(mid.x, max.y),
+                Pos2::new(min.x, max.y),
+                Pos2::new((mid.x + min.x) * 0.5, mid.y),
+                Pos2::new((mid.x + max.x) * 0.5, mid.y),
+            ]
+        }
+        _ if tool.is_shape() => extreme_points(&outline_points(tool, start, end)),
+        _ => Vec::new(),
+    }
+}
+
+fn outline_points(tool: Tool, start: Pos2, end: Pos2) -> Vec<Pos2> {
+    match tool {
         Tool::Arrow => arrow(start, end),
         Tool::Rectangle => {
             let (min, max) = bounds(start, end);
@@ -51,8 +97,32 @@ pub fn shape_outline(tool: Tool, start: Pos2, end: Pos2, pressure: f32) -> Vec<(
         Tool::Heart => fit_to_box(&heart(), start, end),
         Tool::Cloud => fit_to_box(&cloud(), start, end),
         _ => vec![start, end],
+    }
+}
+
+/// The topmost, rightmost, bottommost and leftmost points of an
+/// outline, then the middle of the box they span.
+fn extreme_points(outline: &[Pos2]) -> Vec<Pos2> {
+    let Some(&first) = outline.first() else {
+        return Vec::new();
     };
-    pts.into_iter().map(|p| (p, pressure)).collect()
+    let (mut top, mut right, mut bottom, mut left) = (first, first, first, first);
+    for &p in outline {
+        if p.y < top.y {
+            top = p;
+        }
+        if p.x > right.x {
+            right = p;
+        }
+        if p.y > bottom.y {
+            bottom = p;
+        }
+        if p.x < left.x {
+            left = p;
+        }
+    }
+    let center = Pos2::new((left.x + right.x) * 0.5, (top.y + bottom.y) * 0.5);
+    vec![top, right, bottom, left, center]
 }
 
 /// The box with corners `a` and `b`, as (top-left, bottom-right).
@@ -264,6 +334,34 @@ mod tests {
         // Both head strokes lead back towards the start, on opposite sides.
         assert!(arrow[2].0.x < end.x && arrow[4].0.x < end.x);
         assert!(arrow[2].0.y * arrow[4].0.y < 0.0);
+    }
+
+    #[test]
+    fn anchors_sit_where_other_shapes_can_connect() {
+        let start = Pos2::new(0.0, 0.0);
+        let end = Pos2::new(100.0, 60.0);
+
+        // A line connects at its two ends; freehand tools have none.
+        assert_eq!(shape_anchors(Tool::Line, start, end), vec![start, end]);
+        assert!(shape_anchors(Tool::Pen, start, end).is_empty());
+
+        // A rectangle offers its corners, edge middles and centre.
+        let rect = shape_anchors(Tool::Rectangle, start, end);
+        assert_eq!(rect.len(), 9);
+        for p in [start, end, Pos2::new(50.0, 0.0), Pos2::new(50.0, 30.0)] {
+            assert!(rect.contains(&p), "{p:?}");
+        }
+
+        // A circle offers its four compass points and its centre.
+        let square_end = Pos2::new(100.0, 100.0);
+        let circle = shape_anchors(Tool::Circle, start, square_end);
+        assert_eq!(circle.len(), 5);
+        let near = |want: Pos2| circle.iter().any(|p| p.distance(want) < 0.01);
+        assert!(near(Pos2::new(50.0, 0.0)));
+        assert!(near(Pos2::new(100.0, 50.0)));
+        assert!(near(Pos2::new(50.0, 100.0)));
+        assert!(near(Pos2::new(0.0, 50.0)));
+        assert!(near(Pos2::new(50.0, 50.0)));
     }
 
     #[test]

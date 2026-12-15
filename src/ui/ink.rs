@@ -105,6 +105,8 @@ pub struct InkStyle {
     pub color: Color32,
     /// 0 = small, 1 = medium, 2 = large.
     pub size: usize,
+    /// Connect mode: shape points snap onto other shapes' anchor dots.
+    pub snap: bool,
     last_draw: Tool,
     /// True while the ink palette is expanded over the page: the pen
     /// button opened it and "Done" has not been pressed yet. Strokes
@@ -119,6 +121,7 @@ impl Default for InkStyle {
             tool: Tool::Hand,
             color: PALETTE[5],
             size: 1,
+            snap: false,
             last_draw: Tool::Pen,
             palette_open: false,
         }

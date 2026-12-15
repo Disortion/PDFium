@@ -56,7 +56,8 @@ displays Arabic documents — including search inside them — correctly.
   interactive whiteboards.
 - **Pen / ink** — pressure-sensitive annotation over the page, with clear
   button, plus line, arrow, rectangle, circle, triangle, diamond, star,
-  heart, and cloud shape tools, with undo / redo (Ctrl+Z / Ctrl+Y) in the
+  heart, and cloud shape tools (a connect toggle snaps lines and shapes
+  together at their dots), with undo / redo (Ctrl+Z / Ctrl+Y) in the
   top strip. Drawing stays live
   while the palette is open — taps on the floating chrome are filtered
   out, never inked under the buttons. Stroke and shape edits are saved
