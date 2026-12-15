@@ -24,7 +24,7 @@
 //! `egui::Event::Touch` for real touch input, and pen devices typically
 //! appear as a high-rate mouse. We feed whichever stream is live.
 
-use egui::{Event, Pos2, Vec2};
+use egui::{Event, Pos2, Rect, Vec2};
 
 /// State of one active contact.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -190,6 +190,11 @@ pub struct InkStroke {
     /// middles and so on. Empty for freehand ink. Other shapes snap to
     /// these while the connect toggle is on.
     pub anchors: Vec<Pos2>,
+    /// Snap-highlighter bars (document space). Non-empty on strokes the
+    /// *text layer* produced: instead of the freehand drag path, the page's
+    /// own text rows decide what gets painted. `points` stays empty for
+    /// these strokes — nothing freehand is ever drawn.
+    pub rects: Vec<Rect>,
 }
 
 impl GestureEngine {

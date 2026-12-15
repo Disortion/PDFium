@@ -35,6 +35,8 @@ pub enum Icon {
     Pen,
     Marker,
     Highlighter,
+    /// The snap highlighter: marks text rows, not freehand paths.
+    TextSelect,
     Line,
     Rectangle,
     Circle,

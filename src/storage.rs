@@ -25,6 +25,10 @@ struct StoredStroke {
     /// Older sidecars have none; they load as plain ink.
     #[serde(default)]
     anchors: Vec<[f32; 2]>,
+    /// Snap-highlighter bars (document space x0, y0, x1, y1). Older
+    /// sidecars have none; they load as plain ink.
+    #[serde(default)]
+    rects: Vec<[f32; 4]>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -36,6 +40,11 @@ struct StoredPoint {
 
 fn annotation_path(pdf: &std::path::Path) -> PathBuf {
     pdf.with_extension("pdfium.json")
+}
+
+/// A stored `[x0, y0, x1, y1]` bar back into a document-space rect.
+fn stored_rect(r: [f32; 4]) -> egui::Rect {
+    egui::Rect::from_min_max(egui::Pos2::new(r[0], r[1]), egui::Pos2::new(r[2], r[3]))
 }
 
 /// Load the local annotation sidecar for a PDF. A missing sidecar means the
@@ -77,6 +86,7 @@ pub fn load_annotations(pdf: &std::path::Path) -> std::io::Result<Vec<InkStroke>
                 .into_iter()
                 .map(|a| egui::Pos2::new(a[0], a[1]))
                 .collect(),
+            rects: stroke.rects.iter().copied().map(stored_rect).collect(),
         })
         .collect())
 }
@@ -100,6 +110,11 @@ pub fn save_annotations(pdf: &std::path::Path, strokes: &[InkStroke]) -> std::io
                 color: stroke.color.to_array(),
                 width: stroke.width,
                 anchors: stroke.anchors.iter().map(|a| [a.x, a.y]).collect(),
+                rects: stroke
+                    .rects
+                    .iter()
+                    .map(|r| [r.left(), r.top(), r.right(), r.bottom()])
+                    .collect(),
             })
             .collect(),
     };
@@ -212,6 +227,10 @@ mod tests {
             color: egui::Color32::from_rgba_unmultiplied(23, 45, 67, 89),
             width: 2.25,
             anchors: vec![egui::Pos2::new(1.0, 2.0), egui::Pos2::new(3.5, 4.5)],
+            rects: vec![egui::Rect::from_min_max(
+                egui::Pos2::new(10.0, 20.0),
+                egui::Pos2::new(300.0, 28.0),
+            )],
         }];
 
         save_annotations(&pdf, &expected).unwrap();
@@ -221,5 +240,6 @@ mod tests {
         assert_eq!(actual[0].color, expected[0].color);
         assert_eq!(actual[0].width, expected[0].width);
         assert_eq!(actual[0].anchors, expected[0].anchors);
+        assert_eq!(actual[0].rects, expected[0].rects);
     }
 }

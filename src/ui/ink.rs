@@ -12,6 +12,9 @@ pub enum Tool {
     Pen,
     Marker,
     Highlighter,
+    /// A highlighter that refuses freehand: the drag covers *text rows*
+    /// (bars the page's own text layer dictates), never an arbitrary path.
+    SnapHighlighter,
     Line,
     Arrow,
     Rectangle,
@@ -54,6 +57,7 @@ impl Tool {
             Tool::Pen => "Pen",
             Tool::Marker => "Marker",
             Tool::Highlighter => "Highlighter",
+            Tool::SnapHighlighter => "Snap highlighter — text rows only",
             Tool::Line => "Line",
             Tool::Arrow => "Arrow",
             Tool::Rectangle => "Rectangle",
@@ -73,7 +77,7 @@ impl Tool {
             Tool::Hand => [0.0; 3],
             Tool::Pen => [1.5, 2.5, 4.0],
             Tool::Marker => [4.0, 7.0, 11.0],
-            Tool::Highlighter => [10.0, 16.0, 24.0],
+            Tool::Highlighter | Tool::SnapHighlighter => [10.0, 16.0, 24.0],
             Tool::Line
             | Tool::Arrow
             | Tool::Rectangle
@@ -175,7 +179,8 @@ impl InkStyle {
 
     pub fn select(&mut self, tool: Tool) {
         // A black highlighter is just a blackout bar; start it yellow.
-        if tool == Tool::Highlighter && self.color == Color32::BLACK {
+        if matches!(tool, Tool::Highlighter | Tool::SnapHighlighter) && self.color == Color32::BLACK
+        {
             self.color = PALETTE[3];
         }
         self.tool = tool;
@@ -196,7 +201,7 @@ impl InkStyle {
 
     /// Highlighters are translucent so the text underneath stays readable.
     pub fn stroke_color(&self) -> Color32 {
-        if self.tool == Tool::Highlighter {
+        if self.tool == Tool::Highlighter || self.tool == Tool::SnapHighlighter {
             self.color.gamma_multiply(0.35)
         } else {
             self.color
@@ -259,7 +264,13 @@ mod tests {
 
     #[test]
     fn widths_grow_with_size() {
-        let drawing = [Tool::Pen, Tool::Marker, Tool::Highlighter, Tool::Eraser];
+        let drawing = [
+            Tool::Pen,
+            Tool::Marker,
+            Tool::Highlighter,
+            Tool::SnapHighlighter,
+            Tool::Eraser,
+        ];
         for t in drawing.into_iter().chain(Tool::SHAPES) {
             let w = t.widths();
             assert!(w[0] < w[1] && w[1] < w[2], "{t:?}");
@@ -295,5 +306,19 @@ mod tests {
         s.select(Tool::Highlighter);
         assert_ne!(s.color, Color32::BLACK);
         assert!(s.stroke_color().a() < 255);
+    }
+
+    #[test]
+    fn snap_highlighter_is_translucent_and_not_a_shape() {
+        let mut s = InkStyle {
+            color: Color32::BLACK,
+            ..Default::default()
+        };
+        s.select(Tool::SnapHighlighter);
+        // Same marker treatment as the freehand highlighter.
+        assert_ne!(s.color, Color32::BLACK);
+        assert!(s.stroke_color().a() < 255);
+        assert!(s.drawing_enabled());
+        assert!(!Tool::SnapHighlighter.is_shape());
     }
 }

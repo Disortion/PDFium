@@ -1265,7 +1265,7 @@ fn file_label(path: &std::path::Path) -> String {
         .unwrap_or_else(|| path.display().to_string())
 }
 
-/// The screen with no document: one clear action, then recent files.
+/// The screen with no document: recent files first, then the open button.
 fn empty_state(
     ui: &mut egui::Ui,
     theme: &Theme,
@@ -1281,7 +1281,18 @@ fn empty_state(
     );
     ui.scope_builder(egui::UiBuilder::new().max_rect(column_rect), |ui| {
         ui.vertical_centered(|ui| {
-            ui.add_space((column_rect.height() * 0.22).min(120.0));
+            // Keep the stack centered as a whole: the leading spacer is
+            // sized from what's below it, not from the full column.
+            let stack = if opening.is_some() {
+                32.0 + 12.0 + 26.0
+            } else {
+                let mut h = 44.0 + 6.0 + 24.0 + 20.0 + 60.0; // title + hint + gap + button
+                if !recent.is_empty() {
+                    h += 28.0 + 20.0 + 4.0 + recent.len().min(5) as f32 * 52.0;
+                }
+                h
+            };
+            ui.add_space(((column_rect.height() - stack) * 0.5).max(0.0));
             if let Some(name) = opening {
                 ui.add(egui::Spinner::new().size(32.0).color(theme.accent));
                 ui.add_space(12.0);
@@ -1304,19 +1315,7 @@ fn empty_state(
                     .color(theme.bar_text_muted),
             );
             ui.add_space(20.0);
-            let open = egui::Button::new(
-                egui::RichText::new("Choose a PDF")
-                    .size(18.0)
-                    .color(theme.on_accent),
-            )
-            .fill(theme.accent)
-            .corner_radius(14)
-            .min_size(egui::vec2(240.0, 60.0));
-            if ui.add(open).clicked() {
-                action = Some(EmptyAction::Open);
-            }
             if !recent.is_empty() {
-                ui.add_space(28.0);
                 ui.label(
                     egui::RichText::new("Recent")
                         .size(14.0)
@@ -1351,6 +1350,18 @@ fn empty_state(
                         action = Some(EmptyAction::Recent(path.clone()));
                     }
                 }
+                ui.add_space(20.0);
+            }
+            let open = egui::Button::new(
+                egui::RichText::new("Open PDF")
+                    .size(18.0)
+                    .color(theme.on_accent),
+            )
+            .fill(theme.accent)
+            .corner_radius(14)
+            .min_size(egui::vec2(240.0, 60.0));
+            if ui.add(open).clicked() {
+                action = Some(EmptyAction::Open);
             }
         });
     });
@@ -1364,10 +1375,17 @@ fn print_current(app: &mut App) {
         .and_then(|t| t.viewer.doc.as_ref())
         .and_then(|d| d.path.clone())
     {
+        // CREATE_NO_WINDOW: the helper must never flash a console. The
+        // app itself is a GUI-subsystem binary in every build (see
+        // main.rs), so a spawned `cmd`-hosted tool would otherwise be
+        // the one visible window it leaves behind.
         #[cfg(target_os = "windows")]
         {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             let _ = std::process::Command::new("rundll32")
                 .args(["mshtml.dll,PrintHTML", &p.display().to_string()])
+                .creation_flags(CREATE_NO_WINDOW)
                 .spawn();
         }
         #[cfg(not(target_os = "windows"))]

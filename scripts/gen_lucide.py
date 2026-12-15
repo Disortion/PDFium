@@ -42,6 +42,7 @@ ICONS: list[tuple[str, str]] = [
     ("Pen", "pen"),
     ("Marker", "paintbrush-vertical"),
     ("Highlighter", "highlighter"),
+    ("TextSelect", "text-select"),
     ("Line", "slash"),
     ("Rectangle", "rectangle-horizontal"),
     ("Circle", "circle"),

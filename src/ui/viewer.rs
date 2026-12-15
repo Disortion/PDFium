@@ -22,6 +22,7 @@ use crate::ui::gestures::{Gesture, GestureEngine, InkStroke};
 use crate::ui::ink::{InkStyle, Tool};
 use crate::ui::shapes::{shape_anchors, shape_outline};
 use crate::ui::theme::Theme;
+use pdfium_render::prelude::PdfPageIndex;
 
 /// (page index, fraction down that page) of a document-space y.
 fn anchor_at(layout: &PageLayout, y: f32) -> (usize, f32) {
@@ -46,11 +47,95 @@ fn y_from_anchor(layout: &PageLayout, (index, frac): (usize, f32)) -> f32 {
 /// is drawn: dropping it frees the texture (tiles then vanish after a frame).
 type TextureCache = HashMap<TileKey, (Arc<Vec<u8>>, egui::TextureHandle)>;
 
+/// A text-row fetch in flight: which page it is for, and the worker's
+/// answer channel. The answer is (page, char boxes in PDF points, y-up).
+type RowFetch = (usize, flume::Receiver<RowFetchResult>);
+type RowFetchResult = (usize, Vec<(f32, f32, f32, f32)>);
+
 /// How close (screen px) a shape point must be to an anchor dot to snap.
 const SNAP_RADIUS: f32 = 20.0;
 
 /// How many ink edits undo can walk back through.
 const UNDO_LIMIT: usize = 200;
+
+/// One live snap-highlighter drag: which pages the sweep has visited and
+/// the band the pointer has covered so far (document space, y-down).
+#[derive(Debug, Clone)]
+struct SnapDrag {
+    pages: Vec<usize>,
+    band: Rect,
+}
+
+impl SnapDrag {
+    /// The rows the sweep has covered so far: a row is caught when the
+    /// band's vertical span crosses it and the horizontal spans overlap
+    /// (with a little tolerance so taps and near-misses still count).
+    fn band_rects(&self, rows: &HashMap<usize, Vec<Rect>>) -> Vec<Rect> {
+        let mut out = Vec::new();
+        for &page in &self.pages {
+            if let Some(page_rows) = rows.get(&page) {
+                for r in page_rows {
+                    let v_hit = self.band.bottom() + ROW_TOLERANCE >= r.top()
+                        && self.band.top() - ROW_TOLERANCE <= r.bottom();
+                    let h_hit = self.band.right() + ROW_TOLERANCE >= r.left()
+                        && self.band.left() - ROW_TOLERANCE <= r.right();
+                    if v_hit && h_hit {
+                        out.push(*r);
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Coalesce the char boxes of one page into the text *rows* the snap
+/// highlighter snaps to (document space, y-down): chars whose vertical
+/// spans share a line merge into one bar spanning them all. `page_top`
+/// and `height_pt` place the page's PDF space (y-up) into document space,
+/// exactly the way `ui()` maps search-hit boxes.
+fn text_rows_from_char_boxes(
+    boxes: &[(f32, f32, f32, f32)],
+    page_top: f32,
+    height_pt: f32,
+) -> Vec<Rect> {
+    // 1. PDF-space boxes (y-up) -> document-space rects (y-down).
+    let mut doc: Vec<Rect> = boxes
+        .iter()
+        .filter(|&&(x0, _, x1, _)| x1 > x0)
+        .map(|&(x0, y0, x1, y1)| {
+            let top = page_top + (height_pt - y1);
+            let bottom = page_top + (height_pt - y0);
+            Rect::from_min_max(Pos2::new(x0, top), Pos2::new(x1, bottom.max(top + 1.0)))
+        })
+        .collect();
+    doc.sort_by_key(|r| (r.top() as i32, r.left() as i32));
+    // 2. Glue boxes into rows: same line when their vertical spans mostly
+    //    overlap, adjacent when the horizontal gap is under roughly half
+    //    a line height (spaces glue; table columns stay separate rows).
+    let mut rows: Vec<Rect> = Vec::new();
+    for r in doc {
+        let Some(last) = rows.last_mut() else {
+            rows.push(r);
+            continue;
+        };
+        let overlap = last.bottom().min(r.bottom()) - last.top().max(r.top());
+        let same_line = overlap > 0.5 * last.height().min(r.height()).max(1.0);
+        let gap_x = r.left() - last.right();
+        let near_x = gap_x <= (last.height() + r.height()) * 0.25 + 2.0;
+        if same_line && near_x {
+            *last = last.union(r);
+        } else {
+            rows.push(r);
+        }
+    }
+    rows
+}
+
+/// Vertical tolerance (document space) around a text row: a sweep that
+/// merely brushes between two lines still catches the nearer one, while
+/// a tap needs to land within this distance of the row.
+const ROW_TOLERANCE: f32 = 2.0;
 
 /// One reversible change to the ink. Applying an edit returns the edit
 /// that reverses it, so undo and redo are the same operation run on two
@@ -135,6 +220,19 @@ pub struct Viewer {
     /// Strokes the eraser has taken in the gesture now underway, with
     /// their positions in the ink as the gesture found it.
     erase_group: Vec<(usize, InkStroke)>,
+    /// Text rows per page (document space, y-down), for the snap
+    /// highlighter. Fetched once per page on a background thread the
+    /// first time the tool sweeps over it; empty until then, which the
+    /// drag treats as "no text here".
+    text_rows: HashMap<usize, Vec<Rect>>,
+    /// Pages whose rows are being fetched right now.
+    text_rows_pending: HashSet<usize>,
+    /// Live fetches: one receiver per spawned thread (page, char boxes).
+    /// Drained at the top of `ui()`; closed receivers drop off.
+    text_rows_rx: Vec<RowFetch>,
+    /// The snap-highlighter drag: pages swept so far, in order, plus the
+    /// selection rectangle (document space) the pointer has covered.
+    snap_drag: Option<SnapDrag>,
     /// Where the shape being dragged began (after snapping).
     shape_origin: Pos2,
     /// The anchor the shape point is snapped to right now, for the ring.
@@ -185,6 +283,10 @@ impl Viewer {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             erase_group: Vec::new(),
+            text_rows: HashMap::new(),
+            text_rows_pending: HashSet::new(),
+            text_rows_rx: Vec::new(),
+            snap_drag: None,
             shape_origin: Pos2::ZERO,
             snap_hint: None,
             show_ink: true,
@@ -226,6 +328,12 @@ impl Viewer {
         self.scroll_x = 0.0;
         self.active_hit = None;
         self.hit_boxes.clear();
+        // A new document's text rows (and any in-flight fetches for the
+        // old one) are meaningless now.
+        self.text_rows.clear();
+        self.text_rows_pending.clear();
+        self.text_rows_rx.clear();
+        self.snap_drag = None;
         self.scroll_top = 0.0;
         self.velocity = 0.0;
         self.zoom = 1.0;
@@ -331,6 +439,10 @@ impl Viewer {
         self.ink.clear();
         self.reset_history();
         self.live = None;
+        self.text_rows.clear();
+        self.text_rows_pending.clear();
+        self.text_rows_rx.clear();
+        self.snap_drag = None;
         self.ink_dirty = false;
     }
 
@@ -366,6 +478,9 @@ impl Viewer {
             || self.live.is_some()
             || self.gestures.has_pending()
             || !self.inflight.is_empty()
+            // Snap-highlighter rows still being fetched: the drag must
+            // repaint to pick them up the moment they land.
+            || !self.text_rows_rx.is_empty()
     }
 
     pub fn has_unsaved_ink(&self) -> bool {
@@ -518,6 +633,9 @@ impl Viewer {
         if (self.zoom_display - self.zoom).abs() < 0.005 {
             self.zoom_display = self.zoom;
         }
+
+        // Snap-highlighter row fetches landing this frame become rows.
+        self.poll_text_rows();
 
         // Inertia + eased target scroll.
         if let Some(target) = self.scroll_target {
@@ -826,6 +944,19 @@ impl Viewer {
         if self.show_ink {
             let painter = ui.painter_at(canvas);
             for stroke in self.ink.iter().chain(self.live.iter()) {
+                if !stroke.rects.is_empty() {
+                    // Snap-highlighter bars: the page's own text rows.
+                    for r in &stroke.rects {
+                        let a = self.doc_to_screen(r.left(), r.top(), canvas);
+                        let b = self.doc_to_screen(r.right(), r.bottom(), canvas);
+                        painter.rect_filled(
+                            egui::Rect::from_two_pos(a, b),
+                            (r.height() * self.zoom_display * 0.22).clamp(1.5, 5.0),
+                            stroke.color,
+                        );
+                    }
+                    continue;
+                }
                 let pts: Vec<Pos2> = stroke
                     .points
                     .iter()
@@ -926,6 +1057,7 @@ impl Viewer {
                 self.live = None;
                 self.last_erase = None;
                 self.snap_hint = None;
+                self.snap_drag = None;
             }
             Gesture::Tap { .. } | Gesture::LongPress { .. } => {}
         }
@@ -936,12 +1068,105 @@ impl Viewer {
         Pos2::new(x, y)
     }
 
+    /// Make sure the page under `p` has its text rows ready (or being
+    /// fetched) for the snap highlighter, and that the drag knows which
+    /// pages its band has reached. Cheap once a page is cached.
+    fn ensure_text_rows(&mut self, p: Pos2) {
+        let Some(page) = self
+            .layout
+            .page_at_y(p.y)
+            .map(|lp| lp.index)
+            .filter(|&i| self.doc.as_ref().is_some_and(|d| i < d.pages.len()))
+        else {
+            return;
+        };
+        if let Some(drag) = &mut self.snap_drag {
+            if !drag.pages.contains(&page) {
+                drag.pages.push(page);
+            }
+        }
+        if self.text_rows.contains_key(&page) || self.text_rows_pending.contains(&page) {
+            return;
+        }
+        let (Some(engine), Some(doc)) = (self.engine.clone(), self.doc.clone()) else {
+            return;
+        };
+        let Some(path) = doc.path.clone() else {
+            return;
+        };
+        // Page height is read back at poll time, when the layout is current.
+        self.text_rows_pending.insert(page);
+        let (tx, rx) = flume::bounded::<RowFetchResult>(1);
+        self.text_rows_rx.push((page, rx));
+        std::thread::spawn(move || {
+            let boxes = engine
+                .load_pdf_from_file(&path, None)
+                .ok()
+                .and_then(|d| d.pages().get(page as PdfPageIndex).ok())
+                .map(|pg| {
+                    let pt = crate::search::extract_page_text(&pg, page);
+                    pt.char_boxes
+                })
+                .unwrap_or_default();
+            let _ = tx.send((page, boxes));
+        });
+    }
+
+    /// Move fetched char boxes into the row cache, once per frame.
+    fn poll_text_rows(&mut self) {
+        if self.text_rows_rx.is_empty() {
+            return;
+        }
+        let mut arrived: Vec<(usize, Vec<Rect>)> = Vec::new();
+        let mut lost: Vec<usize> = Vec::new();
+        self.text_rows_rx
+            .retain(|(fetched_page, rx)| match rx.try_recv() {
+                Ok((page, boxes)) => {
+                    // Same page-space -> document-space mapping the search
+                    // highlight uses (`ui()`, hit-box branch).
+                    let height = self
+                        .doc
+                        .as_ref()
+                        .and_then(|d| d.pages.get(page))
+                        .map(|pi| pi.height_pt)
+                        .unwrap_or(0.0);
+                    let top = self.layout.pages.get(page).map(|p| p.top).unwrap_or(0.0);
+                    let rows = text_rows_from_char_boxes(&boxes, top, height);
+                    arrived.push((page, rows));
+                    false // done, drop the receiver
+                }
+                Err(flume::TryRecvError::Disconnected) => {
+                    // Worker gone without an answer; let the next sweep retry.
+                    lost.push(*fetched_page);
+                    false
+                }
+                Err(flume::TryRecvError::Empty) => true, // still running
+            });
+        for (page, rows) in arrived {
+            self.text_rows.insert(page, rows);
+            self.text_rows_pending.remove(&page);
+        }
+        for page in lost {
+            self.text_rows_pending.remove(&page);
+        }
+    }
+
     fn begin_stroke(&mut self, pos: Pos2, pressure: f32, canvas: Rect) {
         let p = self.doc_point(pos, canvas);
         self.show_ink = true;
         if self.style.tool == Tool::Eraser {
             self.last_erase = Some(p);
             self.erase_between(p, p);
+        } else if self.style.tool == Tool::SnapHighlighter {
+            // No freehand stroke starts; the drag itself is just a sweep
+            // whose covered band grows as the pointer moves. Rows come
+            // from the page's own text layer, fetched per page on demand.
+            self.live = None;
+            self.snap_drag = Some(SnapDrag {
+                pages: Vec::new(),
+                band: Rect::from_min_size(p, Vec2::ZERO),
+            });
+            self.ensure_text_rows(p);
         } else {
             let (p, hit) = self.snapped(p);
             self.shape_origin = p;
@@ -951,6 +1176,7 @@ impl Viewer {
                 color: self.style.stroke_color(),
                 width: self.style.width_at_zoom(self.zoom_display),
                 anchors: Vec::new(),
+                rects: Vec::new(),
             });
         }
     }
@@ -962,6 +1188,19 @@ impl Viewer {
             let from = self.last_erase.unwrap_or(p);
             self.erase_between(from, p);
             self.last_erase = Some(p);
+        } else if tool == Tool::SnapHighlighter {
+            // Grow the sweep band and pull in every row it now touches.
+            self.ensure_text_rows(p);
+            if let Some(drag) = &mut self.snap_drag {
+                drag.band = drag.band.union(Rect::from_min_size(p, Vec2::ZERO));
+                self.live = Some(InkStroke {
+                    points: Vec::new(),
+                    color: self.style.stroke_color(),
+                    width: self.style.width_at_zoom(self.zoom_display),
+                    anchors: Vec::new(),
+                    rects: drag.band_rects(&self.text_rows),
+                });
+            }
         } else if tool.is_shape() {
             let origin = self.shape_origin;
             let (end, hit) = self.snapped(p);
@@ -1002,12 +1241,15 @@ impl Viewer {
     fn end_stroke(&mut self) {
         self.last_erase = None;
         self.snap_hint = None;
+        self.snap_drag = None;
         if !self.erase_group.is_empty() {
             let group = std::mem::take(&mut self.erase_group);
             self.push_undo(InkEdit::Insert(group));
         }
         if let Some(s) = self.live.take() {
-            if !s.points.is_empty() {
+            // Snap bars (no freehand points) count as a stroke too: the
+            // drag decided the shape, not the pointer path.
+            if !s.points.is_empty() || !s.rects.is_empty() {
                 self.ink.push(s);
                 self.ink_dirty = true;
                 self.push_undo(InkEdit::RemoveLast);
@@ -1311,6 +1553,10 @@ fn dist_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
 
 /// Does an eraser disc (centre `c`, radius `r`, document space) touch `s`?
 fn stroke_hit(s: &InkStroke, c: Pos2, r: f32) -> bool {
+    // Snap bars: the disc touches the bar it lands in.
+    if !s.rects.is_empty() {
+        return s.rects.iter().any(|b| dist_point_to_rect(c, *b) <= r);
+    }
     let reach = r + s.width * 0.5;
     match s.points.as_slice() {
         [] => false,
@@ -1319,6 +1565,13 @@ fn stroke_hit(s: &InkStroke, c: Pos2, r: f32) -> bool {
             .windows(2)
             .any(|w| dist_to_segment(c, w[0].0, w[1].0) <= reach),
     }
+}
+
+/// Distance from a point to the edge of a rect (0 inside).
+fn dist_point_to_rect(p: Pos2, r: Rect) -> f32 {
+    let dx = (r.left() - p.x).max(p.x - r.right()).max(0.0);
+    let dy = (r.top() - p.y).max(p.y - r.bottom()).max(0.0);
+    Vec2::new(dx, dy).length()
 }
 
 fn centered_hint(ui: &mut egui::Ui, rect: Rect, text: &str, theme: &Theme) {
@@ -1354,6 +1607,7 @@ mod tests {
             color: Color32::BLACK,
             width: 2.0,
             anchors: Vec::new(),
+            rects: Vec::new(),
         };
         assert!(stroke_hit(&s, Pos2::new(50.0, 5.0), 10.0));
         assert!(!stroke_hit(&s, Pos2::new(50.0, 40.0), 10.0));
@@ -1366,6 +1620,7 @@ mod tests {
             color: Color32::BLACK,
             width: 2.0,
             anchors: Vec::new(),
+            rects: Vec::new(),
         }
     }
 
@@ -1555,5 +1810,76 @@ mod tests {
         v.scroll_by(Vec2::new(0.0, 300.0)); // drag down = negative scroll
         v.scroll_by(Vec2::new(0.0, -300.0));
         assert!(v.scroll_top >= -0.001, "{}", v.scroll_top);
+    }
+
+    #[test]
+    fn char_boxes_merge_into_text_rows() {
+        // Page 300pt tall, page_top 12: PDF y-up boxes at bottom=192,
+        // top=204 land at document y 108..120 (y flipped). "abc" on one
+        // line merges into one bar; the line below stays its own row.
+        let boxes = [
+            (60.0, 192.0, 70.0, 204.0), // a
+            (70.0, 192.0, 80.0, 204.0), // b
+            (81.0, 192.0, 92.0, 204.0), // c
+            (60.0, 160.0, 90.0, 172.0), // next line down
+        ];
+        let rows = text_rows_from_char_boxes(&boxes, 12.0, 300.0);
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        // Row 1: one merged bar over "abc", y flipped into document space.
+        assert!((rows[0].left() - 60.0).abs() < f32::EPSILON);
+        assert!((rows[0].right() - 92.0).abs() < f32::EPSILON);
+        assert!((rows[0].center().y - 114.0).abs() < 1.0, "{rows:?}");
+        // Row 2 below row 1 in document space (y-down).
+        assert!(rows[1].center().y > rows[0].center().y);
+    }
+
+    #[test]
+    fn distant_boxes_stay_separate_rows() {
+        // A wide gap on the same line is two columns, not one row.
+        let boxes = [(10.0, 690.0, 60.0, 710.0), (500.0, 690.0, 550.0, 710.0)];
+        let rows = text_rows_from_char_boxes(&boxes, 0.0, 800.0);
+        assert_eq!(rows.len(), 2, "{rows:?}");
+    }
+
+    #[test]
+    fn snap_band_picks_rows_it_crosses() {
+        let mut rows = HashMap::new();
+        rows.insert(
+            0_usize,
+            vec![
+                Rect::from_min_max(Pos2::new(10.0, 100.0), Pos2::new(200.0, 114.0)),
+                Rect::from_min_max(Pos2::new(10.0, 150.0), Pos2::new(200.0, 164.0)),
+            ],
+        );
+        let drag = SnapDrag {
+            pages: vec![0],
+            // A vertical sweep crossing only the first row.
+            band: Rect::from_min_max(Pos2::new(50.0, 105.0), Pos2::new(60.0, 120.0)),
+        };
+        let mut rects = drag.band_rects(&rows);
+        assert_eq!(rects.len(), 1);
+        let r = rects.remove(0);
+        assert!((r.top() - 100.0).abs() < f32::EPSILON);
+        assert!((r.bottom() - 114.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn eraser_takes_snap_bars() {
+        let bar = InkStroke {
+            points: Vec::new(),
+            color: Color32::BLACK,
+            width: 16.0,
+            anchors: Vec::new(),
+            rects: vec![Rect::from_min_max(
+                Pos2::new(10.0, 100.0),
+                Pos2::new(200.0, 114.0),
+            )],
+        };
+        // Inside the bar: hit.
+        assert!(stroke_hit(&bar, Pos2::new(100.0, 107.0), 5.0));
+        // Just outside it: miss.
+        assert!(!stroke_hit(&bar, Pos2::new(100.0, 130.0), 5.0));
+        // Near the edge, within the radius: hit.
+        assert!(stroke_hit(&bar, Pos2::new(100.0, 120.0), 8.0));
     }
 }

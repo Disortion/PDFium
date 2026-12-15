@@ -4,11 +4,12 @@
 //! this file is not compiled into the Android build (see Cargo.toml
 //! `[[target]]` filtering via `src/main.rs` only building on non-Android).
 
-// No console window on Windows: without this the PE header marks the exe as
-// a console application, so double-clicking it also spawns a black terminal
-// beside the window. Debug builds keep the console so `cargo run` still
-// shows env_logger output.
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// No console window on Windows — in every build. The PE header marks the
+// exe as a GUI application, so double-clicking it never pops the black
+// terminal; when started from an existing console (`cargo run`) it inherits
+// that console and env_logger output still shows. Release or debug, no
+// terminal of its own ever appears.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 use pdfium_viewer::app;
 
