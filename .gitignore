@@ -18,3 +18,4 @@
 # Local debug keystore (CI uses ANDROID_KEYSTORE; devs get one generated)
 /android/debug.keystore
 __pycache__/
+core
