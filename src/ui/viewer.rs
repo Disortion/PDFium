@@ -20,6 +20,7 @@ use crate::core::tile::{self, Done, Job, RenderedTile, TileCache, TileKey};
 use crate::search::SearchHit;
 use crate::ui::gestures::{Gesture, GestureEngine, InkStroke};
 use crate::ui::ink::{InkStyle, Tool};
+use crate::ui::shapes::{shape_anchors, shape_outline};
 use crate::ui::theme::Theme;
 
 /// (page index, fraction down that page) of a document-space y.
@@ -45,6 +46,69 @@ fn y_from_anchor(layout: &PageLayout, (index, frac): (usize, f32)) -> f32 {
 /// is drawn: dropping it frees the texture (tiles then vanish after a frame).
 type TextureCache = HashMap<TileKey, (Arc<Vec<u8>>, egui::TextureHandle)>;
 
+/// How close (screen px) a shape point must be to an anchor dot to snap.
+const SNAP_RADIUS: f32 = 20.0;
+
+/// How many ink edits undo can walk back through.
+const UNDO_LIMIT: usize = 200;
+
+/// One reversible change to the ink. Applying an edit returns the edit
+/// that reverses it, so undo and redo are the same operation run on two
+/// stacks, and no stroke is ever copied to keep history.
+#[derive(Debug)]
+enum InkEdit {
+    /// Put a stroke back on top.
+    Add(InkStroke),
+    /// Take the top stroke off.
+    RemoveLast,
+    /// Put strokes back at their old positions (ascending).
+    Insert(Vec<(usize, InkStroke)>),
+    /// Take the strokes at these positions off (ascending).
+    Remove(Vec<usize>),
+}
+
+impl InkEdit {
+    fn apply(self, ink: &mut Vec<InkStroke>) -> Option<InkEdit> {
+        match self {
+            InkEdit::Add(stroke) => {
+                ink.push(stroke);
+                Some(InkEdit::RemoveLast)
+            }
+            InkEdit::RemoveLast => ink.pop().map(InkEdit::Add),
+            InkEdit::Insert(items) => {
+                let at: Vec<usize> = items.iter().map(|(i, _)| *i).collect();
+                for (i, stroke) in items {
+                    ink.insert(i.min(ink.len()), stroke);
+                }
+                Some(InkEdit::Remove(at))
+            }
+            InkEdit::Remove(at) => {
+                let mut taken = Vec::with_capacity(at.len());
+                for &i in at.iter().rev() {
+                    if i < ink.len() {
+                        taken.push((i, ink.remove(i)));
+                    }
+                }
+                taken.reverse();
+                Some(InkEdit::Insert(taken))
+            }
+        }
+    }
+}
+
+/// Where a stroke removed after `removed` (ascending, positions in the
+/// original list) sat in the original list, given its position `current`
+/// in the list as it is now.
+fn original_index(removed: &[(usize, InkStroke)], current: usize) -> usize {
+    let mut index = current;
+    for (orig, _) in removed {
+        if *orig <= index {
+            index += 1;
+        }
+    }
+    index
+}
+
 /// Zoom shown in the toolbar.
 pub const FIT_WIDTH_LABEL: &str = "Fit width";
 
@@ -64,6 +128,17 @@ pub struct Viewer {
     /// Finished strokes, in document space.
     pub ink: Vec<InkStroke>,
     ink_dirty: bool,
+    /// Edits that undo applies next, newest last.
+    undo_stack: Vec<InkEdit>,
+    /// Edits that redo applies next, newest last; cleared by new ink.
+    redo_stack: Vec<InkEdit>,
+    /// Strokes the eraser has taken in the gesture now underway, with
+    /// their positions in the ink as the gesture found it.
+    erase_group: Vec<(usize, InkStroke)>,
+    /// Where the shape being dragged began (after snapping).
+    shape_origin: Pos2,
+    /// The anchor the shape point is snapped to right now, for the ring.
+    snap_hint: Option<Pos2>,
     pub show_ink: bool,
     /// Active tool, colour and size.
     pub style: InkStyle,
@@ -107,6 +182,11 @@ impl Viewer {
             theme_mode: crate::ui::theme::Mode::default(),
             ink: Vec::new(),
             ink_dirty: false,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            erase_group: Vec::new(),
+            shape_origin: Pos2::ZERO,
+            snap_hint: None,
             show_ink: true,
             style: InkStyle::default(),
             live: None,
@@ -140,6 +220,7 @@ impl Viewer {
         self.textures.clear();
         self.inflight.clear();
         self.ink.clear();
+        self.reset_history();
         self.ink_dirty = false;
         self.live = None;
         self.scroll_x = 0.0;
@@ -248,6 +329,7 @@ impl Viewer {
         self.cache.clear();
         self.textures.clear();
         self.ink.clear();
+        self.reset_history();
         self.live = None;
         self.ink_dirty = false;
     }
@@ -258,6 +340,7 @@ impl Viewer {
 
     pub fn load_ink(&mut self, ink: Vec<InkStroke>) {
         self.ink = ink;
+        self.reset_history();
         self.ink_dirty = false;
     }
 
@@ -663,6 +746,21 @@ impl Viewer {
                     stroke.width * self.zoom_display,
                 );
             }
+            // Connect mode: show every anchor dot a shape can snap onto,
+            // and ring the one the shape being dragged has caught.
+            if self.style.snap && self.style.tool.is_shape() {
+                for stroke in &self.ink {
+                    for a in &stroke.anchors {
+                        let c = self.doc_to_screen(a.x, a.y, canvas);
+                        painter.circle_filled(c, 5.0, theme.accent);
+                        painter.circle_stroke(c, 5.0, egui::Stroke::new(1.5, Color32::WHITE));
+                    }
+                }
+                if let Some(h) = self.snap_hint {
+                    let c = self.doc_to_screen(h.x, h.y, canvas);
+                    painter.circle_stroke(c, 11.0, egui::Stroke::new(2.5, theme.accent));
+                }
+            }
         }
 
         // ---- Interaction ----
@@ -735,6 +833,7 @@ impl Viewer {
             Gesture::PenCancel => {
                 self.live = None;
                 self.last_erase = None;
+                self.snap_hint = None;
             }
             Gesture::Tap { .. } | Gesture::LongPress { .. } => {}
         }
@@ -752,10 +851,14 @@ impl Viewer {
             self.last_erase = Some(p);
             self.erase_between(p, p);
         } else {
+            let (p, hit) = self.snapped(p);
+            self.shape_origin = p;
+            self.snap_hint = hit.then_some(p);
             self.live = Some(InkStroke {
                 points: vec![(p, pressure)],
                 color: self.style.stroke_color(),
                 width: self.style.width_at_zoom(self.zoom_display),
+                anchors: Vec::new(),
             });
         }
     }
@@ -767,23 +870,55 @@ impl Viewer {
             let from = self.last_erase.unwrap_or(p);
             self.erase_between(from, p);
             self.last_erase = Some(p);
-        } else if let Some(s) = &mut self.live {
-            if matches!(tool, Tool::Line | Tool::Rectangle | Tool::Ellipse) {
-                if let Some((start, _)) = s.points.first().copied() {
-                    s.points = shape_outline(tool, start, p, pressure);
-                }
-            } else {
-                s.points.push((p, pressure));
+        } else if tool.is_shape() {
+            let origin = self.shape_origin;
+            let (end, hit) = self.snapped(p);
+            self.snap_hint = hit.then_some(end);
+            if let Some(s) = &mut self.live {
+                s.points = shape_outline(tool, origin, end, pressure);
+                s.anchors = shape_anchors(tool, origin, end);
             }
+        } else if let Some(s) = &mut self.live {
+            s.points.push((p, pressure));
+        }
+    }
+
+    /// With connect on, a shape point near another shape's anchor dot
+    /// jumps onto it. Returns the point to use and whether it snapped.
+    fn snapped(&self, p: Pos2) -> (Pos2, bool) {
+        if !self.style.snap || !self.style.tool.is_shape() {
+            return (p, false);
+        }
+        let reach = SNAP_RADIUS / self.zoom_display.max(0.1);
+        let mut best_distance = f32::INFINITY;
+        let mut best = None;
+        for stroke in &self.ink {
+            for &anchor in &stroke.anchors {
+                let d = anchor.distance(p);
+                if d <= reach && d < best_distance {
+                    best_distance = d;
+                    best = Some(anchor);
+                }
+            }
+        }
+        match best {
+            Some(anchor) => (anchor, true),
+            None => (p, false),
         }
     }
 
     fn end_stroke(&mut self) {
         self.last_erase = None;
+        self.snap_hint = None;
+        if !self.erase_group.is_empty() {
+            let group = std::mem::take(&mut self.erase_group);
+            self.push_undo(InkEdit::Insert(group));
+        }
         if let Some(s) = self.live.take() {
             if !s.points.is_empty() {
                 self.ink.push(s);
                 self.ink_dirty = true;
+                self.push_undo(InkEdit::RemoveLast);
             }
         }
     }
@@ -794,20 +929,82 @@ impl Viewer {
         let steps = ((a.distance(b) / (r * 0.5)).ceil() as usize).max(1);
         for i in 0..=steps {
             let c = a + (b - a) * (i as f32 / steps as f32);
-            let before = self.ink.len();
-            self.ink.retain(|s| !stroke_hit(s, c, r));
-            self.ink_dirty |= self.ink.len() != before;
+            self.erase_strokes_at(c, r);
         }
+    }
+
+    /// Take every stroke the eraser disc (centre `c`, radius `r`) touches
+    /// off the page, remembering where each one sat for undo.
+    fn erase_strokes_at(&mut self, c: Pos2, r: f32) {
+        let mut hits = Vec::new();
+        for (i, s) in self.ink.iter().enumerate() {
+            if stroke_hit(s, c, r) {
+                hits.push(i);
+            }
+        }
+        for &current in hits.iter().rev() {
+            let stroke = self.ink.remove(current);
+            let orig = original_index(&self.erase_group, current);
+            let at = self.erase_group.partition_point(|(o, _)| *o < orig);
+            self.erase_group.insert(at, (orig, stroke));
+        }
+        self.ink_dirty |= !hits.is_empty();
+    }
+
+    /// Record an edit that has just been made so undo can reverse it.
+    /// New edits end any redo.
+    fn push_undo(&mut self, edit: InkEdit) {
+        if self.undo_stack.len() >= UNDO_LIMIT {
+            self.undo_stack.remove(0);
+        }
+        self.undo_stack.push(edit);
+        self.redo_stack.clear();
+    }
+
+    fn reset_history(&mut self) {
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        self.erase_group.clear();
     }
 
     pub fn clear_ink(&mut self) {
         self.ink_dirty |= !self.ink.is_empty() || self.live.is_some();
-        self.ink.clear();
+        if !self.ink.is_empty() {
+            let strokes = std::mem::take(&mut self.ink);
+            let all: Vec<(usize, InkStroke)> = strokes.into_iter().enumerate().collect();
+            self.push_undo(InkEdit::Insert(all));
+        }
         self.live = None;
     }
 
+    pub fn can_undo(&self) -> bool {
+        !self.undo_stack.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo_stack.is_empty()
+    }
+
+    /// Step the ink back: the last stroke, erase or clear is undone.
     pub fn undo_ink(&mut self) {
-        self.ink_dirty |= self.ink.pop().is_some();
+        let Some(edit) = self.undo_stack.pop() else {
+            return;
+        };
+        if let Some(reverse) = edit.apply(&mut self.ink) {
+            self.redo_stack.push(reverse);
+            self.ink_dirty = true;
+        }
+    }
+
+    /// Put back what the last undo took away.
+    pub fn redo_ink(&mut self) {
+        let Some(edit) = self.redo_stack.pop() else {
+            return;
+        };
+        if let Some(reverse) = edit.apply(&mut self.ink) {
+            self.undo_stack.push(reverse);
+            self.ink_dirty = true;
+        }
     }
 
     pub fn set_hit(&mut self, hit: Option<SearchHit>, boxes: Vec<(f32, f32, f32, f32)>) {
@@ -945,42 +1142,6 @@ fn paint_stroke(painter: &egui::Painter, pts: &[Pos2], color: Color32, width: f3
     }
 }
 
-fn shape_outline(tool: Tool, start: Pos2, end: Pos2, pressure: f32) -> Vec<(Pos2, f32)> {
-    match tool {
-        Tool::Line => vec![(start, pressure), (end, pressure)],
-        Tool::Rectangle => {
-            let min = Pos2::new(start.x.min(end.x), start.y.min(end.y));
-            let max = Pos2::new(start.x.max(end.x), start.y.max(end.y));
-            vec![
-                (min, pressure),
-                (Pos2::new(max.x, min.y), pressure),
-                (max, pressure),
-                (Pos2::new(min.x, max.y), pressure),
-                (min, pressure),
-            ]
-        }
-        Tool::Ellipse => {
-            let min = Pos2::new(start.x.min(end.x), start.y.min(end.y));
-            let max = Pos2::new(start.x.max(end.x), start.y.max(end.y));
-            let center = Pos2::new((min.x + max.x) * 0.5, (min.y + max.y) * 0.5);
-            let radii = Vec2::new((max.x - min.x) * 0.5, (max.y - min.y) * 0.5);
-            (0..=32)
-                .map(|step| {
-                    let angle = std::f32::consts::TAU * step as f32 / 32.0;
-                    (
-                        Pos2::new(
-                            center.x + radii.x * angle.cos(),
-                            center.y + radii.y * angle.sin(),
-                        ),
-                        pressure,
-                    )
-                })
-                .collect()
-        }
-        _ => vec![(start, pressure), (end, pressure)],
-    }
-}
-
 /// Presses outside the canvas (toolbars, panels) are not ours.
 fn event_in_canvas(ev: &egui::Event, canvas: Rect) -> bool {
     match ev {
@@ -1088,26 +1249,126 @@ mod tests {
             points: vec![(Pos2::new(0.0, 0.0), 0.5), (Pos2::new(100.0, 0.0), 0.5)],
             color: Color32::BLACK,
             width: 2.0,
+            anchors: Vec::new(),
         };
         assert!(stroke_hit(&s, Pos2::new(50.0, 5.0), 10.0));
         assert!(!stroke_hit(&s, Pos2::new(50.0, 40.0), 10.0));
         assert!(stroke_hit(&s, Pos2::new(104.0, 0.0), 10.0));
     }
 
+    fn stroke(x: f32) -> InkStroke {
+        InkStroke {
+            points: vec![(Pos2::new(x, 0.0), 0.5)],
+            color: Color32::BLACK,
+            width: 2.0,
+            anchors: Vec::new(),
+        }
+    }
+
+    fn xs(ink: &[InkStroke]) -> Vec<f32> {
+        ink.iter().map(|s| s.points[0].0.x).collect()
+    }
+
     #[test]
-    fn shape_tools_create_page_space_outlines() {
-        let start = Pos2::new(10.0, 20.0);
-        let end = Pos2::new(40.0, 60.0);
-        let line = shape_outline(Tool::Line, start, end, 0.5);
-        assert_eq!(line, vec![(start, 0.5), (end, 0.5)]);
+    fn ink_edits_reverse_and_replay() {
+        let mut ink = vec![stroke(0.0), stroke(1.0), stroke(2.0), stroke(3.0)];
 
-        let rect = shape_outline(Tool::Rectangle, start, end, 0.5);
-        assert_eq!(rect.len(), 5);
-        assert_eq!(rect.first(), rect.last());
+        // Take the 1st and 3rd off; the reverse puts them back in place.
+        let reverse = InkEdit::Remove(vec![0, 2]).apply(&mut ink).unwrap();
+        assert_eq!(xs(&ink), vec![1.0, 3.0]);
+        let replay = reverse.apply(&mut ink).unwrap();
+        assert_eq!(xs(&ink), vec![0.0, 1.0, 2.0, 3.0]);
+        replay.apply(&mut ink).unwrap();
+        assert_eq!(xs(&ink), vec![1.0, 3.0]);
 
-        let ellipse = shape_outline(Tool::Ellipse, start, end, 0.5);
-        assert_eq!(ellipse.len(), 33);
-        assert!((ellipse[0].0.distance(ellipse[32].0)) < 0.001);
+        // Take the top stroke off and put it back.
+        let back = InkEdit::RemoveLast.apply(&mut ink).unwrap();
+        assert_eq!(xs(&ink), vec![1.0]);
+        back.apply(&mut ink).unwrap();
+        assert_eq!(xs(&ink), vec![1.0, 3.0]);
+    }
+
+    #[test]
+    fn erased_strokes_map_back_to_their_original_slots() {
+        let removed = vec![(1, stroke(1.0)), (2, stroke(2.0))];
+        // With slots 1 and 2 gone, current slot 1 was originally slot 3.
+        assert_eq!(original_index(&removed, 0), 0);
+        assert_eq!(original_index(&removed, 1), 3);
+        assert_eq!(original_index(&[], 5), 5);
+    }
+
+    #[test]
+    fn undo_and_redo_walk_the_history() {
+        let mut v = Viewer::new(64 << 20);
+        assert!(!v.can_undo() && !v.can_redo());
+
+        v.ink.push(stroke(0.0));
+        v.push_undo(InkEdit::RemoveLast);
+        v.ink.push(stroke(1.0));
+        v.push_undo(InkEdit::RemoveLast);
+        assert!(v.can_undo() && !v.can_redo());
+
+        v.undo_ink();
+        assert_eq!(xs(&v.ink), vec![0.0]);
+        assert!(v.can_redo());
+        v.redo_ink();
+        assert_eq!(xs(&v.ink), vec![0.0, 1.0]);
+
+        // Clearing is one undoable step, and new ink ends the redo chain.
+        v.clear_ink();
+        assert!(v.ink.is_empty());
+        v.undo_ink();
+        assert_eq!(xs(&v.ink), vec![0.0, 1.0]);
+        v.undo_ink();
+        assert_eq!(xs(&v.ink), vec![0.0]);
+        assert!(v.can_redo());
+        v.ink.push(stroke(9.0));
+        v.push_undo(InkEdit::RemoveLast);
+        assert!(!v.can_redo());
+    }
+
+    #[test]
+    fn shape_points_snap_to_anchors_only_in_connect_mode() {
+        let mut v = Viewer::new(64 << 20);
+        let mut square = stroke(0.0);
+        square.anchors = vec![Pos2::new(100.0, 100.0)];
+        v.ink.push(square);
+        v.style.tool = Tool::Line;
+
+        // Off by default: the point stays where it is.
+        let near = Pos2::new(110.0, 104.0);
+        assert_eq!(v.snapped(near), (near, false));
+
+        // On: close enough jumps onto the dot, far away does not.
+        v.style.snap = true;
+        assert_eq!(v.snapped(near), (Pos2::new(100.0, 100.0), true));
+        let far = Pos2::new(160.0, 100.0);
+        assert_eq!(v.snapped(far), (far, false));
+
+        // Freehand tools never snap, and the reach shrinks as you zoom in.
+        v.style.tool = Tool::Pen;
+        assert_eq!(v.snapped(near), (near, false));
+        v.style.tool = Tool::Line;
+        v.zoom_display = 4.0;
+        assert_eq!(v.snapped(near), (near, false));
+    }
+
+    #[test]
+    fn erase_gesture_is_a_single_undo_step() {
+        let mut v = Viewer::new(64 << 20);
+        for x in [0.0, 50.0, 100.0] {
+            v.ink.push(stroke(x));
+            v.push_undo(InkEdit::RemoveLast);
+        }
+        v.erase_strokes_at(Pos2::new(0.0, 0.0), 5.0);
+        v.erase_strokes_at(Pos2::new(100.0, 0.0), 5.0);
+        v.end_stroke();
+        assert_eq!(xs(&v.ink), vec![50.0]);
+
+        v.undo_ink();
+        assert_eq!(xs(&v.ink), vec![0.0, 50.0, 100.0]);
+        v.redo_ink();
+        assert_eq!(xs(&v.ink), vec![50.0]);
     }
 
     #[test]

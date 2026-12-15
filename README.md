@@ -17,9 +17,9 @@ run.**
 └─────────────┴────────────────────────────────────────────────┘
 ```
 
-Zoom and fit live in the top strip. The bottom bar is split for the
+Zoom, fit and undo / redo live in the top strip. The bottom bar is split for the
 board: **pen and ink dock bottom-left** — one press expands the palette
-(tool, colour, size, undo, clear, Done; press again to put it away) — and
+(tool or shape, colour, size, clear, Done; press again to put it away) — and
 the **page dial docks bottom-right**, compact and arrow-free: tap it for
 the keypad, or use PgUp/PgDn to turn pages. All toolbar icons are
 Lucide, stroked as vector polylines so they render identically on every
@@ -41,7 +41,7 @@ displays Arabic documents — including search inside them — correctly.
   screen (compact on a phone, full-size on a board) and the title
   yields first when space runs out. The bottom bar is split for the
   board: the **pen docks bottom-left** (press to expand the ink
-  palette — tool, colour, size, undo, clear, Done — press again to put
+  palette — tool or shape, colour, size, clear, Done — press again to put
   it away; the pen button wears the current ink colour) and the **page
   dial docks bottom-right**, compact and arrow-free. Familiar to anyone
   who has used Edge's built-in reader, at a fraction of the memory.
@@ -55,7 +55,10 @@ displays Arabic documents — including search inside them — correctly.
   (44px+); the strip scales down on small screens. Tested with StarBoard
   interactive whiteboards.
 - **Pen / ink** — pressure-sensitive annotation over the page, with clear
-  button, plus line, rectangle, and ellipse tools. Drawing stays live
+  button, plus line, arrow, rectangle, circle, triangle, diamond, star,
+  heart, and cloud shape tools (a connect toggle snaps lines and shapes
+  together at their dots), with undo / redo (Ctrl+Z / Ctrl+Y) in the
+  top strip. Drawing stays live
   while the palette is open — taps on the floating chrome are filtered
   out, never inked under the buttons. Stroke and shape edits are saved
   in a companion `.pdfium.json` file after an exit confirmation.

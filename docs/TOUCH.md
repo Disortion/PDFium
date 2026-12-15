@@ -20,7 +20,9 @@ with StarBoard boards as the reference hardware.
 | --- | --- |
 | Drag in hand mode or from the gray margin | Pan |
 | Drag on a PDF page in drawing mode | Ink |
-| Line / rectangle / ellipse tools | Add a straight line or outline shape |
+| Line / arrow / rectangle / circle / triangle / diamond / star / heart / cloud tools | Drag out a line or outline shape |
+| Connect toggle (ink palette) | Shows dots on drawn shapes; line ends and shape corners snap onto them |
+| Undo / redo buttons (top strip) | Step the ink back or forward (Ctrl+Z / Ctrl+Y) |
 | Two-finger pinch | Zoom about the pinch center (10%–600%) |
 | Two-finger drag | Pan (filtered) |
 | Tap | Follow link / select |

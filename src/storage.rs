@@ -22,6 +22,9 @@ struct StoredStroke {
     points: Vec<StoredPoint>,
     color: [u8; 4],
     width: f32,
+    /// Older sidecars have none; they load as plain ink.
+    #[serde(default)]
+    anchors: Vec<[f32; 2]>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -69,6 +72,11 @@ pub fn load_annotations(pdf: &std::path::Path) -> std::io::Result<Vec<InkStroke>
                 stroke.color[3],
             ),
             width: stroke.width.max(0.1),
+            anchors: stroke
+                .anchors
+                .into_iter()
+                .map(|a| egui::Pos2::new(a[0], a[1]))
+                .collect(),
         })
         .collect())
 }
@@ -91,6 +99,7 @@ pub fn save_annotations(pdf: &std::path::Path, strokes: &[InkStroke]) -> std::io
                     .collect(),
                 color: stroke.color.to_array(),
                 width: stroke.width,
+                anchors: stroke.anchors.iter().map(|a| [a.x, a.y]).collect(),
             })
             .collect(),
     };
@@ -202,6 +211,7 @@ mod tests {
             points: vec![(egui::Pos2::new(12.5, 40.0), 0.7)],
             color: egui::Color32::from_rgba_unmultiplied(23, 45, 67, 89),
             width: 2.25,
+            anchors: vec![egui::Pos2::new(1.0, 2.0), egui::Pos2::new(3.5, 4.5)],
         }];
 
         save_annotations(&pdf, &expected).unwrap();
@@ -210,5 +220,6 @@ mod tests {
         assert_eq!(actual[0].points[0], expected[0].points[0]);
         assert_eq!(actual[0].color, expected[0].color);
         assert_eq!(actual[0].width, expected[0].width);
+        assert_eq!(actual[0].anchors, expected[0].anchors);
     }
 }

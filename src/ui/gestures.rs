@@ -186,6 +186,10 @@ pub struct InkStroke {
     pub points: Vec<(Pos2, f32)>, // doc pos, pressure
     pub color: egui::Color32,
     pub width: f32,
+    /// Connection points of a shape (document space): its corners, edge
+    /// middles and so on. Empty for freehand ink. Other shapes snap to
+    /// these while the connect toggle is on.
+    pub anchors: Vec<Pos2>,
 }
 
 impl GestureEngine {

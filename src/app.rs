@@ -406,6 +406,8 @@ impl App {
                                 crate::ui::toolbar::TopState {
                                     search_open: self.search_open,
                                     mode: self.theme_mode,
+                                    can_undo: self.viewer.can_undo(),
+                                    can_redo: self.viewer.can_redo(),
                                 },
                                 self.viewer.zoom,
                                 self.viewer.doc.is_some(),
@@ -508,9 +510,8 @@ impl App {
                 self.apply_action(a);
             }
             // The ink palette lives inside the left ledge; its chips report
-            // undo / clear / done here.
+            // clear / done here.
             match ink_action {
-                Some(InkBarAction::Undo) => self.viewer.undo_ink(),
                 Some(InkBarAction::Clear) => self.viewer.clear_ink(),
                 Some(InkBarAction::Done) => self.viewer.style.done(),
                 None => {}
@@ -653,6 +654,16 @@ impl App {
                 self.apply_action(ToolbarAction::ZoomOut);
             }
         }
+        if ctrl && self.viewer.doc.is_some() {
+            let shift = ctx.input(|i| i.modifiers.shift);
+            let key_z = ctx.input(|i| i.key_pressed(egui::Key::Z));
+            let key_y = ctx.input(|i| i.key_pressed(egui::Key::Y));
+            if key_y || (key_z && shift) {
+                self.apply_action(ToolbarAction::Redo);
+            } else if key_z {
+                self.apply_action(ToolbarAction::Undo);
+            }
+        }
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             // Esc peels one layer at a time: keyboard first, then find.
             if self.sidebar.osk.open {
@@ -764,6 +775,8 @@ impl App {
             ToolbarAction::FitPage => self.viewer.fit_page(),
             ToolbarAction::ActualSize => self.viewer.actual_size(),
             ToolbarAction::InkClear => self.viewer.clear_ink(),
+            ToolbarAction::Undo => self.viewer.undo_ink(),
+            ToolbarAction::Redo => self.viewer.redo_ink(),
             ToolbarAction::PenButton => self.viewer.style.pen_button(),
             ToolbarAction::InkDone => self.viewer.style.done(),
         }
