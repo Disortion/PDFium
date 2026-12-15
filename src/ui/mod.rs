@@ -5,6 +5,8 @@
 //! * [`filedialog`] — native desktop open-file dialog, off the UI thread.
 //! * [`ink`] / [`inkbar`] — pen tools, colours, and the chip palette the
 //!   left ledge shows while a tool is active.
+//! * [`shapes`] — outlines for the line, arrow, circle, cloud and other
+//!   shape tools.
 //! * [`font`] — font loading incl. Noto Sans Arabic for RTL UI strings.
 //! * [`viewer`] — the PDF canvas: scroll, zoom, tile scheduling, ink.
 //! * [`toolbar`] — top strip plus the two bottom ledges (ink docks left,
@@ -24,6 +26,7 @@ pub mod ink;
 pub mod inkbar;
 pub mod lucide;
 pub mod osk;
+pub mod shapes;
 pub mod sidebar;
 pub mod theme;
 pub mod toolbar;

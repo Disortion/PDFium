@@ -1,7 +1,7 @@
 //! Chrome: a top strip (open, zoom cluster, title, find, theme, print)
 //! and two floating ledges at the bottom of the board. **Ink docks left**
-//! (the pen; a press expands the palette: tools, colours, sizes, undo,
-//! clear, done); **the page dial docks right** (small, tap it for the
+//! (the pen; a press expands the palette: tools and shapes, colours,
+//! sizes, clear, done); **the page dial docks right** (small, tap it for the
 //! keypad).
 //!
 //! A presenter at a board draws with one hand and turns pages with the
@@ -44,6 +44,9 @@ pub enum ToolbarAction {
     FitWidth,
     FitPage,
     InkClear,
+    /// Step the ink back / forward (top strip and Ctrl+Z / Ctrl+Y).
+    Undo,
+    Redo,
     /// The pen button: expand the palette / put the tool away.
     PenButton,
     /// "Done" in the palette: close it and keep drawing.
@@ -56,7 +59,7 @@ pub struct ToolbarCtx<'a> {
 }
 
 /// The ink state the left ledge edits: the style in use plus the slot for
-/// the palette-level action (undo / clear / done), if one fires this frame.
+/// the palette-level action (clear / done), if one fires this frame.
 pub struct LedgeInk<'a> {
     pub style: &'a mut InkStyle,
     pub action: &'a mut Option<InkBarAction>,
@@ -126,9 +129,13 @@ pub struct LedgeView {
 pub struct TopState {
     pub search_open: bool,
     pub mode: Mode,
+    /// There is ink to step back over / forward again.
+    pub can_undo: bool,
+    pub can_redo: bool,
 }
 
-/// Slim strip across the top: open, zoom cluster, title, find, theme, print.
+/// Slim strip across the top: open, zoom cluster, undo / redo, title,
+/// find, theme, print.
 ///
 /// Zoom lives here — the board stays clean, the readout has room, and
 /// the old right ledge shrank to the page dial alone. Buttons shrink
@@ -146,6 +153,8 @@ pub fn show_top(
 ) {
     let search_open = st.search_open;
     let mode = st.mode;
+    let can_undo = st.can_undo;
+    let can_redo = st.can_redo;
     // Button size tracks the strip: full-size on a board, compact on a
     // phone. 34 px is still an easy target; the strip is 48 tall so the
     // icons always clear it.
@@ -222,6 +231,31 @@ pub fn show_top(
             });
         }
 
+        // Ink history sits up here with the other document controls, so
+        // the ink palette stays just for choosing what to draw with.
+        icon_button(
+            ui,
+            theme,
+            Icon::Undo,
+            "Undo last ink change (Ctrl+Z)",
+            btn,
+            can_undo,
+            || {
+                act(ToolbarAction::Undo);
+            },
+        );
+        icon_button(
+            ui,
+            theme,
+            Icon::Redo,
+            "Redo last undone change (Ctrl+Y)",
+            btn,
+            can_redo,
+            || {
+                act(ToolbarAction::Redo);
+            },
+        );
+
         // Right-hand group first, so the title can take whatever is left.
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.add_space(6.0);
@@ -293,7 +327,7 @@ fn sep(ui: &mut egui::Ui) {
 /// Floating ledges at the bottom of `canvas`, plus the keypad when open.
 ///
 /// The left ledge carries the pen: one press expands the palette (tools,
-/// colours, sizes, undo, clear) with a pinned Done; Done closes it and
+/// colours, sizes, clear) with a pinned Done; Done closes it and
 /// drawing begins; the press toggles in the other direction too. The pen
 /// button's background is the ink's colour, so the chosen colour reads
 /// at a glance across the board. The right ledge is the page dial only,

@@ -13,13 +13,37 @@ pub enum Tool {
     Marker,
     Highlighter,
     Line,
+    Arrow,
     Rectangle,
-    Ellipse,
+    /// A true circle (never an oval).
+    Circle,
+    Triangle,
+    Diamond,
+    Star,
+    Heart,
+    Cloud,
     /// Removes any stroke the eraser touches.
     Eraser,
 }
 
 impl Tool {
+    /// Tools that drag out one outline instead of drawing freehand.
+    pub const SHAPES: [Tool; 9] = [
+        Tool::Line,
+        Tool::Arrow,
+        Tool::Rectangle,
+        Tool::Circle,
+        Tool::Triangle,
+        Tool::Diamond,
+        Tool::Star,
+        Tool::Heart,
+        Tool::Cloud,
+    ];
+
+    pub fn is_shape(self) -> bool {
+        Self::SHAPES.contains(&self)
+    }
+
     pub fn draws(self) -> bool {
         self != Tool::Hand
     }
@@ -31,8 +55,14 @@ impl Tool {
             Tool::Marker => "Marker",
             Tool::Highlighter => "Highlighter",
             Tool::Line => "Line",
+            Tool::Arrow => "Arrow",
             Tool::Rectangle => "Rectangle",
-            Tool::Ellipse => "Ellipse",
+            Tool::Circle => "Circle",
+            Tool::Triangle => "Triangle",
+            Tool::Diamond => "Diamond",
+            Tool::Star => "Star",
+            Tool::Heart => "Heart",
+            Tool::Cloud => "Cloud",
             Tool::Eraser => "Eraser",
         }
     }
@@ -44,8 +74,15 @@ impl Tool {
             Tool::Pen => [1.5, 2.5, 4.0],
             Tool::Marker => [4.0, 7.0, 11.0],
             Tool::Highlighter => [10.0, 16.0, 24.0],
-            Tool::Line => [1.5, 2.5, 4.0],
-            Tool::Rectangle | Tool::Ellipse => [1.5, 2.5, 4.0],
+            Tool::Line
+            | Tool::Arrow
+            | Tool::Rectangle
+            | Tool::Circle
+            | Tool::Triangle
+            | Tool::Diamond
+            | Tool::Star
+            | Tool::Heart
+            | Tool::Cloud => [1.5, 2.5, 4.0],
             Tool::Eraser => [10.0, 18.0, 30.0],
         }
     }
@@ -219,18 +256,19 @@ mod tests {
 
     #[test]
     fn widths_grow_with_size() {
-        for t in [
-            Tool::Pen,
-            Tool::Marker,
-            Tool::Highlighter,
-            Tool::Line,
-            Tool::Rectangle,
-            Tool::Ellipse,
-            Tool::Eraser,
-        ] {
+        let drawing = [Tool::Pen, Tool::Marker, Tool::Highlighter, Tool::Eraser];
+        for t in drawing.into_iter().chain(Tool::SHAPES) {
             let w = t.widths();
             assert!(w[0] < w[1] && w[1] < w[2], "{t:?}");
         }
+    }
+
+    #[test]
+    fn shape_tools_are_not_freehand() {
+        assert!(Tool::Cloud.is_shape());
+        assert!(Tool::Circle.is_shape());
+        assert!(!Tool::Pen.is_shape());
+        assert!(!Tool::Eraser.is_shape());
     }
 
     #[test]

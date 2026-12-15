@@ -37,10 +37,17 @@ pub enum Icon {
     Highlighter,
     Line,
     Rectangle,
-    Ellipse,
+    Circle,
+    Triangle,
+    Diamond,
+    Arrow,
+    Star,
+    Heart,
+    Cloud,
     Eraser,
-    // Palette actions.
+    // Top-strip history, then palette actions.
     Undo,
+    Redo,
     Clear,
     Done,
     // Page.

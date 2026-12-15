@@ -1,5 +1,6 @@
 //! Ink palette rendered INSIDE the left ledge while it is expanded:
-//! tool icons, colour swatches, sizes, undo / clear / done. All Lucide
+//! tool icons, colour swatches, sizes, clear / done. Undo and redo live
+//! in the top strip. All Lucide
 //! icons and painted swatches — no icon fonts (see `icons.rs`).
 //!
 //! The chips scroll sideways within the width the ledge gives them (see
@@ -14,7 +15,6 @@ use crate::ui::theme::{Theme, TOUCH_TARGET};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InkBarAction {
-    Undo,
     Clear,
     Done,
 }
@@ -27,15 +27,21 @@ fn tool_icon(t: Tool) -> Icon {
         Tool::Marker => Icon::Marker,
         Tool::Highlighter => Icon::Highlighter,
         Tool::Line => Icon::Line,
+        Tool::Arrow => Icon::Arrow,
         Tool::Rectangle => Icon::Rectangle,
-        Tool::Ellipse => Icon::Ellipse,
+        Tool::Circle => Icon::Circle,
+        Tool::Triangle => Icon::Triangle,
+        Tool::Diamond => Icon::Diamond,
+        Tool::Star => Icon::Star,
+        Tool::Heart => Icon::Heart,
+        Tool::Cloud => Icon::Cloud,
         Tool::Eraser => Icon::Eraser,
     }
 }
 
 /// Draw the ink palette chips, scrolling horizontally inside `max_w`.
-/// Tool/colour/size picks apply to `style` immediately; undo / clear /
-/// done are reported back for the app to act on.
+/// Tool/colour/size picks apply to `style` immediately; clear / done are
+/// reported back for the app to act on.
 pub fn chips(ui: &mut Ui, theme: &Theme, style: &mut InkStyle, max_w: f32) -> Option<InkBarAction> {
     let mut action = None;
     // Pan sideways instead of clipping, same trick as the old full-width bar.
@@ -51,8 +57,14 @@ pub fn chips(ui: &mut Ui, theme: &Theme, style: &mut InkStyle, max_w: f32) -> Op
                     Tool::Marker,
                     Tool::Highlighter,
                     Tool::Line,
+                    Tool::Arrow,
                     Tool::Rectangle,
-                    Tool::Ellipse,
+                    Tool::Circle,
+                    Tool::Triangle,
+                    Tool::Diamond,
+                    Tool::Star,
+                    Tool::Heart,
+                    Tool::Cloud,
                     Tool::Eraser,
                 ] {
                     if icon_chip(ui, theme, tool_icon(t), t.label(), style.tool == t) {
@@ -74,9 +86,6 @@ pub fn chips(ui: &mut Ui, theme: &Theme, style: &mut InkStyle, max_w: f32) -> Op
                     }
                 }
                 ui.separator();
-                if icon_chip(ui, theme, Icon::Undo, "Undo", false) {
-                    action = Some(InkBarAction::Undo);
-                }
                 if icon_chip(ui, theme, Icon::Clear, "Clear", false) {
                     action = Some(InkBarAction::Clear);
                 }
