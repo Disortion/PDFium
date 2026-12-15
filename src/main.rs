@@ -16,13 +16,19 @@ fn main() -> eframe::Result {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
         .format_timestamp_millis()
         .init();
-    let start_file = std::env::args_os().nth(1).map(std::path::PathBuf::from);
+    // Every file argument opens in its own tab: `pdfium a.pdf b.pdf` starts
+    // a session with both documents (a single argument behaves exactly as
+    // it always did).
+    let start_files: Vec<std::path::PathBuf> = std::env::args_os()
+        .skip(1)
+        .map(std::path::PathBuf::from)
+        .collect();
     eframe::run_native(
         "PDFium",
         app::native_options(),
         Box::new(move |cc| {
-            let start = start_file.clone();
-            Ok(match app::bootstrap(start, cc) {
+            let files = start_files.clone();
+            Ok(match app::bootstrap(files, cc) {
                 Ok(a) => Box::new(a),
                 // Desktop: show what failed, then let the window display it.
                 Err(err) => {

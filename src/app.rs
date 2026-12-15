@@ -3,9 +3,16 @@
 //! Everything here is platform-agnostic. The desktop entry point lives in
 //! `src/main.rs`; the Android entry point (`android_main`) lives in
 //! `src/platform/android.rs`. Both create the same `App`.
+//!
+//! Documents open as **tabs**: the first PDF fills the screen exactly as
+//! it always did, and a second one grows a tab strip under the top bar
+//! (Edge-style). Every tab owns its viewer (scroll, zoom, ink, tile
+//! cache) and its find state; background tabs are parked
+//! (`Viewer::pause`) so an idle open PDF costs a few MiB, not a render
+//! pipeline.
 use crate::core::library;
 use crate::core::loader::{self, OpenEvent};
-use crate::core::memory;
+use crate::core::memory::{self, Governor, Pressure};
 use crate::search;
 use crate::ui::filedialog::FileDialog;
 use crate::ui::filepicker::FilePicker;
@@ -36,13 +43,14 @@ pub fn native_options() -> eframe::NativeOptions {
 }
 
 /// Common startup: install fonts, load the pdfium engine, build the `App`,
-/// and open `start_file` (a PDF handed to us by the OS, if any).
+/// and open `start_files` (PDFs handed to us by the OS, if any — each in
+/// its own tab).
 ///
 /// Fails only when the pdfium engine cannot be loaded; each platform decides
 /// how to surface that (dialog + exit on desktop, log line + notice app on
 /// Android).
 pub fn bootstrap(
-    start_file: Option<std::path::PathBuf>,
+    start_files: Vec<std::path::PathBuf>,
     cc: &eframe::CreationContext,
 ) -> Result<App, library::LoadError> {
     let mut fonts = egui::FontDefinitions::default();
@@ -50,8 +58,8 @@ pub fn bootstrap(
     cc.egui_ctx.set_fonts(fonts);
     let engine: Arc<Pdfium> = Arc::new(library::load_bindings()?);
     let mut app = App::new(engine.clone());
-    if let Some(f) = start_file {
-        app.open_path(f, engine);
+    for f in start_files {
+        app.open_path(f);
     }
     Ok(app)
 }
@@ -132,33 +140,73 @@ impl Settings {
     }
 }
 
+/// One open PDF: its viewer (document, scroll, zoom, ink, tile cache and
+/// render pool), its find state, and the loader that is still reading the
+/// file for it, if any.
+struct Tab {
+    viewer: Viewer,
+    sidebar: SidebarState,
+    /// Countdown before the debounced find runs (per-tab: typing then
+    /// switching tabs must still search the tab that was typed into).
+    find_debounce: f64,
+    /// Answer from this tab's background search, while it runs.
+    find_rx: Option<flume::Receiver<Vec<search::SearchHit>>>,
+    /// Answers from this tab's background loader.
+    open_rx: Option<flume::Receiver<loader::OpenMessage>>,
+    /// Bumped per load attempt so stale loader answers are ignored.
+    gen: u64,
+    /// Display name of the file being opened (None when idle).
+    opening: Option<String>,
+    /// Path of the file being opened, recorded as "recent" once it loads.
+    opening_path: Option<std::path::PathBuf>,
+}
+
+impl Tab {
+    fn new(theme_mode: Mode) -> Self {
+        let mut viewer = Viewer::new(memory::FALLBACK_TILE_BUDGET);
+        viewer.theme_mode = theme_mode;
+        Self {
+            viewer,
+            sidebar: SidebarState::default(),
+            find_debounce: 0.0,
+            find_rx: None,
+            open_rx: None,
+            gen: 0,
+            opening: None,
+            opening_path: None,
+        }
+    }
+}
+
+/// What the save-confirmation dialog was opened for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ConfirmTarget {
+    /// The window is closing and ink in one or more tabs is unsaved.
+    Exit,
+    /// The tab with this source PDF is being closed with unsaved ink. The
+    /// path — not the index — identifies the tab: another tab closing
+    /// while the dialog is up shifts indices, never paths.
+    Tab { path: std::path::PathBuf },
+}
+
 pub struct App {
     engine: Arc<Pdfium>,
-    viewer: Viewer,
+    tabs: Vec<Tab>,
+    /// Index of the tab on screen (valid whenever `tabs` is not empty).
+    active: usize,
     toolbar: ToolbarState,
-    sidebar: SidebarState,
     theme: Theme,
     theme_mode: Mode,
     search_open: bool,
     settings: Settings,
     status_message: String,
     picker: FilePicker,
-    find_debounce: f64,
-    find_rx: Option<flume::Receiver<Vec<search::SearchHit>>>,
-    exit_confirmation_open: bool,
+    exit_confirmation: Option<ConfirmTarget>,
     exit_error: String,
     allow_exit: bool,
-    governor: memory::Governor,
+    governor: Governor,
     /// Native open-file dialog running on its own thread, if any.
     dialog: Option<FileDialog>,
-    /// Answers from the background loader for the file being opened.
-    open_rx: Option<flume::Receiver<loader::OpenMessage>>,
-    /// Bumped per open request so stale loader answers are ignored.
-    open_gen: u64,
-    /// Display name of the file being opened (None when idle).
-    opening: Option<String>,
-    /// Path of the file being opened, recorded as "recent" once it loads.
-    opening_path: Option<std::path::PathBuf>,
     theme_dirty: bool,
 }
 
@@ -174,13 +222,11 @@ impl App {
         // No explicit theme pick (never chosen, or a pre-theme settings
         // file) means the default: Light. Users who picked a theme keep it.
         let theme_mode = settings.theme.unwrap_or_default();
-        let mut viewer = Viewer::new(memory::FALLBACK_TILE_BUDGET);
-        viewer.theme_mode = theme_mode;
         Self {
             engine,
-            viewer,
+            tabs: Vec::new(),
+            active: 0,
             toolbar: ToolbarState::default(),
-            sidebar: SidebarState::default(),
             theme: Theme::new(theme_mode),
             theme_mode,
             search_open: settings.sidebar_open,
@@ -188,16 +234,10 @@ impl App {
             status_message: String::new(),
             picker: FilePicker::default(),
             dialog: None,
-            find_debounce: 0.0,
-            find_rx: None,
-            exit_confirmation_open: false,
+            exit_confirmation: None,
             exit_error: String::new(),
             allow_exit: false,
-            governor: memory::Governor::new(),
-            open_rx: None,
-            open_gen: 0,
-            opening: None,
-            opening_path: None,
+            governor: Governor::new(),
             theme_dirty: true,
         }
     }
@@ -206,67 +246,184 @@ impl App {
         self.status_message = message;
     }
 
-    /// Start opening `path`. Returns at once: a background thread reads the
-    /// first page and the rest of the bookkeeping (see `core::loader`), and
-    /// `poll_open` swaps the result in as it arrives.
-    fn open_path(&mut self, path: std::path::PathBuf, engine: Arc<Pdfium>) {
-        self.open_gen += 1;
-        self.opening = Some(file_label(&path));
-        self.opening_path = Some(path.clone());
-        self.status_message.clear();
-        self.open_rx = Some(loader::spawn(engine, path, self.open_gen));
+    /// The tab on screen, if any.
+    fn tab(&self) -> Option<&Tab> {
+        self.tabs.get(self.active)
     }
 
-    fn poll_open(&mut self) {
-        let Some(rx) = self.open_rx.clone() else {
+    /// Its viewer — the one the toolbar, ledge, sidebar and shortcuts act on.
+    fn viewer(&self) -> Option<&Viewer> {
+        self.tab().map(|t| &t.viewer)
+    }
+
+    /// Start opening `path` in a new tab. Returns at once: a background
+    /// thread reads the first page and the rest of the bookkeeping (see
+    /// `core::loader`), and `poll_open` swaps the result in as it arrives.
+    /// Re-opening a file that already has a tab just activates it.
+    fn open_path(&mut self, path: std::path::PathBuf) {
+        let already = self.tabs.iter().position(|t| {
+            t.viewer
+                .doc
+                .as_ref()
+                .and_then(|d| d.path.as_ref())
+                .is_some_and(|p| *p == path)
+        });
+        if let Some(i) = already {
+            self.activate_tab(i);
+            return;
+        }
+        // The previously active tab parks while the new one takes the
+        // stage (and its tile budget).
+        if let Some(cur) = self.tabs.get_mut(self.active) {
+            cur.viewer.pause();
+        }
+        let mut tab = Tab::new(self.theme_mode);
+        tab.gen = self.tabs.iter().map(|t| t.gen).max().unwrap_or(0) + 1;
+        tab.opening = Some(file_label(&path));
+        tab.opening_path = Some(path.clone());
+        tab.open_rx = Some(loader::spawn(self.engine.clone(), path, tab.gen));
+        self.status_message.clear();
+        self.tabs.push(tab);
+        self.active = self.tabs.len() - 1;
+    }
+
+    /// Bring tab `i` to the front, parking the one that was showing.
+    fn activate_tab(&mut self, i: usize) {
+        if i >= self.tabs.len() || i == self.active {
+            return;
+        }
+        if let Some(cur) = self.tabs.get_mut(self.active) {
+            cur.viewer.pause();
+        }
+        self.active = i;
+        let budget = self.tile_budget();
+        self.tabs[self.active].viewer.resume(budget);
+    }
+
+    /// Close tab `i`; if it has unsaved ink, confirm first.
+    fn close_tab(&mut self, i: usize) {
+        let Some(tab) = self.tabs.get(i) else {
             return;
         };
-        while let Ok((generation, event)) = rx.try_recv() {
-            if generation != self.open_gen {
-                continue;
+        if tab.viewer.has_unsaved_ink() {
+            if let Some(path) = tab.viewer.doc.as_ref().and_then(|d| d.path.clone()) {
+                self.exit_confirmation = Some(ConfirmTarget::Tab { path });
+                self.exit_error.clear();
+                return;
             }
-            match event {
-                OpenEvent::First { doc, preview, ink } => {
-                    let workers = std::thread::available_parallelism()
-                        .map(|n| n.get().clamp(1, 2))
-                        .unwrap_or(2);
-                    self.viewer.open(self.engine.clone(), doc, workers);
-                    for tile in preview {
-                        self.viewer.cache.insert(tile);
+        }
+        self.close_tab_now(i);
+    }
+
+    /// Remove tab `i` outright, promoting its neighbour to the front.
+    fn close_tab_now(&mut self, i: usize) {
+        if i >= self.tabs.len() {
+            return;
+        }
+        self.tabs.remove(i);
+        if self.tabs.is_empty() {
+            self.active = 0;
+        } else {
+            if i < self.active {
+                self.active -= 1;
+            }
+            self.active = self.active.min(self.tabs.len() - 1);
+            // The promoted tab may arrive from the background.
+            let budget = self.tile_budget();
+            self.tabs[self.active].viewer.resume(budget);
+        }
+    }
+
+    /// The tile budget the active tab may use right now.
+    fn tile_budget(&self) -> usize {
+        self.governor
+            .last
+            .as_ref()
+            .map(|r| r.budget)
+            .unwrap_or(memory::FALLBACK_TILE_BUDGET)
+    }
+
+    /// Handle loader answers for every tab that has one pending.
+    fn poll_open(&mut self) {
+        let mut failures: Vec<(usize, String)> = Vec::new();
+        let mut ink_error: Option<String> = None;
+        for i in 0..self.tabs.len() {
+            let Some(rx) = self.tabs[i].open_rx.clone() else {
+                continue;
+            };
+            while let Ok((generation, event)) = rx.try_recv() {
+                if generation != self.tabs[i].gen {
+                    continue;
+                }
+                match event {
+                    OpenEvent::First { doc, preview, ink } => {
+                        let workers = std::thread::available_parallelism()
+                            .map(|n| n.get().clamp(1, 2))
+                            .unwrap_or(2);
+                        let tab = &mut self.tabs[i];
+                        tab.viewer.open(self.engine.clone(), doc, workers);
+                        for tile in preview {
+                            tab.viewer.cache.insert(tile);
+                        }
+                        match ink {
+                            Ok(strokes) => tab.viewer.load_ink(strokes),
+                            Err(e) => {
+                                tab.viewer.load_ink(Vec::new());
+                                ink_error =
+                                    Some(format!("Your saved drawings could not be loaded: {e}"));
+                            }
+                        }
+                        tab.sidebar.hits.clear();
+                        tab.sidebar.selected = None;
+                        tab.sidebar.last_query.clear();
+                        if let Some(path) = tab.opening_path.take() {
+                            let path_str = path.display().to_string();
+                            self.settings.recent.retain(|r| *r != path_str);
+                            self.settings.recent.insert(0, path_str);
+                            self.settings.recent.truncate(8);
+                            self.settings.last_dir = path.parent().map(|p| p.display().to_string());
+                            self.settings.save();
+                        }
+                        tab.opening = None;
                     }
-                    match ink {
-                        Ok(strokes) => self.viewer.load_ink(strokes),
-                        Err(e) => {
-                            self.viewer.load_ink(Vec::new());
-                            self.status_message =
-                                format!("Your saved drawings could not be loaded: {e}");
+                    OpenEvent::Pages(infos) => {
+                        self.tabs[i].viewer.set_page_infos(infos);
+                        self.tabs[i].open_rx = None;
+                    }
+                    OpenEvent::Failed(reason) => {
+                        if !failures.iter().any(|(j, _)| *j == i) {
+                            failures.push((i, reason));
                         }
                     }
-                    self.sidebar.hits.clear();
-                    self.sidebar.selected = None;
-                    self.sidebar.last_query.clear();
-                    if let Some(path) = self.opening_path.take() {
-                        self.settings
-                            .recent
-                            .retain(|r| *r != path.display().to_string());
-                        self.settings.recent.insert(0, path.display().to_string());
-                        self.settings.recent.truncate(8);
-                        self.settings.last_dir = path.parent().map(|p| p.display().to_string());
-                        self.settings.save();
-                    }
-                    self.opening = None;
-                }
-                OpenEvent::Pages(infos) => {
-                    self.viewer.set_page_infos(infos);
-                    self.open_rx = None;
-                }
-                OpenEvent::Failed(reason) => {
-                    let name = self.opening.take().unwrap_or_else(|| "that file".into());
-                    self.opening_path = None;
-                    self.open_rx = None;
-                    self.status_message = format!("Couldn't open {name}. {reason}");
                 }
             }
+        }
+        // Removals shift indices, so failed tabs close from the end.
+        if !failures.is_empty() {
+            failures.sort_by_key(|&(i, _)| std::cmp::Reverse(i));
+            let mut names = Vec::with_capacity(failures.len());
+            let mut reasons = Vec::with_capacity(failures.len());
+            for (i, reason) in &failures {
+                let name = self
+                    .tabs
+                    .get(*i)
+                    .and_then(|t| t.opening.clone())
+                    .unwrap_or_else(|| "that file".into());
+                names.push(name);
+                reasons.push(reason.clone());
+            }
+            for (i, _) in &failures {
+                self.close_tab_now(*i);
+            }
+            let detail: Vec<String> = names
+                .into_iter()
+                .zip(reasons)
+                .map(|(n, r)| format!("Couldn't open {n}. {r}"))
+                .collect();
+            self.status_message = detail.join("  ");
+        }
+        if let Some(e) = ink_error {
+            self.status_message = e;
         }
     }
 
@@ -278,7 +435,7 @@ impl App {
             match d.poll() {
                 Ok(Some(path)) => {
                     self.dialog = None;
-                    self.open_path(path, self.engine.clone());
+                    self.open_path(path);
                 }
                 Ok(None) => self.dialog = None, // cancelled
                 Err(std::sync::mpsc::TryRecvError::Empty) => {} // still open
@@ -294,23 +451,48 @@ impl App {
         self.dialog = Some(FileDialog::open());
     }
 
-    fn run_search(&mut self) {
-        let doc = match self.viewer.doc.clone() {
-            Some(d) => d,
-            None => return,
+    /// Run (or schedule) the debounced find for every tab, and collect
+    /// finished searches. Searches live per-tab so leaving a tab to load
+    /// never loses it.
+    fn poll_search(&mut self, dt: f64) {
+        for i in 0..self.tabs.len() {
+            if self.tabs[i].find_debounce > 0.0 {
+                self.tabs[i].find_debounce -= dt;
+                if self.tabs[i].find_debounce <= 0.0 {
+                    self.run_search(i);
+                }
+            }
+            let Some(rx) = self.tabs[i].find_rx.clone() else {
+                continue;
+            };
+            if let Ok(hits) = rx.try_recv() {
+                let first = hits.first().cloned();
+                self.tabs[i].sidebar.hits = hits;
+                self.tabs[i].find_rx = None;
+                if let Some(f) = first {
+                    self.select_hit(i, &f);
+                    self.tabs[i].sidebar.selected = Some(0);
+                }
+            }
+        }
+    }
+
+    fn run_search(&mut self, i: usize) {
+        let Some(doc) = self.tabs.get(i).and_then(|t| t.viewer.doc.clone()) else {
+            return;
         };
-        let q = self.sidebar.query.trim().to_string();
-        self.sidebar.last_query = q.clone();
-        self.sidebar.hits.clear();
-        self.sidebar.selected = None;
+        let q = self.tabs[i].sidebar.query.trim().to_string();
+        self.tabs[i].sidebar.last_query = q.clone();
+        self.tabs[i].sidebar.hits.clear();
+        self.tabs[i].sidebar.selected = None;
         if q.is_empty() {
-            self.viewer.set_hit(None, Vec::new());
+            self.tabs[i].viewer.set_hit(None, Vec::new());
             return;
         }
         let engine = self.engine.clone();
         let path = doc.path.clone();
         let (tx, rx) = flume::bounded::<Vec<search::SearchHit>>(1);
-        self.find_rx = Some(rx);
+        self.tabs[i].find_rx = Some(rx);
         std::thread::spawn(move || {
             let hits = path
                 .as_deref()
@@ -321,9 +503,11 @@ impl App {
         });
     }
 
-    fn select_hit(&mut self, hit: &search::SearchHit) {
-        self.viewer.scroll_to_page(hit.page, 600.0);
-        let Some(doc) = self.viewer.doc.clone() else {
+    fn select_hit(&mut self, i: usize, hit: &search::SearchHit) {
+        if let Some(tab) = self.tabs.get_mut(i) {
+            tab.viewer.scroll_to_page(hit.page, 600.0);
+        }
+        let Some(doc) = self.tabs.get(i).and_then(|t| t.viewer.doc.clone()) else {
             return;
         };
         let Some(path) = doc.path.clone() else { return };
@@ -338,7 +522,39 @@ impl App {
             },
             Err(_) => Vec::new(),
         };
-        self.viewer.set_hit(Some(hit.clone()), boxes);
+        if let Some(tab) = self.tabs.get_mut(i) {
+            tab.viewer.set_hit(Some(hit.clone()), boxes);
+        }
+    }
+
+    /// Follow the memory governor: the active tab gets the fresh budget,
+    /// parked tabs are kept small, and real pressure trims everything.
+    fn apply_memory(&mut self, reading: memory::Reading) {
+        for (i, tab) in self.tabs.iter_mut().enumerate() {
+            if i == self.active {
+                tab.viewer.cache.set_budget(reading.budget);
+            } else if reading.pressure != Pressure::Panic {
+                tab.viewer.cache.trim_to(memory::BACKGROUND_TILE_BUDGET);
+            }
+            if reading.pressure == Pressure::Panic {
+                tab.viewer.cache.trim_to(memory::MIN_TILE_BUDGET / 2);
+            }
+        }
+    }
+
+    /// Anything on screen still moving or loading? Used to decide whether
+    /// to keep repainting or let the screen sleep (a board at rest should
+    /// burn no CPU on 60fps repaints of a static page).
+    fn needs_repaint_soon(&self) -> bool {
+        self.tab()
+            .is_some_and(|t| t.viewer.is_animating() || t.find_debounce > 0.0)
+            || self
+                .tabs
+                .iter()
+                .any(|t| t.open_rx.is_some() || t.find_rx.is_some())
+            || self.exit_confirmation.is_some()
+            || self.picker.is_open()
+            || self.dialog.is_some()
     }
 
     fn tick(&mut self, ui: &mut egui::Ui) {
@@ -350,30 +566,20 @@ impl App {
         }
         self.poll_open();
         self.poll_dialog();
+        self.poll_search(dt);
         let now = ctx.input(|i| i.time);
-        if let Some(reading) = self.governor.poll(now, self.viewer.cache.bytes_used()) {
-            self.viewer.apply_memory(reading);
+        let total_cache: usize = self.tabs.iter().map(|t| t.viewer.cache.bytes_used()).sum();
+        if let Some(reading) = self.governor.poll(now, total_cache) {
+            self.apply_memory(reading);
         }
         if ctx.input(|i| i.viewport().close_requested()) && !self.allow_exit {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            if self.viewer.has_unsaved_ink() {
-                self.exit_confirmation_open = true;
+            if self.tabs.iter().any(|t| t.viewer.has_unsaved_ink()) {
+                self.exit_confirmation = Some(ConfirmTarget::Exit);
                 self.exit_error.clear();
             } else {
                 self.allow_exit = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            }
-        }
-        if let Some(rx) = self.find_rx.take() {
-            if let Ok(hits) = rx.try_recv() {
-                let first = hits.first().cloned();
-                self.sidebar.hits = hits;
-                if let Some(f) = first {
-                    self.select_hit(&f);
-                    self.sidebar.selected = Some(0);
-                }
-            } else {
-                self.find_rx = Some(rx);
             }
         }
         // egui 0.38 invokes App::ui with the root Ui already borrowed.
@@ -387,10 +593,20 @@ impl App {
         let mut floating: Vec<egui::Rect> = Vec::new();
         {
             let mut pending: Vec<ToolbarAction> = Vec::new();
-            let title = match (&self.opening, &self.viewer.doc) {
-                (Some(name), _) => format!("Opening {name}\u{2026}"),
-                (None, Some(doc)) => doc.display_name(),
-                (None, None) => "PDFium".to_owned(),
+            let title = match self.tabs.get(self.active) {
+                Some(t) if t.opening.is_some() => {
+                    format!(
+                        "Opening {}\u{2026}",
+                        t.opening.as_deref().unwrap_or_default()
+                    )
+                }
+                Some(t) => t
+                    .viewer
+                    .doc
+                    .as_ref()
+                    .map(|d| d.display_name())
+                    .unwrap_or_else(|| "PDFium".to_owned()),
+                None => "PDFium".to_owned(),
             };
             {
                 let mut on_action = |a: ToolbarAction| pending.push(a);
@@ -406,11 +622,11 @@ impl App {
                                 crate::ui::toolbar::TopState {
                                     search_open: self.search_open,
                                     mode: self.theme_mode,
-                                    can_undo: self.viewer.can_undo(),
-                                    can_redo: self.viewer.can_redo(),
+                                    can_undo: self.viewer().is_some_and(|v| v.can_undo()),
+                                    can_redo: self.viewer().is_some_and(|v| v.can_redo()),
                                 },
-                                self.viewer.zoom,
-                                self.viewer.doc.is_some(),
+                                self.viewer().map(|v| v.zoom).unwrap_or(1.0),
+                                self.viewer().is_some_and(|v| v.doc.is_some()),
                                 ToolbarCtx {
                                     on_action: &mut on_action,
                                 },
@@ -418,11 +634,51 @@ impl App {
                         });
                 });
             }
+
+            // Document tabs: the strip appears with the second open PDF.
+            if self.tabs.len() > 1 {
+                let infos: Vec<crate::ui::tabs::TabInfo> = self
+                    .tabs
+                    .iter()
+                    .map(|t| crate::ui::tabs::TabInfo {
+                        label: t
+                            .viewer
+                            .doc
+                            .as_ref()
+                            .map(|d| d.display_name())
+                            .or_else(|| t.opening.clone())
+                            .unwrap_or_else(|| "document".into()),
+                        loading: t.open_rx.is_some(),
+                        dirty: t.viewer.has_unsaved_ink(),
+                    })
+                    .collect();
+                egui::Panel::top("tabbar-panel")
+                    .exact_size(crate::ui::theme::TAB_BAR_HEIGHT)
+                    .frame(
+                        egui::Frame::new()
+                            .fill(self.theme.bar_bg)
+                            .inner_margin(egui::Margin::symmetric(6, 0)),
+                    )
+                    .show(ui, |ui| {
+                        if let Some(a) = crate::ui::tabs::show(ui, &self.theme, &infos, self.active)
+                        {
+                            match a {
+                                crate::ui::tabs::TabAction::Activate(i) => self.activate_tab(i),
+                                crate::ui::tabs::TabAction::Close(i) => self.close_tab(i),
+                                crate::ui::tabs::TabAction::NewTab => {
+                                    self.apply_action(ToolbarAction::Open)
+                                }
+                            }
+                        }
+                    });
+            }
+
             for a in pending.drain(..) {
                 self.apply_action(a);
             }
 
             if self.search_open {
+                let mut sidebar_event = None;
                 egui::Panel::left("sidebar")
                     .exact_size(280.0)
                     .frame(
@@ -431,37 +687,51 @@ impl App {
                             .stroke(egui::Stroke::new(1.0, self.theme.hairline)),
                     )
                     .show(ui, |ui| {
-                        let page = self.viewer.current_page(600.0);
-                        let pages = self.viewer.page_count();
-                        let meta = self.viewer.doc.as_ref().map(|d| d.meta.clone());
-                        if let Some(ev) = crate::ui::sidebar::show(
+                        let Some(tab) = self.tabs.get_mut(self.active) else {
+                            return;
+                        };
+                        let page = tab.viewer.current_page(600.0);
+                        let pages = tab.viewer.page_count();
+                        let meta = tab.viewer.doc.as_ref().map(|d| d.meta.clone());
+                        sidebar_event = crate::ui::sidebar::show(
                             ui,
                             &self.theme,
-                            &mut self.sidebar,
+                            &mut tab.sidebar,
                             page,
                             pages,
                             meta.as_ref(),
-                        ) {
-                            match ev {
-                                SidebarEvent::QueryChanged(q) => {
-                                    self.sidebar.query = q;
-                                    self.find_debounce = 0.25;
-                                }
-                                SidebarEvent::HitSelected(i) => {
-                                    let hit = self.sidebar.hits.get(i).cloned();
-                                    if let Some(h) = hit {
-                                        self.select_hit(&h);
-                                    }
-                                }
-                                SidebarEvent::PageSelected(p) => {
-                                    self.viewer.scroll_to_page(p, 600.0)
-                                }
-                                SidebarEvent::OskToggle => {
-                                    self.sidebar.osk.open = !self.sidebar.osk.open;
-                                }
+                        );
+                    });
+                if let Some(ev) = sidebar_event {
+                    match ev {
+                        // The TextEdit has already written the query; only
+                        // the debounce is the app's business.
+                        SidebarEvent::QueryChanged(_) => {
+                            if let Some(t) = self.tabs.get_mut(self.active) {
+                                t.find_debounce = 0.25;
                             }
                         }
-                    });
+                        SidebarEvent::HitSelected(i) => {
+                            let hit = self
+                                .tabs
+                                .get(self.active)
+                                .and_then(|t| t.sidebar.hits.get(i).cloned());
+                            if let Some(h) = hit {
+                                self.select_hit(self.active, &h);
+                            }
+                        }
+                        SidebarEvent::PageSelected(p) => {
+                            if let Some(t) = self.tabs.get_mut(self.active) {
+                                t.viewer.scroll_to_page(p, 600.0);
+                            }
+                        }
+                        SidebarEvent::OskToggle => {
+                            if let Some(t) = self.tabs.get_mut(self.active) {
+                                t.sidebar.osk.open = !t.sidebar.osk.open;
+                            }
+                        }
+                    }
+                }
             }
 
             let mut picked: Option<std::path::PathBuf> = None;
@@ -473,21 +743,33 @@ impl App {
                 .show(ui, |ui| {
                     if self.picker.is_open() {
                         picked = self.picker.ui(ui, &self.theme);
-                    } else if self.viewer.doc.is_none() {
+                    } else if self
+                        .tabs
+                        .get(self.active)
+                        .is_none_or(|t| t.viewer.doc.is_none())
+                    {
+                        // No tabs, or the active tab is still loading: the
+                        // empty screen (its `opening` branch shows the
+                        // spinner instead of the chooser).
                         empty_action = empty_state(
                             ui,
                             &self.theme,
                             &self.settings.recent,
-                            self.opening.as_deref(),
+                            self.tabs
+                                .get(self.active)
+                                .and_then(|t| t.opening.as_deref()),
                         );
                     } else {
-                        self.viewer.ui(ui, &self.theme);
+                        let Some(tab) = self.tabs.get_mut(self.active) else {
+                            return;
+                        };
+                        tab.viewer.ui(ui, &self.theme);
                         let view = LedgeView {
-                            page: self.viewer.current_page(600.0),
-                            pages: self.viewer.page_count(),
-                            ink_on: self.viewer.style.tool.draws(),
-                            palette_open: self.viewer.style.palette_open(),
-                            ink_color: self.viewer.style.color,
+                            page: tab.viewer.current_page(600.0),
+                            pages: tab.viewer.page_count(),
+                            ink_on: tab.viewer.style.tool.draws(),
+                            palette_open: tab.viewer.style.palette_open(),
+                            ink_color: tab.viewer.style.color,
                         };
                         let mut push = |a: ToolbarAction| ledge_actions.push(a);
                         floating = crate::ui::toolbar::show_ledge(
@@ -497,7 +779,7 @@ impl App {
                             &mut self.toolbar,
                             view,
                             LedgeInk {
-                                style: &mut self.viewer.style,
+                                style: &mut tab.viewer.style,
                                 action: &mut ink_action,
                             },
                             ToolbarCtx {
@@ -512,38 +794,61 @@ impl App {
             // The ink palette lives inside the left ledge; its chips report
             // clear / done here.
             match ink_action {
-                Some(InkBarAction::Clear) => self.viewer.clear_ink(),
-                Some(InkBarAction::Done) => self.viewer.style.done(),
+                Some(InkBarAction::Clear) => {
+                    if let Some(t) = self.tabs.get_mut(self.active) {
+                        t.viewer.clear_ink();
+                    }
+                }
+                Some(InkBarAction::Done) => {
+                    if let Some(t) = self.tabs.get_mut(self.active) {
+                        t.viewer.style.done();
+                    }
+                }
                 None => {}
             }
             match empty_action {
                 Some(EmptyAction::Open) => self.apply_action(ToolbarAction::Open),
-                Some(EmptyAction::Recent(path)) => {
-                    self.open_path(std::path::PathBuf::from(path), self.engine.clone())
-                }
+                Some(EmptyAction::Recent(path)) => self.open_path(std::path::PathBuf::from(path)),
                 None => {}
             }
             if let Some(p) = picked {
-                self.open_path(p, self.engine.clone());
+                self.open_path(p);
             }
 
             // On-screen keyboard for the find field (boards and tablets
             // have no keyboard egui could summon). Floats above the ledges.
-            if self.search_open && self.sidebar.osk.open {
-                let (ev, osk_rect) = crate::ui::osk::show(
-                    &ctx,
-                    &self.theme,
-                    &mut self.sidebar.osk,
-                    &mut self.sidebar.query,
-                    280.0, // keep clear of the open find sidebar
-                );
-                floating.push(osk_rect);
-                match ev {
-                    Some(crate::ui::osk::OskEvent::Changed) => self.find_debounce = 0.25,
-                    Some(crate::ui::osk::OskEvent::Search) => self.run_search(),
-                    Some(crate::ui::osk::OskEvent::Close) => self.sidebar.osk.open = false,
-                    None => {}
+            let mut osk_event = None;
+            if self.search_open
+                && self
+                    .tabs
+                    .get(self.active)
+                    .is_some_and(|t| t.sidebar.osk.open)
+            {
+                if let Some(tab) = self.tabs.get_mut(self.active) {
+                    let (ev, osk_rect) = crate::ui::osk::show(
+                        &ctx,
+                        &self.theme,
+                        &mut tab.sidebar.osk,
+                        &mut tab.sidebar.query,
+                        280.0, // keep clear of the open find sidebar
+                    );
+                    floating.push(osk_rect);
+                    osk_event = ev;
                 }
+            }
+            match osk_event {
+                Some(crate::ui::osk::OskEvent::Changed) => {
+                    if let Some(t) = self.tabs.get_mut(self.active) {
+                        t.find_debounce = 0.25;
+                    }
+                }
+                Some(crate::ui::osk::OskEvent::Search) => self.run_search(self.active),
+                Some(crate::ui::osk::OskEvent::Close) => {
+                    if let Some(t) = self.tabs.get_mut(self.active) {
+                        t.sidebar.osk.open = false;
+                    }
+                }
+                None => {}
             }
 
             if !self.status_message.is_empty() {
@@ -576,49 +881,106 @@ impl App {
                 }
             }
 
-            if self.exit_confirmation_open {
+            if let Some(target) = self.exit_confirmation.clone() {
                 let mut exit_action = None;
-                let mut confirmation_open = self.exit_confirmation_open;
-                egui::Window::new("Save changes?")
-                    .collapsible(false)
-                    .resizable(false)
-                    .open(&mut confirmation_open)
-                    .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-                    .show(ui, |ui| {
-                        ui.label("You drew on this PDF and have not saved yet.");
-                        ui.label("Save your drawings next to the PDF so they are here next time?");
-                        if !self.exit_error.is_empty() {
-                            ui.colored_label(egui::Color32::RED, &self.exit_error);
-                        }
-                        ui.horizontal(|ui| {
-                            if ui.button("Save").clicked() {
-                                exit_action = Some(Some(true));
-                            }
-                            if ui.button("Don't save").clicked() {
-                                exit_action = Some(Some(false));
-                            }
-                            if ui.button("Keep editing").clicked() {
-                                exit_action = Some(None);
-                            }
-                        });
-                    });
-                self.exit_confirmation_open = confirmation_open;
-                if let Some(action) = exit_action {
-                    if let Some(save) = action {
-                        if save {
-                            match self.save_annotations() {
-                                Ok(()) => {
-                                    self.request_exit(&ctx);
-                                    self.exit_confirmation_open = false;
-                                }
-                                Err(e) => self.exit_error = e,
-                            }
-                        } else {
-                            self.request_exit(&ctx);
-                            self.exit_confirmation_open = false;
-                        }
+                let mut confirmation_open = true;
+                // Resolve the tab target by path (indices shift when
+                // another tab closes while the dialog is up).
+                let tab_index: Option<usize> = match &target {
+                    ConfirmTarget::Tab { path } => self.tabs.iter().position(|t| {
+                        t.viewer.doc.as_ref().and_then(|d| d.path.as_ref()) == Some(path)
+                    }),
+                    ConfirmTarget::Exit => None,
+                };
+                if matches!(target, ConfirmTarget::Tab { .. }) && tab_index.is_none() {
+                    // The tab is gone already (closed another way); drop it.
+                    self.exit_confirmation = None;
+                } else {
+                    let dirty_count = match &target {
+                        ConfirmTarget::Tab { .. } => 1,
+                        ConfirmTarget::Exit => self
+                            .tabs
+                            .iter()
+                            .filter(|t| t.viewer.has_unsaved_ink())
+                            .count(),
+                    };
+                    let (body, save_label) = if dirty_count > 1 {
+                        (
+                            format!("You drew on {dirty_count} PDFs and have not saved yet."),
+                            "Save all",
+                        )
                     } else {
-                        self.exit_confirmation_open = false;
+                        (
+                            "You drew on this PDF and have not saved yet.\n\
+                             Save your drawings next to the PDF so they are here next time?"
+                                .to_owned(),
+                            "Save",
+                        )
+                    };
+                    egui::Window::new("Save changes?")
+                        .collapsible(false)
+                        .resizable(false)
+                        .open(&mut confirmation_open)
+                        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                        .show(ui, |ui| {
+                            ui.label(body);
+                            if !self.exit_error.is_empty() {
+                                ui.colored_label(egui::Color32::RED, &self.exit_error);
+                            }
+                            ui.horizontal(|ui| {
+                                if ui.button(save_label).clicked() {
+                                    exit_action = Some(Some(true));
+                                }
+                                if ui.button("Don't save").clicked() {
+                                    exit_action = Some(Some(false));
+                                }
+                                if ui.button("Keep editing").clicked() {
+                                    exit_action = Some(None);
+                                }
+                            });
+                        });
+                    if !confirmation_open {
+                        // The window's X was clicked: treat it as "keep editing".
+                        self.exit_confirmation = None;
+                        self.exit_error.clear();
+                    }
+                    if let Some(action) = exit_action {
+                        match action {
+                            Some(true) => match target {
+                                ConfirmTarget::Exit => match self.save_all_annotations() {
+                                    Ok(()) => {
+                                        self.request_exit(&ctx);
+                                        self.exit_confirmation = None;
+                                    }
+                                    Err(e) => self.exit_error = e,
+                                },
+                                ConfirmTarget::Tab { .. } => match tab_index {
+                                    Some(i) => match self.save_tab_annotations(i) {
+                                        Ok(()) => {
+                                            self.exit_confirmation = None;
+                                            self.close_tab_now(i);
+                                        }
+                                        Err(e) => self.exit_error = e,
+                                    },
+                                    None => self.exit_confirmation = None,
+                                },
+                            },
+                            Some(false) => {
+                                self.exit_confirmation = None;
+                                match target {
+                                    ConfirmTarget::Exit => self.request_exit(&ctx),
+                                    ConfirmTarget::Tab { .. } => {
+                                        if let Some(i) = tab_index {
+                                            self.close_tab_now(i);
+                                        }
+                                    }
+                                }
+                            }
+                            None => {
+                                self.exit_confirmation = None;
+                                self.exit_error.clear();
+                            }
+                        }
                     }
                 }
             }
@@ -626,7 +988,9 @@ impl App {
         // Publish this frame's floating-chrome rects to the viewer (one
         // frame late at worst on the very first paint, which is fine:
         // they are static for a given palette/keypad/OSK state).
-        self.viewer.floating_rects = floating;
+        if let Some(tab) = self.tabs.get_mut(self.active) {
+            tab.viewer.floating_rects = floating;
+        }
         let ctrl = ctx.input(|i| i.modifiers.ctrl);
         if ctrl && ctx.input(|i| i.key_pressed(egui::Key::F)) {
             // Same path as the toolbar's find button, so the on-screen
@@ -636,15 +1000,53 @@ impl App {
         if ctrl && ctx.input(|i| i.key_pressed(egui::Key::O)) {
             self.open_file_dialog();
         }
+        if ctrl && ctx.input(|i| i.key_pressed(egui::Key::T)) {
+            // New tab: the tab bar's + chip, from the keyboard.
+            self.apply_action(ToolbarAction::Open);
+        }
+        if ctrl && ctx.input(|i| i.key_pressed(egui::Key::W)) {
+            self.close_tab(self.active);
+        }
         if ctrl && ctx.input(|i| i.key_pressed(egui::Key::P)) {
             print_current(self);
         }
-        if ctrl && ctx.input(|i| i.key_pressed(egui::Key::G)) && self.viewer.doc.is_some() {
+        if ctrl && ctx.input(|i| i.key_pressed(egui::Key::G)) && self.viewer().is_some() {
             self.toolbar.open_keypad();
+        }
+        // Ctrl+Tab / Ctrl+Shift+Tab cycle tabs; Ctrl+1..9 jump to one.
+        if self.tabs.len() > 1 && ctx.input(|i| i.key_pressed(egui::Key::Tab)) && ctrl {
+            let shift = ctx.input(|i| i.modifiers.shift);
+            let len = self.tabs.len();
+            let next = if shift {
+                (self.active + len - 1) % len
+            } else {
+                (self.active + 1) % len
+            };
+            self.activate_tab(next);
+        }
+        for slot in 1..=9usize {
+            if ctrl
+                && slot <= self.tabs.len()
+                && ctx.input(|i| {
+                    i.key_pressed(match slot {
+                        1 => egui::Key::Num1,
+                        2 => egui::Key::Num2,
+                        3 => egui::Key::Num3,
+                        4 => egui::Key::Num4,
+                        5 => egui::Key::Num5,
+                        6 => egui::Key::Num6,
+                        7 => egui::Key::Num7,
+                        8 => egui::Key::Num8,
+                        _ => egui::Key::Num9,
+                    })
+                })
+            {
+                self.activate_tab(slot - 1);
+            }
         }
         // Zoom shortcuts back the toolbar tooltips: both the Equals row
         // (with or without Shift, i.e. "+" too) and Minus.
-        if self.viewer.doc.is_some() {
+        if self.viewer().is_some_and(|v| v.doc.is_some()) {
             let zoom_in_key =
                 ctx.input(|i| i.key_pressed(egui::Key::Equals) || i.key_pressed(egui::Key::Plus));
             if ctrl && zoom_in_key {
@@ -654,7 +1056,7 @@ impl App {
                 self.apply_action(ToolbarAction::ZoomOut);
             }
         }
-        if ctrl && self.viewer.doc.is_some() {
+        if ctrl && self.viewer().is_some_and(|v| v.doc.is_some()) {
             let shift = ctx.input(|i| i.modifiers.shift);
             let key_z = ctx.input(|i| i.key_pressed(egui::Key::Z));
             let key_y = ctx.input(|i| i.key_pressed(egui::Key::Y));
@@ -666,28 +1068,32 @@ impl App {
         }
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             // Esc peels one layer at a time: keyboard first, then find.
-            if self.sidebar.osk.open {
-                self.sidebar.osk.open = false;
+            let osk_open = self
+                .tabs
+                .get(self.active)
+                .is_some_and(|t| t.sidebar.osk.open);
+            if osk_open {
+                if let Some(t) = self.tabs.get_mut(self.active) {
+                    t.sidebar.osk.open = false;
+                }
             } else if self.search_open {
                 self.search_open = false;
             }
         }
         if ctx.input(|i| i.key_pressed(egui::Key::PageUp)) {
-            let p = self.viewer.current_page(600.0);
-            if p > 0 {
-                self.viewer.scroll_to_page(p - 1, 600.0);
+            if let Some(v) = self.tabs.get_mut(self.active) {
+                let p = v.viewer.current_page(600.0);
+                if p > 0 {
+                    v.viewer.scroll_to_page(p - 1, 600.0);
+                }
             }
         }
         if ctx.input(|i| i.key_pressed(egui::Key::PageDown)) {
-            let p = self.viewer.current_page(600.0);
-            if p + 1 < self.viewer.page_count() {
-                self.viewer.scroll_to_page(p + 1, 600.0);
-            }
-        }
-        if self.find_debounce > 0.0 {
-            self.find_debounce -= dt;
-            if self.find_debounce <= 0.0 {
-                self.run_search();
+            if let Some(t) = self.tabs.get_mut(self.active) {
+                let p = t.viewer.current_page(600.0);
+                if p + 1 < t.viewer.page_count() {
+                    t.viewer.scroll_to_page(p + 1, 600.0);
+                }
             }
         }
         let dropped: Vec<std::path::PathBuf> = ctx.input(|i| {
@@ -698,20 +1104,35 @@ impl App {
                 .collect()
         });
         if let Some(p) = dropped.into_iter().next() {
-            self.open_path(p, self.engine.clone());
+            self.open_path(p);
         }
     }
 
-    fn save_annotations(&mut self) -> Result<(), String> {
+    /// Save the annotations of every tab that has unsaved ink; stops at the
+    /// first failure so the message names the file.
+    fn save_all_annotations(&mut self) -> Result<(), String> {
+        for i in 0..self.tabs.len() {
+            if self.tabs[i].viewer.has_unsaved_ink() {
+                self.save_tab_annotations(i)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Save one tab's annotations next to its PDF.
+    fn save_tab_annotations(&mut self, i: usize) -> Result<(), String> {
         let path = self
-            .viewer
-            .doc
-            .as_ref()
-            .and_then(|doc| doc.path.as_deref())
+            .tabs
+            .get(i)
+            .and_then(|t| t.viewer.doc.as_ref())
+            .and_then(|doc| doc.path.clone())
             .ok_or_else(|| "Cannot save annotations without a source PDF.".to_owned())?;
-        crate::storage::save_annotations(path, &self.viewer.ink)
-            .map_err(|e| format!("Could not save annotations: {e}"))?;
-        self.viewer.mark_ink_saved();
+        let ink = self.tabs[i].viewer.ink.clone();
+        crate::storage::save_annotations(&path, &ink)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        if let Some(t) = self.tabs.get_mut(i) {
+            t.viewer.mark_ink_saved();
+        }
         Ok(())
     }
 
@@ -742,7 +1163,9 @@ impl App {
                 self.search_open = v;
                 if !v {
                     // No find field on screen, no keyboard for it either.
-                    self.sidebar.osk.open = false;
+                    if let Some(tab) = self.tabs.get_mut(self.active) {
+                        tab.sidebar.osk.open = false;
+                    }
                 }
                 self.settings.sidebar_open = v;
                 self.settings.save();
@@ -751,34 +1174,86 @@ impl App {
                 self.theme_mode = self.theme_mode.next();
                 self.theme = Theme::new(self.theme_mode);
                 self.theme_dirty = true;
-                self.viewer.theme_mode = self.theme_mode;
+                for tab in &mut self.tabs {
+                    tab.viewer.theme_mode = self.theme_mode;
+                }
                 self.settings.theme = Some(self.theme_mode);
                 self.settings.dark = self.theme_mode.is_dark();
                 self.settings.save();
             }
-            ToolbarAction::PageEnter(n) => self.viewer.scroll_to_page(n, 600.0),
+            ToolbarAction::PageEnter(n) => {
+                if let Some(t) = self.tabs.get_mut(self.active) {
+                    t.viewer.scroll_to_page(n, 600.0);
+                }
+            }
             ToolbarAction::PrevPage => {
-                let p = self.viewer.current_page(600.0);
-                if p > 0 {
-                    self.viewer.scroll_to_page(p - 1, 600.0);
+                if let Some(t) = self.tabs.get_mut(self.active) {
+                    let p = t.viewer.current_page(600.0);
+                    if p > 0 {
+                        t.viewer.scroll_to_page(p - 1, 600.0);
+                    }
                 }
             }
             ToolbarAction::NextPage => {
-                let p = self.viewer.current_page(600.0);
-                if p + 1 < self.viewer.page_count() {
-                    self.viewer.scroll_to_page(p + 1, 600.0);
+                if let Some(t) = self.tabs.get_mut(self.active) {
+                    let p = t.viewer.current_page(600.0);
+                    if p + 1 < t.viewer.page_count() {
+                        t.viewer.scroll_to_page(p + 1, 600.0);
+                    }
                 }
             }
-            ToolbarAction::ZoomIn => self.viewer.set_zoom(self.viewer.zoom * 1.25),
-            ToolbarAction::ZoomOut => self.viewer.set_zoom(self.viewer.zoom / 1.25),
-            ToolbarAction::FitWidth => self.viewer.fit_width(),
-            ToolbarAction::FitPage => self.viewer.fit_page(),
-            ToolbarAction::ActualSize => self.viewer.actual_size(),
-            ToolbarAction::InkClear => self.viewer.clear_ink(),
-            ToolbarAction::Undo => self.viewer.undo_ink(),
-            ToolbarAction::Redo => self.viewer.redo_ink(),
-            ToolbarAction::PenButton => self.viewer.style.pen_button(),
-            ToolbarAction::InkDone => self.viewer.style.done(),
+            ToolbarAction::ZoomIn => {
+                if let Some(t) = self.tabs.get_mut(self.active) {
+                    let z = t.viewer.zoom * 1.25;
+                    t.viewer.set_zoom(z);
+                }
+            }
+            ToolbarAction::ZoomOut => {
+                if let Some(t) = self.tabs.get_mut(self.active) {
+                    let z = t.viewer.zoom / 1.25;
+                    t.viewer.set_zoom(z);
+                }
+            }
+            ToolbarAction::FitWidth => {
+                if let Some(t) = self.tabs.get_mut(self.active) {
+                    t.viewer.fit_width();
+                }
+            }
+            ToolbarAction::FitPage => {
+                if let Some(t) = self.tabs.get_mut(self.active) {
+                    t.viewer.fit_page();
+                }
+            }
+            ToolbarAction::ActualSize => {
+                if let Some(t) = self.tabs.get_mut(self.active) {
+                    t.viewer.actual_size();
+                }
+            }
+            ToolbarAction::InkClear => {
+                if let Some(t) = self.tabs.get_mut(self.active) {
+                    t.viewer.clear_ink();
+                }
+            }
+            ToolbarAction::Undo => {
+                if let Some(t) = self.tabs.get_mut(self.active) {
+                    t.viewer.undo_ink();
+                }
+            }
+            ToolbarAction::Redo => {
+                if let Some(t) = self.tabs.get_mut(self.active) {
+                    t.viewer.redo_ink();
+                }
+            }
+            ToolbarAction::PenButton => {
+                if let Some(t) = self.tabs.get_mut(self.active) {
+                    t.viewer.style.pen_button();
+                }
+            }
+            ToolbarAction::InkDone => {
+                if let Some(t) = self.tabs.get_mut(self.active) {
+                    t.viewer.style.done();
+                }
+            }
         }
     }
 }
@@ -883,7 +1358,12 @@ fn empty_state(
 }
 
 fn print_current(app: &mut App) {
-    if let Some(p) = app.viewer.doc.as_ref().and_then(|d| d.path.clone()) {
+    if let Some(p) = app
+        .tabs
+        .get(app.active)
+        .and_then(|t| t.viewer.doc.as_ref())
+        .and_then(|d| d.path.clone())
+    {
         #[cfg(target_os = "windows")]
         {
             let _ = std::process::Command::new("rundll32")
@@ -900,7 +1380,14 @@ fn print_current(app: &mut App) {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.tick(ui);
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(16));
+        // Repaint continuously only while something is actually moving
+        // (zoom easing, page-turn easing, inertia, a stroke, rendering or
+        // loading); otherwise the screen sleeps between events, which on a
+        // shared board or a tablet is the difference between a warm and a
+        // cold machine at the end of a lesson.
+        if self.needs_repaint_soon() {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(16));
+        }
     }
 }

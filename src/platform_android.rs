@@ -91,10 +91,11 @@ fn android_main(app: android_activity::AndroidApp) {
 
     let mut options = app::native_options();
     options.android_app = Some(app);
+    let start_files = start_file.into_iter().collect::<Vec<PathBuf>>();
     if let Err(err) = eframe::run_native(
         "PDFium",
         options,
-        Box::new(move |cc| match app::bootstrap(start_file, cc) {
+        Box::new(move |cc| match app::bootstrap(start_files, cc) {
             Ok(mut a) => {
                 if let Some(error) = import_error {
                     a.set_status_message(error);

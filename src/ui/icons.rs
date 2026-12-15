@@ -1,6 +1,6 @@
 //! Lucide icon set, rendered from point geometry at egui's painter.
 //!
-//! The shapes come from Lucide v1.91.0 (ISC license), tessellated to
+//! The shapes come from Lucide v1.92.0 (ISC license), tessellated to
 //! polylines by `scripts/gen_lucide.py` into `lucide.rs`. Icons are
 //! drawn as stroked polylines — no fonts, no glyph fallback, no
 //! platform emoji roulette — so they look identical on every platform
@@ -55,10 +55,12 @@ pub enum Icon {
     // Page.
     Prev,
     Next,
-    // File browser.
+    // File browser + document tabs.
     Up,
     Folder,
     File,
+    /// Open another PDF (new tab).
+    Plus,
     // On-screen keyboard.
     Keyboard,
     Backspace,
@@ -108,8 +110,21 @@ pub fn paint(ui: &Ui, icon: Icon, c: Pos2, s: f32, col: Color32) {
     let inner = s * (1.0 - PAD);
     let scale = inner / 12.0;
     let p = ui.painter();
+    let stroke = egui::Stroke::new(width, col);
     for sub in paths(icon) {
         if sub.len() < 2 {
+            continue;
+        }
+        // Most Lucide subpaths are a single stroke (chevrons, rays,
+        // underlines): paint those without building a point Vec.
+        if let [(x0, y0), (x1, y1)] = sub {
+            p.line_segment(
+                [
+                    Pos2::new(c.x + (x0 - 12.0) * scale, c.y + (y0 - 12.0) * scale),
+                    Pos2::new(c.x + (x1 - 12.0) * scale, c.y + (y1 - 12.0) * scale),
+                ],
+                stroke,
+            );
             continue;
         }
         let pts: Vec<Pos2> = sub
@@ -122,6 +137,6 @@ pub fn paint(ui: &Ui, icon: Icon, c: Pos2, s: f32, col: Color32) {
                 )
             })
             .collect();
-        p.line(pts, egui::Stroke::new(width, col));
+        p.line(pts, stroke);
     }
 }

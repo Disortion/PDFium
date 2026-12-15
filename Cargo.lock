@@ -1959,7 +1959,7 @@ dependencies = [
 
 [[package]]
 name = "pdfium-viewer"
-version = "1.0.5"
+version = "4.0.0"
 dependencies = [
  "android-activity",
  "android_logger",

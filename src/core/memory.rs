@@ -26,6 +26,11 @@ pub const MIN_TILE_BUDGET: usize = 48 * MIB;
 pub const MAX_TILE_BUDGET: usize = 192 * MIB;
 /// Used when the OS gives us no numbers (macOS dev builds).
 pub const FALLBACK_TILE_BUDGET: usize = 64 * MIB;
+/// What one *parked* (background) tab may keep: scroll back to it and the
+/// last few pages are still cached, ready to re-upload as textures, while a
+/// dozen open tabs together still cost less than one active document's
+/// budget (see `Viewer::pause`).
+pub const BACKGROUND_TILE_BUDGET: usize = 6 * MIB;
 
 /// Fraction of the ceiling at which we start shrinking caches.
 pub const SOFT_LIMIT: f64 = 0.85;

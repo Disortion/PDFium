@@ -11,8 +11,11 @@ threads; the UI thread never blocks on rendering.
 │   platform_android.rs─ android_main + JNI intent/library    │
 │                      glue; compiled only on Android         │
 │                                                             │
-│ app.rs ─ the shared egui app (toolbar/viewer/sidebar/...)    │
+│ app.rs ─ the shared egui app (toolbar/tabs/viewer/...)        │
+│   ├── Tab ─ one open PDF: viewer, find state, its loader;   │
+│   │   parked tabs sleep (see Viewer::pause)                  │
 │   ├── ui::toolbar ── Edge-style toolbar                     │
+│   ├── ui::tabs ──── document-tab strip (2+ open PDFs)       │
 │   ├── ui::viewer  ── scrollable canvas, tile painter,      │
 │   │                 ink overlay, search highlights         │
 │   ├── ui::sidebar ─ search results (RTL-aware list)        │
@@ -66,6 +69,33 @@ Why tiles instead of full pages: peak memory stays flat regardless of page
 size (engineering drawings included), and the GPU upload cost per frame is
 tiny. The LRU budget can be tuned by editing the byte budget in
 `core::tile`.
+
+## Instant pages, tabs and idle cost
+
+Three policies on top of the tile pipeline keep the app feeling instant
+without ever spending memory it cannot afford:
+
+- **Whole-page prefetch** — after the visible band is scheduled, the
+  viewer submits *every* tile of the next page (then the previous one)
+  at the current scale step, last in the priority order (previews →
+  visible → prefetch), so workers only chew on it while otherwise idle.
+  A page is prefetched only when its upper-bound byte cost fits in the
+  cache's remaining headroom, which both prevents eviction churn and
+  makes the memory governor's pressure levels stop prefetch naturally.
+  A page turn then lands on tiles that are already cached.
+- **Document tabs** — each open PDF owns a `Tab` (viewer + find state +
+  loader). Switching to another tab calls `Viewer::pause`: wanted-tiles
+  is emptied (workers skip whatever is still queued), GPU textures are
+  dropped, and the tile cache is trimmed to
+  `memory::BACKGROUND_TILE_BUDGET` (a few MiB that keep the last pages
+  warm for an instant return). The active tab gets the governor's full
+  budget; pressure re-trims parked tabs too.
+- **Repaint only when moving** — the app repaints continuously solely
+  while something animates (zoom easing, page-turn easing, flings, a
+  live stroke), renders (tiles in flight), loads (a tab's loader or a
+  pending search) or shows a native dialog; otherwise the screen sleeps
+  between input events. On a shared board that is the difference
+  between a warm and a cold machine at the end of a lesson.
 
 ## Input pipeline (touch/pen)
 

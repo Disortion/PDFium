@@ -334,6 +334,40 @@ impl Viewer {
         self.ink_dirty = false;
     }
 
+    /// Park this viewer as a background tab: stop scheduling work, free
+    /// the GPU textures, and trim the tile cache to a small keep-warm
+    /// budget (see `memory::BACKGROUND_TILE_BUDGET`). The document,
+    /// scroll position, zoom and ink all survive; only the render
+    /// pipeline sleeps.
+    pub fn pause(&mut self) {
+        if let Some(pool) = &self.pool {
+            pool.set_wanted_tiles(HashSet::new());
+        }
+        self.textures.clear();
+        self.inflight.clear();
+        self.cache
+            .trim_to(crate::core::memory::BACKGROUND_TILE_BUDGET);
+    }
+
+    /// Bring a parked viewer back to the front. The RGBA cache survived
+    /// the pause, so the page returns instantly; only the GPU textures
+    /// need re-uploading, one per visible tile.
+    pub fn resume(&mut self, budget_bytes: usize) {
+        self.cache.set_budget(budget_bytes);
+    }
+
+    /// Is anything still animating or rendering? The app keeps
+    /// repainting while this is true and lets the screen sleep
+    /// otherwise (see `app::needs_repaint_soon`).
+    pub fn is_animating(&self) -> bool {
+        (self.zoom_display - self.zoom).abs() >= 0.005
+            || self.scroll_target.is_some()
+            || self.velocity.abs() > 0.4
+            || self.live.is_some()
+            || self.gestures.has_pending()
+            || !self.inflight.is_empty()
+    }
+
     pub fn has_unsaved_ink(&self) -> bool {
         self.ink_dirty
     }
@@ -549,6 +583,7 @@ impl Viewer {
         self.cache.purge_scales(&[target_step, preview_step]);
         let mut preview_jobs: Vec<(f32, Job)> = Vec::new();
         let mut target_jobs: Vec<(f32, Job)> = Vec::new();
+        let mut prefetch_jobs: Vec<Job> = Vec::new();
         let mut wanted_tiles = HashSet::new();
         for page_index in self.layout.visible_range(vy0, vy1) {
             let page = &self.layout.pages[page_index];
@@ -709,17 +744,74 @@ impl Viewer {
         // Drop textures of tiles the cache has evicted.
         self.textures.retain(|k, _| self.cache.get(k).is_some());
 
+        // ---- Whole-page prefetch: make page turns instant ----
+        // Once the visible band is scheduled, render the *entire* next
+        // page (then the previous one) at the current scale in the
+        // background, so a page turn lands on pixels that are already
+        // cached instead of a white placeholder. The cache's headroom
+        // gates it: a page is prefetched only when it fits without
+        // evicting the working set, and it is skipped while a pinch is
+        // still settling (the ladder step is a moving target then).
+        if (self.zoom - self.zoom_display).abs() < 0.005 {
+            let dominant = self.current_page(canvas.height().max(1.0));
+            let forward = scroll_direction >= 0.0;
+            let mut headroom = self
+                .cache
+                .budget_bytes()
+                .saturating_sub(self.cache.bytes_used());
+            for page_index in neighbor_pages(dominant, self.layout.pages.len(), forward) {
+                if page_index == dominant {
+                    continue; // clamped at the first/last page
+                }
+                let Some(pi) = doc.pages.get(page_index) else {
+                    continue;
+                };
+                let grid = tile::PageTileGrid::new(
+                    page_index as u32,
+                    pi.width_pt,
+                    pi.height_pt,
+                    render_zoom,
+                );
+                let missing: Vec<TileKey> = grid
+                    .all_tiles()
+                    .into_iter()
+                    .filter(|k| self.cache.get(k).is_none() && !self.inflight.contains(k))
+                    .collect();
+                // Upper-bound cost: every missing tile at full size.
+                let cost = missing.len() * tile::TILE as usize * tile::TILE as usize * 4;
+                if cost > headroom {
+                    continue; // would evict the working set; try the other side
+                }
+                headroom -= cost;
+                for key in missing {
+                    wanted_tiles.insert(key);
+                    self.inflight.insert(key);
+                    prefetch_jobs.push(Job::Render {
+                        key,
+                        page_w: grid.w,
+                        page_h: grid.h,
+                        preview: false,
+                    });
+                }
+            }
+        }
+
         // Keep only current viewport work; queued jobs that have gone stale
         // are skipped by workers, leaving them free for the latest position.
         self.inflight.retain(|key| wanted_tiles.contains(key));
 
         // Render coarse previews before detailed tiles so every page appears
-        // quickly and sharpens progressively as higher-quality work completes.
+        // quickly and sharpens progressively as higher-quality work completes;
+        // whole-page prefetch is last, filling the workers' idle time.
         if let Some(pool) = &self.pool {
             pool.set_wanted_tiles(wanted_tiles);
             preview_jobs.sort_by(|a, b| a.0.total_cmp(&b.0));
             target_jobs.sort_by(|a, b| a.0.total_cmp(&b.0));
-            for (_, job) in preview_jobs.into_iter().chain(target_jobs) {
+            for (_, job) in preview_jobs
+                .into_iter()
+                .chain(target_jobs)
+                .chain(prefetch_jobs.into_iter().map(|job| (0.0, job)))
+            {
                 let key = match &job {
                     Job::Render { key, .. } => *key,
                     Job::Drain => continue,
@@ -1020,6 +1112,18 @@ fn prefetch_extents(view_height: f32, direction: f32) -> (f32, f32) {
         (view_height, view_height * 0.25)
     } else {
         (view_height * 0.5, view_height * 0.5)
+    }
+}
+
+/// The pages to prefetch whole while `dominant` is showing: the page
+/// ahead in the travel direction first, then the one behind.
+fn neighbor_pages(dominant: usize, page_count: usize, forward: bool) -> [usize; 2] {
+    let ahead = dominant.saturating_add(1).min(page_count.saturating_sub(1));
+    let behind = dominant.saturating_sub(1);
+    if forward {
+        [ahead, behind]
+    } else {
+        [behind, ahead]
     }
 }
 
@@ -1397,6 +1501,20 @@ mod tests {
         assert_eq!(prefetch_extents(100.0, 1.0), (25.0, 100.0));
         assert_eq!(prefetch_extents(100.0, -1.0), (100.0, 25.0));
         assert_eq!(prefetch_extents(100.0, 0.0), (50.0, 50.0));
+    }
+
+    #[test]
+    fn whole_page_prefetch_orders_neighbors_by_direction() {
+        // Forward travel: next page first, previous second.
+        assert_eq!(neighbor_pages(4, 10, true), [5, 3]);
+        assert_eq!(neighbor_pages(4, 10, false), [3, 5]);
+        // Idle (no direction) reads as forward: next page first.
+        assert_eq!(neighbor_pages(0, 10, true), [1, 0]);
+        // Clamped at the document edges: no wrap-around, and at the
+        // first page the only sensible neighbour is the page ahead.
+        assert_eq!(neighbor_pages(0, 10, false), [0, 1]);
+        assert_eq!(neighbor_pages(9, 10, true), [9, 8]);
+        assert_eq!(neighbor_pages(0, 1, true), [0, 0]);
     }
 
     #[test]

@@ -257,6 +257,9 @@ impl Theme {
 pub const BAR_HEIGHT: f32 = 52.0;
 /// Height of the slim top strip (title, search, theme).
 pub const TOP_STRIP_HEIGHT: f32 = 48.0;
+/// Height of the document-tab strip. It only appears once a second PDF is
+/// open — with one document the chrome stays exactly as it was.
+pub const TAB_BAR_HEIGHT: f32 = 40.0;
 /// Size of the page dial on the right ledge: compact — current number in
 /// semibold, count in muted grey, no arrows around it (the keypad and
 /// PgUp/PgDn cover both directions).

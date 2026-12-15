@@ -11,6 +11,7 @@
 //! * [`viewer`] — the PDF canvas: scroll, zoom, tile scheduling, ink.
 //! * [`toolbar`] — top strip plus the two bottom ledges (ink docks left,
 //!   navigation docks right).
+//! * [`tabs`] — the document-tab strip (shown with 2+ open PDFs).
 //! * [`osk`] — on-screen Arabic/Latin keyboard for the find field.
 //! * [`sidebar`] — thumbnails + search results panel.
 //! * [`gestures`] — StarBoard/touch handling: pan, pinch, two-finger,
@@ -28,6 +29,7 @@ pub mod lucide;
 pub mod osk;
 pub mod shapes;
 pub mod sidebar;
+pub mod tabs;
 pub mod theme;
 pub mod toolbar;
 pub mod viewer;

@@ -46,10 +46,23 @@ displays Arabic documents — including search inside them — correctly.
   dial docks bottom-right**, compact and arrow-free. Familiar to anyone
   who has used Edge's built-in reader, at a fraction of the memory.
   Icons are Lucide, drawn as vector polylines — identical on every
-  platform.
+  platform, regenerated from the official lucide-static SVGs by
+  `scripts/gen_lucide.py`.
+- **Document tabs** — open a second PDF and a tab strip grows under the
+  top bar (with one document the chrome stays exactly as it was). Every
+  tab keeps its own scroll position, zoom, ink and find results; a
+  parked tab sleeps with a small tile cache, so a handful of open PDFs
+  still starts instantly and stays light. `Ctrl+T` opens a new tab,
+  `Ctrl+W` closes one, `Ctrl+Tab` / `Ctrl+1..9` switch between them,
+  middle-click closes, and a `+` chip is pinned at the end of the row.
 - **Smooth tiled rendering** — pages render as GPU texture tiles on worker
   threads with an LRU cache, so panning and pinch-zoom (10%–600%) never
   block the UI, even on weak integrated GPUs (OpenGL/glow renderer).
+  Whole pages are prefetched in the background: while you read page N,
+  the workers already rasterize N+1 (and N−1) at the current zoom, so a
+  page turn lands on pixels that are already there — no white flash, no
+  blurry placeholder. The screen only repaints while something is
+  actually moving, so an idle document burns no CPU.
 - **Touch first** — pinch-to-zoom, two-finger pan with one-euro filtering,
   palm rejection, long-press, double-tap. Ledge targets stay finger-sized
   (44px+); the strip scales down on small screens. Tested with StarBoard
@@ -75,7 +88,8 @@ displays Arabic documents — including search inside them — correctly.
   ZIP you can run from a USB stick. All settings live in your user
   profile.
 
-Keyboard: `Ctrl+O` open · `Ctrl+Plus/−` zoom · `PgUp/PgDn` pages ·
+Keyboard: `Ctrl+O` open · `Ctrl+T` new tab · `Ctrl+W` close tab ·
+`Ctrl+Tab` next tab · `Ctrl+Plus/−` zoom · `PgUp/PgDn` pages ·
 `Ctrl+F` search · `Ctrl+G` go to page · `Esc` close search.
 No keyboard at all? The page dial opens a keypad, and find opens an
 on-screen Arabic/Latin keyboard.
@@ -132,16 +146,17 @@ cargo test
 
 ```
 src/
-  app.rs         the egui app (shared by every platform)
+  app.rs         the egui app + document tabs (shared by every platform)
   main.rs        desktop entry point
   platform_android.rs  android_main + JNI glue (Android only)
   core/      document model, tile renderer (workers + LRU), layout, pdfium loader
   search/    text extraction, BiDi/Arabic-aware matching
   text/      normalization, presentation-form folding, BiDi helpers
-  ui/        toolbar, viewer canvas, gestures, sidebar, theme, fonts
+  ui/        toolbar, tabs, viewer canvas, gestures, sidebar, theme, fonts
 android/    AndroidManifest + launcher mipmaps
 installer/   WiX (MSI) + Inno Setup definitions
 scripts/     asset/vendor fetch, icon & fixture generation, APK packaging, version checks
+             (gen_lucide.py regenerates the Lucide icon table from lucide-static)
 .github/     CI + release workflows (Windows, Linux, Android)
 ```
 
