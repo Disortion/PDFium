@@ -18,7 +18,7 @@ struct AnnotationFile {
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
-struct StoredStroke {
+pub(crate) struct StoredStroke {
     points: Vec<StoredPoint>,
     color: [u8; 4],
     width: f32,
@@ -29,6 +29,56 @@ struct StoredStroke {
     /// sidecars have none; they load as plain ink.
     #[serde(default)]
     rects: Vec<[f32; 4]>,
+}
+
+/// An ink stroke ready for the sidecar (annotation or whiteboard) file.
+pub(crate) fn to_stored(stroke: &InkStroke) -> StoredStroke {
+    StoredStroke {
+        points: stroke
+            .points
+            .iter()
+            .map(|(p, pressure)| StoredPoint {
+                x: p.x,
+                y: p.y,
+                pressure: *pressure,
+            })
+            .collect(),
+        color: stroke.color.to_array(),
+        width: stroke.width,
+        anchors: stroke.anchors.iter().map(|a| [a.x, a.y]).collect(),
+        rects: stroke
+            .rects
+            .iter()
+            .map(|r| [r.left(), r.top(), r.right(), r.bottom()])
+            .collect(),
+    }
+}
+
+/// A stored stroke back into live ink (annotation or whiteboard).
+pub(crate) fn from_stored(stroke: StoredStroke) -> InkStroke {
+    InkStroke {
+        points: stroke
+            .points
+            .into_iter()
+            .map(|p| (egui::Pos2::new(p.x, p.y), p.pressure.clamp(0.0, 1.0)))
+            .collect(),
+        // Saved with `Color32::to_array`, which is premultiplied; reading
+        // it back as unmultiplied would darken translucent strokes
+        // (highlighters) a little more on every save and reload.
+        color: egui::Color32::from_rgba_premultiplied(
+            stroke.color[0],
+            stroke.color[1],
+            stroke.color[2],
+            stroke.color[3],
+        ),
+        width: stroke.width.max(0.1),
+        anchors: stroke
+            .anchors
+            .into_iter()
+            .map(|a| egui::Pos2::new(a[0], a[1]))
+            .collect(),
+        rects: stroke.rects.iter().copied().map(stored_rect).collect(),
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -74,61 +124,14 @@ pub fn load_annotations(pdf: &std::path::Path) -> std::io::Result<Vec<InkStroke>
             format!("unsupported annotation sidecar version {}", file.version),
         ));
     }
-    Ok(file
-        .strokes
-        .into_iter()
-        .map(|stroke| InkStroke {
-            points: stroke
-                .points
-                .into_iter()
-                .map(|p| (egui::Pos2::new(p.x, p.y), p.pressure.clamp(0.0, 1.0)))
-                .collect(),
-            // Saved with `Color32::to_array`, which is premultiplied; reading
-            // it back as unmultiplied would darken translucent strokes
-            // (highlighters) a little more on every save and reload.
-            color: egui::Color32::from_rgba_premultiplied(
-                stroke.color[0],
-                stroke.color[1],
-                stroke.color[2],
-                stroke.color[3],
-            ),
-            width: stroke.width.max(0.1),
-            anchors: stroke
-                .anchors
-                .into_iter()
-                .map(|a| egui::Pos2::new(a[0], a[1]))
-                .collect(),
-            rects: stroke.rects.iter().copied().map(stored_rect).collect(),
-        })
-        .collect())
+    Ok(file.strokes.into_iter().map(from_stored).collect())
 }
 
 /// Save page-space annotations alongside their source PDF.
 pub fn save_annotations(pdf: &std::path::Path, strokes: &[InkStroke]) -> std::io::Result<()> {
     let file = AnnotationFile {
         version: 1,
-        strokes: strokes
-            .iter()
-            .map(|stroke| StoredStroke {
-                points: stroke
-                    .points
-                    .iter()
-                    .map(|(p, pressure)| StoredPoint {
-                        x: p.x,
-                        y: p.y,
-                        pressure: *pressure,
-                    })
-                    .collect(),
-                color: stroke.color.to_array(),
-                width: stroke.width,
-                anchors: stroke.anchors.iter().map(|a| [a.x, a.y]).collect(),
-                rects: stroke
-                    .rects
-                    .iter()
-                    .map(|r| [r.left(), r.top(), r.right(), r.bottom()])
-                    .collect(),
-            })
-            .collect(),
+        strokes: strokes.iter().map(to_stored).collect(),
     };
     let sidecar = annotation_path(pdf);
     let temporary = sidecar.with_extension("butterpdf.json.tmp");

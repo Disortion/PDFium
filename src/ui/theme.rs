@@ -255,7 +255,7 @@ impl Theme {
 /// Microsoft touch guidance minimum; StarBoard pens report a ~2 mm tip which
 /// maps to about the same target size).
 pub const BAR_HEIGHT: f32 = 52.0;
-/// Height of the slim top strip (title, search, theme).
+/// Height of the slim top strip (title, find, whiteboard, settings).
 pub const TOP_STRIP_HEIGHT: f32 = 48.0;
 /// Height of the document-tab strip. It only appears once a second PDF is
 /// open — with one document the chrome stays exactly as it was.
@@ -266,8 +266,20 @@ pub const TAB_BAR_HEIGHT: f32 = 40.0;
 pub const DIAL_SIZE: egui::Vec2 = egui::vec2(112.0, 44.0);
 /// Minimum hit target for any interactive control.
 pub const TOUCH_TARGET: f32 = 44.0;
+/// Hit-target size of the ledge buttons (finger / pen friendly).
+pub const LEDGE_BUTTON: f32 = 48.0;
 /// Sidebar width.
 pub const SIDEBAR_WIDTH: f32 = 264.0;
+
+/// Perceptual luminance of a colour (0-1), for glyph-on-fill and
+/// ink-on-board contrast flips. ITU-R BT.601 weights — good enough for
+/// a threshold test.
+pub fn luminance(c: Color32) -> f32 {
+    let r = c.r() as f32 / 255.0;
+    let g = c.g() as f32 / 255.0;
+    let b = c.b() as f32 / 255.0;
+    0.299 * r + 0.587 * g + 0.114 * b
+}
 
 #[cfg(test)]
 mod tests {
@@ -289,5 +301,15 @@ mod tests {
         assert_ne!(l.accent, d.accent);
         assert_ne!(Theme::new(Mode::Sepia).canvas_bg, l.canvas_bg);
         assert!(!Mode::default().is_dark());
+    }
+
+    #[test]
+    fn luminance_flips_the_way_glyphs_expect() {
+        // Dark ink -> white glyph; light ink -> black glyph (the pen
+        // button and the board hint both lean on this).
+        assert!(luminance(Color32::BLACK) < 0.55);
+        assert!(luminance(Color32::WHITE) > 0.55);
+        assert!(luminance(Color32::from_rgb(250, 204, 21)) > 0.55); // yellow
+        assert!(luminance(Color32::from_rgb(37, 99, 235)) < 0.55); // blue
     }
 }

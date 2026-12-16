@@ -17,10 +17,13 @@ use crate::search;
 use crate::ui::filedialog::FileDialog;
 use crate::ui::filepicker::FilePicker;
 use crate::ui::font as uifont;
+use crate::ui::icons::{self, Icon};
 use crate::ui::inkbar::InkBarAction;
 use crate::ui::sidebar::{SidebarEvent, SidebarState};
 use crate::ui::theme::{Mode, Theme, TOP_STRIP_HEIGHT};
 use crate::ui::toolbar::{LedgeInk, LedgeView, ToolbarAction, ToolbarCtx, ToolbarState};
+use crate::ui::viewer::RenderOpts;
+use crate::ui::whiteboard::Whiteboard;
 use crate::ui::Viewer;
 use eframe::egui;
 
@@ -99,6 +102,10 @@ struct Settings {
     /// A PDF has two keys — a content fingerprint (survives moves and
     /// renames) and its path (covers a file that was edited in place).
     reading_spots: Vec<(String, usize)>,
+    /// Render switches (placeholder previews, crisp scrolling, page
+    /// prefetch). Old settings files predate this field; they load with
+    /// every optimization on, exactly the behavior they had.
+    render: RenderOpts,
 }
 
 /// How many (key, page) entries are kept.
@@ -213,9 +220,10 @@ struct Tab {
 }
 
 impl Tab {
-    fn new(theme_mode: Mode) -> Self {
+    fn new(theme_mode: Mode, render: RenderOpts) -> Self {
         let mut viewer = Viewer::new(memory::FALLBACK_TILE_BUDGET);
         viewer.theme_mode = theme_mode;
+        viewer.render = render;
         Self {
             viewer,
             sidebar: SidebarState::default(),
@@ -251,6 +259,15 @@ pub struct App {
     theme_mode: Mode,
     search_open: bool,
     settings: Settings,
+    /// The settings page is over whatever screen is showing.
+    settings_open: bool,
+    /// The whiteboard surface (boards, ink, per-board views). It is not
+    /// a tab: it is a mode the board button (or Ctrl+B) flips to, and it
+    /// works on the empty screen too — a board that never needs a PDF.
+    board: Whiteboard,
+    board_mode: bool,
+    /// When the whiteboard last changed and is still unsaved.
+    boards_dirty_since: Option<f64>,
     status_message: String,
     picker: FilePicker,
     exit_confirmation: Option<ConfirmTarget>,
@@ -276,6 +293,9 @@ impl App {
         // No explicit theme pick (never chosen, or a pre-theme settings
         // file) means the default: Light. Users who picked a theme keep it.
         let theme_mode = settings.theme.unwrap_or_default();
+        let board = Self::data_dir()
+            .map(|d| Whiteboard::load(&d))
+            .unwrap_or_default();
         Self {
             tabs: Vec::new(),
             active: 0,
@@ -284,6 +304,10 @@ impl App {
             theme_mode,
             search_open: settings.sidebar_open,
             settings,
+            settings_open: false,
+            board,
+            board_mode: false,
+            boards_dirty_since: None,
             status_message: String::new(),
             picker: FilePicker::default(),
             dialog: None,
@@ -294,6 +318,11 @@ impl App {
             governor: Governor::new(),
             theme_dirty: true,
         }
+    }
+
+    /// The directory settings (and the whiteboard file) live in.
+    fn data_dir() -> Option<std::path::PathBuf> {
+        Settings::path().and_then(|p| p.parent().map(|d| d.to_path_buf()))
     }
 
     pub fn set_status_message(&mut self, message: String) {
@@ -315,6 +344,9 @@ impl App {
     /// `core::loader`), and `poll_open` swaps the result in as it arrives.
     /// Re-opening a file that already has a tab just activates it.
     fn open_path(&mut self, path: std::path::PathBuf) {
+        // Opening a document from anywhere (empty screen, board) shows
+        // the document: the board gives way.
+        self.board_mode = false;
         let already = self.tabs.iter().position(|t| {
             t.viewer
                 .doc
@@ -331,7 +363,7 @@ impl App {
         if let Some(cur) = self.tabs.get_mut(self.active) {
             cur.viewer.pause();
         }
-        let mut tab = Tab::new(self.theme_mode);
+        let mut tab = Tab::new(self.theme_mode, self.settings.render);
         tab.gen = self.tabs.iter().map(|t| t.gen).max().unwrap_or(0) + 1;
         tab.opening = Some(file_label(&path));
         tab.opening_path = Some(path.clone());
@@ -349,10 +381,13 @@ impl App {
     }
 
     /// Bring tab `i` to the front, parking the one that was showing.
+    /// Clicking a tab is a "show me the document" gesture — the board
+    /// gives way here too.
     fn activate_tab(&mut self, i: usize) {
         if i >= self.tabs.len() || i == self.active {
             return;
         }
+        self.board_mode = false;
         if let Some(cur) = self.tabs.get_mut(self.active) {
             cur.viewer.pause();
         }
@@ -413,6 +448,34 @@ impl App {
     fn flush_pages(&mut self) {
         if self.pages_dirty_since.take().is_some() {
             self.settings.save();
+        }
+    }
+
+    /// Save the whiteboard a moment after it changes (strokes, board
+    /// added/deleted, colour picked), like reading spots do; and right
+    /// away on exit.
+    fn track_boards(&mut self, ctx: &egui::Context, now: f64) {
+        if self.board.dirty {
+            self.boards_dirty_since = Some(now);
+            self.board.dirty = false;
+        }
+        if let Some(since) = self.boards_dirty_since {
+            if now - since >= 0.8 {
+                self.flush_boards();
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(900));
+            }
+        }
+    }
+
+    fn flush_boards(&mut self) {
+        if self.boards_dirty_since.take().is_some() {
+            if let Some(dir) = Self::data_dir() {
+                let _ = std::fs::create_dir_all(&dir);
+                if let Err(e) = self.board.save(&dir) {
+                    self.status_message = format!("Could not save the whiteboard: {e}");
+                }
+            }
         }
     }
 
@@ -650,12 +713,36 @@ impl App {
         }
     }
 
+    /// Switch the whole app to `mode` and remember it (what the theme
+    /// button used to do, one card at a time on the settings page).
+    fn apply_theme(&mut self, mode: Mode) {
+        self.theme_mode = mode;
+        self.theme = Theme::new(mode);
+        self.theme_dirty = true;
+        for tab in &mut self.tabs {
+            tab.viewer.theme_mode = mode;
+        }
+        self.settings.theme = Some(mode);
+        self.settings.dark = mode.is_dark();
+        self.settings.save();
+    }
+
+    /// Push the render switches from settings into every viewer (new
+    /// tabs inherit them at `Tab::new`).
+    fn apply_render(&mut self) {
+        for tab in &mut self.tabs {
+            tab.viewer.render = self.settings.render;
+        }
+    }
+
     /// Anything on screen still moving or loading? Used to decide whether
     /// to keep repainting or let the screen sleep (a board at rest should
     /// burn no CPU on 60fps repaints of a static page).
     fn needs_repaint_soon(&self) -> bool {
-        self.tab()
-            .is_some_and(|t| t.viewer.is_animating() || t.find_debounce > 0.0)
+        (self.board_mode && self.board.is_animating())
+            || self
+                .tab()
+                .is_some_and(|t| t.viewer.is_animating() || t.find_debounce > 0.0)
             || self
                 .tabs
                 .iter()
@@ -677,12 +764,14 @@ impl App {
         self.poll_search(dt);
         let now = ctx.input(|i| i.time);
         self.track_page(&ctx, now);
+        self.track_boards(&ctx, now);
         let total_cache: usize = self.tabs.iter().map(|t| t.viewer.cache.bytes_used()).sum();
         if let Some(reading) = self.governor.poll(now, total_cache) {
             self.apply_memory(reading);
         }
         if ctx.input(|i| i.viewport().close_requested()) {
             self.flush_pages();
+            self.flush_boards();
         }
         if ctx.input(|i| i.viewport().close_requested()) && !self.allow_exit {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -705,20 +794,24 @@ impl App {
         let mut floating: Vec<egui::Rect> = Vec::new();
         {
             let mut pending: Vec<ToolbarAction> = Vec::new();
-            let title = match self.tabs.get(self.active) {
-                Some(t) if t.opening.is_some() => {
-                    format!(
-                        "Opening {}\u{2026}",
-                        t.opening.as_deref().unwrap_or_default()
-                    )
+            let title = if self.board_mode {
+                format!("Whiteboard {}", self.board.board_label())
+            } else {
+                match self.tabs.get(self.active) {
+                    Some(t) if t.opening.is_some() => {
+                        format!(
+                            "Opening {}\u{2026}",
+                            t.opening.as_deref().unwrap_or_default()
+                        )
+                    }
+                    Some(t) => t
+                        .viewer
+                        .doc
+                        .as_ref()
+                        .map(|d| d.display_name())
+                        .unwrap_or_else(|| "ButterPDF".to_owned()),
+                    None => "ButterPDF".to_owned(),
                 }
-                Some(t) => t
-                    .viewer
-                    .doc
-                    .as_ref()
-                    .map(|d| d.display_name())
-                    .unwrap_or_else(|| "ButterPDF".to_owned()),
-                None => "ButterPDF".to_owned(),
             };
             {
                 let mut on_action = |a: ToolbarAction| pending.push(a);
@@ -733,12 +826,30 @@ impl App {
                                 &title,
                                 crate::ui::toolbar::TopState {
                                     search_open: self.search_open,
-                                    mode: self.theme_mode,
-                                    can_undo: self.viewer().is_some_and(|v| v.can_undo()),
-                                    can_redo: self.viewer().is_some_and(|v| v.can_redo()),
+                                    board_on: self.board_mode,
+                                    // Undo/redo act on whichever ink is on
+                                    // screen — the board's or the document's.
+                                    can_undo: if self.board_mode {
+                                        self.board.can_undo()
+                                    } else {
+                                        self.viewer().is_some_and(|v| v.can_undo())
+                                    },
+                                    can_redo: if self.board_mode {
+                                        self.board.can_redo()
+                                    } else {
+                                        self.viewer().is_some_and(|v| v.can_redo())
+                                    },
+                                    // The zoom cluster drives the board while
+                                    // it is on screen.
+                                    can_zoom: self.board_mode
+                                        || self.viewer().is_some_and(|v| v.doc.is_some()),
                                 },
-                                self.viewer().map(|v| v.zoom).unwrap_or(1.0),
-                                self.viewer().is_some_and(|v| v.doc.is_some()),
+                                if self.board_mode {
+                                    self.board.zoom()
+                                } else {
+                                    self.viewer().map(|v| v.zoom).unwrap_or(1.0)
+                                },
+                                self.viewer().is_some_and(|v| v.doc.is_some()) && !self.board_mode,
                                 ToolbarCtx {
                                     on_action: &mut on_action,
                                 },
@@ -789,7 +900,7 @@ impl App {
                 self.apply_action(a);
             }
 
-            if self.search_open {
+            if self.search_open && !self.board_mode {
                 let mut sidebar_event = None;
                 egui::Panel::left("sidebar")
                     .exact_size(280.0)
@@ -855,6 +966,11 @@ impl App {
                 .show(ui, |ui| {
                     if self.picker.is_open() {
                         picked = self.picker.ui(ui, &self.theme);
+                    } else if self.board_mode {
+                        // The whiteboard: an infinite writing surface with
+                        // no PDF behind it (its own ledges dock over it).
+                        self.board.ui(ui, &self.theme);
+                        floating = self.board.show_ledge(&ctx, ui.max_rect(), &self.theme);
                     } else if self
                         .tabs
                         .get(self.active)
@@ -931,6 +1047,7 @@ impl App {
             // have no keyboard egui could summon). Floats above the ledges.
             let mut osk_event = None;
             if self.search_open
+                && !self.board_mode
                 && self
                     .tabs
                     .get(self.active)
@@ -981,7 +1098,17 @@ impl App {
                                             .size(15.0)
                                             .color(self.theme.bar_text),
                                     );
-                                    if ui.button("Dismiss").clicked() {
+                                    if icons::button(
+                                        ui,
+                                        Icon::Close,
+                                        self.theme.bar_text,
+                                        egui::Color32::TRANSPARENT,
+                                        32.0,
+                                        true,
+                                    )
+                                    .on_hover_text("Dismiss")
+                                    .clicked()
+                                    {
                                         dismissed = true;
                                     }
                                 });
@@ -990,6 +1117,24 @@ impl App {
                 floating.push(banner.response.rect);
                 if dismissed {
                     self.status_message.clear();
+                }
+            }
+
+            // The settings page floats over whatever screen is showing.
+            if self.settings_open {
+                let render_before = self.settings.render;
+                if let Some(mode) = crate::ui::settings::show(
+                    &ctx,
+                    &self.theme,
+                    self.theme_mode,
+                    &mut self.settings.render,
+                    &mut self.settings_open,
+                ) {
+                    self.apply_theme(mode);
+                }
+                if self.settings.render != render_before {
+                    self.apply_render();
+                    self.settings.save();
                 }
             }
 
@@ -1040,13 +1185,34 @@ impl App {
                                 ui.colored_label(egui::Color32::RED, &self.exit_error);
                             }
                             ui.horizontal(|ui| {
-                                if ui.button(save_label).clicked() {
+                                if icons::text_button(ui, Icon::Save, save_label, &self.theme, true)
+                                    .on_hover_text("Save your drawings")
+                                    .clicked()
+                                {
                                     exit_action = Some(Some(true));
                                 }
-                                if ui.button("Don't save").clicked() {
+                                if icons::text_button(
+                                    ui,
+                                    Icon::Close,
+                                    "Don't save",
+                                    &self.theme,
+                                    false,
+                                )
+                                .on_hover_text("Close without saving")
+                                .clicked()
+                                {
                                     exit_action = Some(Some(false));
                                 }
-                                if ui.button("Keep editing").clicked() {
+                                if icons::text_button(
+                                    ui,
+                                    Icon::Pen,
+                                    "Keep editing",
+                                    &self.theme,
+                                    false,
+                                )
+                                .on_hover_text("Back to the document")
+                                .clicked()
+                                {
                                     exit_action = Some(None);
                                 }
                             });
@@ -1104,13 +1270,20 @@ impl App {
             tab.viewer.floating_rects = floating;
         }
         let ctrl = ctx.input(|i| i.modifiers.ctrl);
-        if ctrl && ctx.input(|i| i.key_pressed(egui::Key::F)) {
+        if ctrl && ctx.input(|i| i.key_pressed(egui::Key::F)) && !self.board_mode {
             // Same path as the toolbar's find button, so the on-screen
             // keyboard can never outlive the find panel it edits.
             self.apply_action(ToolbarAction::SearchToggle(!self.search_open));
         }
         if ctrl && ctx.input(|i| i.key_pressed(egui::Key::O)) {
             self.open_file_dialog();
+        }
+        if ctrl && ctx.input(|i| i.key_pressed(egui::Key::B)) {
+            // The whiteboard: a writing surface with no PDF behind it.
+            self.apply_action(ToolbarAction::BoardToggle);
+        }
+        if ctrl && ctx.input(|i| i.key_pressed(egui::Key::Comma)) {
+            self.apply_action(ToolbarAction::Settings);
         }
         if ctrl && ctx.input(|i| i.key_pressed(egui::Key::T)) {
             // New tab: the tab bar's + chip, from the keyboard.
@@ -1119,10 +1292,14 @@ impl App {
         if ctrl && ctx.input(|i| i.key_pressed(egui::Key::W)) {
             self.close_tab(self.active);
         }
-        if ctrl && ctx.input(|i| i.key_pressed(egui::Key::P)) {
+        if ctrl && ctx.input(|i| i.key_pressed(egui::Key::P)) && !self.board_mode {
             print_current(self);
         }
-        if ctrl && ctx.input(|i| i.key_pressed(egui::Key::G)) && self.viewer().is_some() {
+        if ctrl
+            && ctx.input(|i| i.key_pressed(egui::Key::G))
+            && !self.board_mode
+            && self.viewer().is_some()
+        {
             self.toolbar.open_keypad();
         }
         // Ctrl+Tab / Ctrl+Shift+Tab cycle tabs; Ctrl+1..9 jump to one.
@@ -1158,7 +1335,7 @@ impl App {
         }
         // Zoom shortcuts back the toolbar tooltips: both the Equals row
         // (with or without Shift, i.e. "+" too) and Minus.
-        if self.viewer().is_some_and(|v| v.doc.is_some()) {
+        if self.board_mode || self.viewer().is_some_and(|v| v.doc.is_some()) {
             let zoom_in_key =
                 ctx.input(|i| i.key_pressed(egui::Key::Equals) || i.key_pressed(egui::Key::Plus));
             if ctrl && zoom_in_key {
@@ -1168,7 +1345,7 @@ impl App {
                 self.apply_action(ToolbarAction::ZoomOut);
             }
         }
-        if ctrl && self.viewer().is_some_and(|v| v.doc.is_some()) {
+        if ctrl && (self.board_mode || self.viewer().is_some_and(|v| v.doc.is_some())) {
             let shift = ctx.input(|i| i.modifiers.shift);
             let key_z = ctx.input(|i| i.key_pressed(egui::Key::Z));
             let key_y = ctx.input(|i| i.key_pressed(egui::Key::Y));
@@ -1179,21 +1356,30 @@ impl App {
             }
         }
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            // Esc peels one layer at a time: keyboard first, then find.
-            let osk_open = self
-                .tabs
-                .get(self.active)
-                .is_some_and(|t| t.sidebar.osk.open);
-            if osk_open {
-                if let Some(t) = self.tabs.get_mut(self.active) {
-                    t.sidebar.osk.open = false;
+            // Esc peels one layer at a time: settings first, then the
+            // keyboard, then find.
+            if self.settings_open {
+                self.settings_open = false;
+            } else {
+                let osk_open = self
+                    .tabs
+                    .get(self.active)
+                    .is_some_and(|t| t.sidebar.osk.open);
+                if osk_open {
+                    if let Some(t) = self.tabs.get_mut(self.active) {
+                        t.sidebar.osk.open = false;
+                    }
+                } else if self.search_open {
+                    self.search_open = false;
                 }
-            } else if self.search_open {
-                self.search_open = false;
             }
         }
         if ctx.input(|i| i.key_pressed(egui::Key::PageUp)) {
-            if let Some(v) = self.tabs.get_mut(self.active) {
+            if self.board_mode {
+                // On the board, the page keys travel between boards —
+                // same direction as the arrows.
+                self.board.prev_board();
+            } else if let Some(v) = self.tabs.get_mut(self.active) {
                 let p = v.viewer.current_page(600.0);
                 if p > 0 {
                     v.viewer.scroll_to_page(p - 1, 600.0);
@@ -1201,7 +1387,9 @@ impl App {
             }
         }
         if ctx.input(|i| i.key_pressed(egui::Key::PageDown)) {
-            if let Some(t) = self.tabs.get_mut(self.active) {
+            if self.board_mode {
+                self.board.next_board();
+            } else if let Some(t) = self.tabs.get_mut(self.active) {
                 let p = t.viewer.current_page(600.0);
                 if p + 1 < t.viewer.page_count() {
                     t.viewer.scroll_to_page(p + 1, 600.0);
@@ -1282,16 +1470,16 @@ impl App {
                 self.settings.sidebar_open = v;
                 self.settings.save();
             }
-            ToolbarAction::ThemeNext => {
-                self.theme_mode = self.theme_mode.next();
-                self.theme = Theme::new(self.theme_mode);
-                self.theme_dirty = true;
-                for tab in &mut self.tabs {
-                    tab.viewer.theme_mode = self.theme_mode;
+            ToolbarAction::Settings => {
+                self.settings_open = true;
+            }
+            ToolbarAction::BoardToggle => {
+                // Leaving the board commits nothing (it saves on its own
+                // debounce) but the pen palette folds away with it.
+                self.board_mode = !self.board_mode;
+                if !self.board_mode {
+                    self.board.style.done();
                 }
-                self.settings.theme = Some(self.theme_mode);
-                self.settings.dark = self.theme_mode.is_dark();
-                self.settings.save();
             }
             ToolbarAction::PageEnter(n) => {
                 if let Some(t) = self.tabs.get_mut(self.active) {
@@ -1315,15 +1503,26 @@ impl App {
                 }
             }
             ToolbarAction::ZoomIn => {
-                if let Some(t) = self.tabs.get_mut(self.active) {
+                if self.board_mode {
+                    self.board.zoom_by(1.25);
+                } else if let Some(t) = self.tabs.get_mut(self.active) {
                     let z = t.viewer.zoom * 1.25;
                     t.viewer.set_zoom(z);
                 }
             }
             ToolbarAction::ZoomOut => {
-                if let Some(t) = self.tabs.get_mut(self.active) {
+                if self.board_mode {
+                    self.board.zoom_by(1.0 / 1.25);
+                } else if let Some(t) = self.tabs.get_mut(self.active) {
                     let z = t.viewer.zoom / 1.25;
                     t.viewer.set_zoom(z);
+                }
+            }
+            ToolbarAction::ActualSize => {
+                if self.board_mode {
+                    self.board.set_zoom(1.0);
+                } else if let Some(t) = self.tabs.get_mut(self.active) {
+                    t.viewer.actual_size();
                 }
             }
             ToolbarAction::FitWidth => {
@@ -1336,33 +1535,38 @@ impl App {
                     t.viewer.fit_page();
                 }
             }
-            ToolbarAction::ActualSize => {
-                if let Some(t) = self.tabs.get_mut(self.active) {
-                    t.viewer.actual_size();
-                }
-            }
             ToolbarAction::InkClear => {
-                if let Some(t) = self.tabs.get_mut(self.active) {
+                if self.board_mode {
+                    self.board.clear_ink();
+                } else if let Some(t) = self.tabs.get_mut(self.active) {
                     t.viewer.clear_ink();
                 }
             }
             ToolbarAction::Undo => {
-                if let Some(t) = self.tabs.get_mut(self.active) {
+                if self.board_mode {
+                    self.board.undo_ink();
+                } else if let Some(t) = self.tabs.get_mut(self.active) {
                     t.viewer.undo_ink();
                 }
             }
             ToolbarAction::Redo => {
-                if let Some(t) = self.tabs.get_mut(self.active) {
+                if self.board_mode {
+                    self.board.redo_ink();
+                } else if let Some(t) = self.tabs.get_mut(self.active) {
                     t.viewer.redo_ink();
                 }
             }
             ToolbarAction::PenButton => {
-                if let Some(t) = self.tabs.get_mut(self.active) {
+                if self.board_mode {
+                    self.board.style.pen_button();
+                } else if let Some(t) = self.tabs.get_mut(self.active) {
                     t.viewer.style.pen_button();
                 }
             }
             ToolbarAction::InkDone => {
-                if let Some(t) = self.tabs.get_mut(self.active) {
+                if self.board_mode {
+                    self.board.style.done();
+                } else if let Some(t) = self.tabs.get_mut(self.active) {
                     t.viewer.style.done();
                 }
             }
@@ -1464,15 +1668,11 @@ fn empty_state(
                 }
                 ui.add_space(20.0);
             }
-            let open = egui::Button::new(
-                egui::RichText::new("Open PDF")
-                    .size(18.0)
-                    .color(theme.on_accent),
-            )
-            .fill(theme.accent)
-            .corner_radius(14)
-            .min_size(egui::vec2(240.0, 60.0));
-            if ui.add(open).clicked() {
+            let open = icons::text_button(ui, Icon::Open, "Open PDF", theme, true);
+            if open
+                .on_hover_text("Pick a PDF from this device (Ctrl+O)")
+                .clicked()
+            {
                 action = Some(EmptyAction::Open);
             }
         });

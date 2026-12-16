@@ -1,9 +1,13 @@
-//! Pen tools and styles for the ink layer.
+//! Pen tools and styles for the ink layer, plus the edit history and hit
+//! testing the PDF viewer and the whiteboard share.
 //!
-//! Strokes are stored in *document* space (page points, scroll/zoom
-//! independent), so they stay glued to the page while you pan and zoom.
+//! Strokes are stored in a *content* space (page points on the viewer,
+//! board points on the whiteboard — scroll/zoom independent), so they
+//! stay glued to their surface while you pan and zoom.
 
-use egui::Color32;
+use egui::{Color32, Pos2, Rect, Vec2};
+
+use super::gestures::InkStroke;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
@@ -207,6 +211,126 @@ impl InkStyle {
             self.color
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Shared ink machinery (PDF viewer + whiteboard)
+// ---------------------------------------------------------------------------
+
+/// How many ink edits undo can walk back through.
+pub const UNDO_LIMIT: usize = 200;
+
+/// One reversible change to the ink. Applying an edit returns the edit
+/// that reverses it, so undo and redo are the same operation run on two
+/// stacks, and no stroke is ever copied to keep history.
+#[derive(Debug)]
+pub enum InkEdit {
+    /// Put a stroke back on top.
+    Add(InkStroke),
+    /// Take the top stroke off.
+    RemoveLast,
+    /// Put strokes back at their old positions (ascending).
+    Insert(Vec<(usize, InkStroke)>),
+    /// Take the strokes at these positions off (ascending).
+    Remove(Vec<usize>),
+}
+
+impl InkEdit {
+    pub fn apply(self, ink: &mut Vec<InkStroke>) -> Option<InkEdit> {
+        match self {
+            InkEdit::Add(stroke) => {
+                ink.push(stroke);
+                Some(InkEdit::RemoveLast)
+            }
+            InkEdit::RemoveLast => ink.pop().map(InkEdit::Add),
+            InkEdit::Insert(items) => {
+                let at: Vec<usize> = items.iter().map(|(i, _)| *i).collect();
+                for (i, stroke) in items {
+                    ink.insert(i.min(ink.len()), stroke);
+                }
+                Some(InkEdit::Remove(at))
+            }
+            InkEdit::Remove(at) => {
+                let mut taken = Vec::with_capacity(at.len());
+                for &i in at.iter().rev() {
+                    if i < ink.len() {
+                        taken.push((i, ink.remove(i)));
+                    }
+                }
+                taken.reverse();
+                Some(InkEdit::Insert(taken))
+            }
+        }
+    }
+}
+
+/// Where a stroke removed after `removed` (ascending, positions in the
+/// original list) sat in the original list, given its position `current`
+/// in the list as it is now.
+pub fn original_index(removed: &[(usize, InkStroke)], current: usize) -> usize {
+    let mut index = current;
+    for (orig, _) in removed {
+        if *orig <= index {
+            index += 1;
+        }
+    }
+    index
+}
+
+/// Draw one stroke as a single polyline (no per-segment overlap, so the
+/// translucent highlighter stays an even colour).
+pub fn paint_stroke(painter: &egui::Painter, pts: &[Pos2], color: Color32, width: f32) {
+    let width = width.max(1.0);
+    match pts {
+        [] => {}
+        [p] => {
+            painter.circle_filled(*p, width / 2.0, color);
+        }
+        _ => {
+            painter.add(egui::Shape::line(
+                pts.to_vec(),
+                egui::Stroke::new(width, color),
+            ));
+            if color.a() == 255 {
+                // Round caps.
+                painter.circle_filled(pts[0], width / 2.0, color);
+                painter.circle_filled(pts[pts.len() - 1], width / 2.0, color);
+            }
+        }
+    }
+}
+
+/// Does an eraser disc (centre `c`, radius `r`, content space) touch `s`?
+pub fn stroke_hit(s: &InkStroke, c: Pos2, r: f32) -> bool {
+    // Snap bars: the disc touches the bar it lands in.
+    if !s.rects.is_empty() {
+        return s.rects.iter().any(|b| dist_point_to_rect(c, *b) <= r);
+    }
+    let reach = r + s.width * 0.5;
+    match s.points.as_slice() {
+        [] => false,
+        [(p, _)] => p.distance(c) <= reach,
+        pts => pts
+            .windows(2)
+            .any(|w| dist_to_segment(c, w[0].0, w[1].0) <= reach),
+    }
+}
+
+fn dist_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
+    let ab = b - a;
+    let len2 = ab.length_sq();
+    if len2 <= f32::EPSILON {
+        return p.distance(a);
+    }
+    let t = ((p - a).dot(ab) / len2).clamp(0.0, 1.0);
+    p.distance(a + ab * t)
+}
+
+/// Distance from a point to the edge of a rect (0 inside).
+pub fn dist_point_to_rect(p: Pos2, r: Rect) -> f32 {
+    let dx = (r.left() - p.x).max(p.x - r.right()).max(0.0);
+    let dy = (r.top() - p.y).max(p.y - r.bottom()).max(0.0);
+    Vec2::new(dx, dy).length()
 }
 
 #[cfg(test)]

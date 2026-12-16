@@ -31,8 +31,11 @@ ICONS: list[tuple[str, str]] = [
     ("Open", "folder-open"),
     ("Search", "search"),
     ("Close", "x"),
-    ("Theme", "sun"),
+    ("Settings", "settings"),
     ("Print", "printer"),
+    # The whiteboard surface.
+    ("Board", "presentation"),
+    ("Palette", "palette"),
     # View.
     ("ZoomIn", "zoom-in"),
     ("ZoomOut", "zoom-out"),
@@ -60,6 +63,7 @@ ICONS: list[tuple[str, str]] = [
     ("Redo", "redo-2"),
     ("Clear", "trash-2"),
     ("Done", "check"),
+    ("Save", "save"),
     # Page.
     ("Prev", "chevron-left"),
     ("Next", "chevron-right"),
@@ -68,6 +72,7 @@ ICONS: list[tuple[str, str]] = [
     ("Folder", "folder"),
     ("File", "file-text"),
     ("Plus", "plus"),
+    ("Shield", "shield-check"),
     # On-screen keyboard.
     ("Keyboard", "keyboard"),
     ("Backspace", "delete"),

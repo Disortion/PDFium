@@ -261,6 +261,33 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
+name = "butterpdf"
+version = "6.2.0"
+dependencies = [
+ "android-activity",
+ "android_logger",
+ "directories",
+ "eframe",
+ "egui",
+ "env_logger",
+ "flume",
+ "image",
+ "jni",
+ "log",
+ "mupdf",
+ "parking_lot 0.13.0",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "ttf-parser",
+ "unicode-bidi",
+ "unicode-normalization",
+ "windows",
+ "winresource",
+]
+
+[[package]]
 name = "bytemuck"
 version = "1.25.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2080,33 +2107,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "866282e66a5609f51217181eecb81cf4f2bf78c79d41b662f9cf711e0fcb60ff"
 dependencies = [
  "rustc_version",
-]
-
-[[package]]
-name = "butterpdf"
-version = "6.2.0"
-dependencies = [
- "android-activity",
- "android_logger",
- "directories",
- "eframe",
- "egui",
- "env_logger",
- "flume",
- "image",
- "jni",
- "log",
- "mupdf",
- "parking_lot 0.13.0",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "ttf-parser",
- "unicode-bidi",
- "unicode-normalization",
- "windows",
- "winresource",
 ]
 
 [[package]]

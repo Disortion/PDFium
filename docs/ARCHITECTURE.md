@@ -19,6 +19,12 @@ on rendering.
 │   ├── ui::tabs ──── document-tab strip (2+ open PDFs)       │
 │   ├── ui::viewer  ── scrollable canvas, tile painter,      │
 │   │                 ink overlay, search highlights         │
+│   ├── ui::whiteboard ─ the board surfaces: infinite      │
+│   │                 planes, lettered boards, per-board     │
+│   │                 colour/view/undo; saved to            │
+│   │                 whiteboards.json (app data dir)       │
+│   ├── ui::settings ─ settings page: theme cards + the      │
+│   │                 render switches (RenderOpts)           │
 │   ├── ui::sidebar ─ search results (RTL-aware list)        │
 │   ├── ui::gestures── multi-touch/pen state machine         │
 │   └── ui::theme   ─ four saved color palettes              │

@@ -26,7 +26,9 @@ use crate::core::render::{render_tile, RenderPool, Source};
 use crate::core::tile::{self, Done, Job, RenderedTile, TileCache, TileKey};
 use crate::search::SearchHit;
 use crate::ui::gestures::{Gesture, GestureEngine, InkStroke};
-use crate::ui::ink::{InkStyle, Tool};
+use crate::ui::ink::{
+    original_index, paint_stroke, stroke_hit, InkEdit, InkStyle, Tool, UNDO_LIMIT,
+};
 use crate::ui::shapes::{shape_anchors, shape_outline};
 use crate::ui::theme::Theme;
 
@@ -60,9 +62,6 @@ type RowFetchResult = (usize, Vec<(f32, f32, f32, f32)>);
 
 /// How close (screen px) a shape point must be to an anchor dot to snap.
 const SNAP_RADIUS: f32 = 20.0;
-
-/// How many ink edits undo can walk back through.
-const UNDO_LIMIT: usize = 200;
 
 /// In-frame tile renders while the zoom is settled (scrolling): at most
 /// this many tiles per frame…
@@ -189,61 +188,36 @@ fn text_rows_from_char_boxes(
 /// a tap needs to land within this distance of the row.
 const ROW_TOLERANCE: f32 = 2.0;
 
-/// One reversible change to the ink. Applying an edit returns the edit
-/// that reverses it, so undo and redo are the same operation run on two
-/// stacks, and no stroke is ever copied to keep history.
-#[derive(Debug)]
-enum InkEdit {
-    /// Put a stroke back on top.
-    Add(InkStroke),
-    /// Take the top stroke off.
-    RemoveLast,
-    /// Put strokes back at their old positions (ascending).
-    Insert(Vec<(usize, InkStroke)>),
-    /// Take the strokes at these positions off (ascending).
-    Remove(Vec<usize>),
+/// Render/optimization switches. All default on; the settings page flips
+/// them. They are plain fields (not a strategy enum) because each gates an
+/// independent, always-correct path: the viewer never *needs* a
+/// placeholder or a prefetch — it only gets slower to first crisp paint
+/// without them.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct RenderOpts {
+    /// Paint upscaled coarse cached tiles while the crisp ones render.
+    /// Off = the paper waits blank until the real tile lands — never a
+    /// low-detail blur, whatever the cost in waiting.
+    pub placeholders: bool,
+    /// Render missing visible tiles in-frame while the zoom is settled
+    /// (the crisp-scrolling pass). Off = every tile comes from the async
+    /// worker pool, placeholders (if on) bridging the gap.
+    pub crisp_scrolling: bool,
+    /// Render whole neighbouring pages (and the coarse preview band
+    /// around the viewport) in the background so page turns land on
+    /// pixels that are already there.
+    pub prefetch: bool,
 }
 
-impl InkEdit {
-    fn apply(self, ink: &mut Vec<InkStroke>) -> Option<InkEdit> {
-        match self {
-            InkEdit::Add(stroke) => {
-                ink.push(stroke);
-                Some(InkEdit::RemoveLast)
-            }
-            InkEdit::RemoveLast => ink.pop().map(InkEdit::Add),
-            InkEdit::Insert(items) => {
-                let at: Vec<usize> = items.iter().map(|(i, _)| *i).collect();
-                for (i, stroke) in items {
-                    ink.insert(i.min(ink.len()), stroke);
-                }
-                Some(InkEdit::Remove(at))
-            }
-            InkEdit::Remove(at) => {
-                let mut taken = Vec::with_capacity(at.len());
-                for &i in at.iter().rev() {
-                    if i < ink.len() {
-                        taken.push((i, ink.remove(i)));
-                    }
-                }
-                taken.reverse();
-                Some(InkEdit::Insert(taken))
-            }
+impl Default for RenderOpts {
+    fn default() -> Self {
+        Self {
+            placeholders: true,
+            crisp_scrolling: true,
+            prefetch: true,
         }
     }
-}
-
-/// Where a stroke removed after `removed` (ascending, positions in the
-/// original list) sat in the original list, given its position `current`
-/// in the list as it is now.
-fn original_index(removed: &[(usize, InkStroke)], current: usize) -> usize {
-    let mut index = current;
-    for (orig, _) in removed {
-        if *orig <= index {
-            index += 1;
-        }
-    }
-    index
 }
 
 /// Zoom shown in the toolbar.
@@ -317,6 +291,8 @@ pub struct Viewer {
     pub active_hit: Option<SearchHit>,
     pub hit_boxes: Vec<(f32, f32, f32, f32)>,
     pub gestures: GestureEngine,
+    /// Render/optimization switches (from the settings page).
+    pub render: RenderOpts,
     /// Tiles scheduled this frame (dedup across frames).
     inflight: HashSet<TileKey>,
     /// Smooth-scroll target (doc y); eased toward each frame.
@@ -370,6 +346,7 @@ impl Viewer {
             active_hit: None,
             hit_boxes: Vec::new(),
             gestures: GestureEngine::new(Default::default()),
+            render: RenderOpts::default(),
             inflight: HashSet::new(),
             scroll_target: None,
             floating_rects: Vec::new(),
@@ -853,7 +830,10 @@ impl Viewer {
         // cover takes the async pool + fallback path exactly as before.
         let zoom_settled = (self.zoom - self.zoom_display).abs() < 0.005;
         let mut sync = SyncPass::new(
-            zoom_settled && self.pool.is_some() && self.sync_overruns < SYNC_OVERRUN_LIMIT,
+            zoom_settled
+                && self.render.crisp_scrolling
+                && self.pool.is_some()
+                && self.sync_overruns < SYNC_OVERRUN_LIMIT,
         );
         for page_index in self.layout.visible_range(vy0, vy1) {
             let page = &self.layout.pages[page_index];
@@ -946,29 +926,36 @@ impl Viewer {
                         // cover this tile (budget spent, fast fling, or a
                         // device where it is parked): cached coarser tiles
                         // that cover this area, each drawn at its own
-                        // (different) rect.
-                        for step in (0..key.scale_step).rev() {
-                            let g0 = tile::PageTileGrid::new(
-                                page.index as u32,
-                                pi.width_pt,
-                                pi.height_pt,
-                                tile::ladder_scale(step),
-                            );
-                            let mut found = false;
-                            for fk in lower_scale_tiles(&key, &grid, &g0) {
-                                if let Some(ft) = self.cache.get(&fk) {
-                                    let fr =
-                                        tile_screen_rect(&g0, &fk, rect.min, self.zoom_display);
-                                    let id = tile_texture(&mut self.textures, &ctx, &ft);
-                                    paint_tile(ui, id, fr);
-                                    found = true;
+                        // (different) rect. With placeholders switched
+                        // off in settings, the paper simply waits blank:
+                        // no upscaled low-detail preview, ever.
+                        if self.render.placeholders {
+                            for step in (0..key.scale_step).rev() {
+                                let g0 = tile::PageTileGrid::new(
+                                    page.index as u32,
+                                    pi.width_pt,
+                                    pi.height_pt,
+                                    tile::ladder_scale(step),
+                                );
+                                let mut found = false;
+                                for fk in lower_scale_tiles(&key, &grid, &g0) {
+                                    if let Some(ft) = self.cache.get(&fk) {
+                                        let fr =
+                                            tile_screen_rect(&g0, &fk, rect.min, self.zoom_display);
+                                        let id = tile_texture(&mut self.textures, &ctx, &ft);
+                                        paint_tile(ui, id, fr);
+                                        found = true;
+                                    }
+                                }
+                                if found {
+                                    break;
                                 }
                             }
-                            if found {
-                                break;
-                            }
                         }
-                        let preview_ready = preview_step == target_step
+                        // Same reasoning as the preview band below: no
+                        // placeholders, nothing to wait for.
+                        let preview_ready = !self.render.placeholders
+                            || preview_step == target_step
                             || lower_scale_tiles(&key, &grid, &preview_grid)
                                 .iter()
                                 .all(|preview_key| self.cache.get(preview_key).is_some());
@@ -988,7 +975,11 @@ impl Viewer {
                 }
             }
             let mut preview_keys = Vec::new();
-            if target_missing && preview_step < target_step {
+            // The visible-band coarse ladder exists to feed the upscaled
+            // placeholders; with placeholders switched off it has nothing
+            // to show, so the crisp tiles submit at once instead of
+            // waiting for a preview nobody will paint.
+            if target_missing && preview_step < target_step && self.render.placeholders {
                 preview_keys.extend(visible_tile_keys(
                     &preview_grid,
                     pi.rotation,
@@ -997,7 +988,10 @@ impl Viewer {
                     self.zoom_display,
                 ));
             }
-            if prefetch_before_page && (pi.rotation == 0 || pi.rotation == 180) {
+            if prefetch_before_page
+                && self.render.prefetch
+                && (pi.rotation == 0 || pi.rotation == 180)
+            {
                 preview_keys.extend(visible_tile_keys(
                     &preview_grid,
                     pi.rotation,
@@ -1006,7 +1000,10 @@ impl Viewer {
                     self.zoom_display,
                 ));
             }
-            if prefetch_after_page && (pi.rotation == 0 || pi.rotation == 180) {
+            if prefetch_after_page
+                && self.render.prefetch
+                && (pi.rotation == 0 || pi.rotation == 180)
+            {
                 preview_keys.extend(visible_tile_keys(
                     &preview_grid,
                     pi.rotation,
@@ -1069,7 +1066,8 @@ impl Viewer {
         // gates it: a page is prefetched only when it fits without
         // evicting the working set, and it is skipped while a pinch is
         // still settling (the ladder step is a moving target then).
-        if (self.zoom - self.zoom_display).abs() < 0.005 {
+        // Settings can switch the whole thing off.
+        if (self.zoom - self.zoom_display).abs() < 0.005 && self.render.prefetch {
             let dominant = self.current_page(canvas.height().max(1.0));
             let forward = scroll_direction >= 0.0;
             let mut headroom = self
@@ -1684,31 +1682,9 @@ fn paint_tile(ui: &mut egui::Ui, id: egui::TextureId, screen_rect: Rect) {
     );
 }
 
-/// Draw one stroke as a single polyline (no per-segment overlap, so the
-/// translucent highlighter stays an even colour).
-fn paint_stroke(painter: &egui::Painter, pts: &[Pos2], color: Color32, width: f32) {
-    let width = width.max(1.0);
-    match pts {
-        [] => {}
-        [p] => {
-            painter.circle_filled(*p, width / 2.0, color);
-        }
-        _ => {
-            painter.add(egui::Shape::line(
-                pts.to_vec(),
-                egui::Stroke::new(width, color),
-            ));
-            if color.a() == 255 {
-                // Round caps.
-                painter.circle_filled(pts[0], width / 2.0, color);
-                painter.circle_filled(pts[pts.len() - 1], width / 2.0, color);
-            }
-        }
-    }
-}
-
-/// Presses outside the canvas (toolbars, panels) are not ours.
-fn event_in_canvas(ev: &egui::Event, canvas: Rect) -> bool {
+/// Presses outside the canvas (toolbars, panels) are not ours. Shared
+/// with the whiteboard surface, which plays by the same rules.
+pub(crate) fn event_in_canvas(ev: &egui::Event, canvas: Rect) -> bool {
     match ev {
         egui::Event::Touch {
             phase: egui::TouchPhase::Start,
@@ -1741,8 +1717,9 @@ fn event_start_pos(ev: &egui::Event) -> Option<Pos2> {
 
 /// True when a press lands inside one of the floating chrome rects
 /// (ink palette, ledges, keypad, on-screen keyboard): those presses
-/// belong to the buttons there, not to the ink layer.
-fn event_on_floating(ev: &egui::Event, blocked: &[Rect]) -> bool {
+/// belong to the buttons there, not to the ink layer. The whiteboard's
+/// ledges are blocked the same way.
+pub(crate) fn event_on_floating(ev: &egui::Event, blocked: &[Rect]) -> bool {
     if blocked.is_empty() {
         return false;
     }
@@ -1758,39 +1735,6 @@ fn event_on_floating(ev: &egui::Event, blocked: &[Rect]) -> bool {
         _ => return false,
     };
     blocked.iter().any(|r| r.contains(pos))
-}
-
-fn dist_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
-    let ab = b - a;
-    let len2 = ab.length_sq();
-    if len2 <= f32::EPSILON {
-        return p.distance(a);
-    }
-    let t = ((p - a).dot(ab) / len2).clamp(0.0, 1.0);
-    p.distance(a + ab * t)
-}
-
-/// Does an eraser disc (centre `c`, radius `r`, document space) touch `s`?
-fn stroke_hit(s: &InkStroke, c: Pos2, r: f32) -> bool {
-    // Snap bars: the disc touches the bar it lands in.
-    if !s.rects.is_empty() {
-        return s.rects.iter().any(|b| dist_point_to_rect(c, *b) <= r);
-    }
-    let reach = r + s.width * 0.5;
-    match s.points.as_slice() {
-        [] => false,
-        [(p, _)] => p.distance(c) <= reach,
-        pts => pts
-            .windows(2)
-            .any(|w| dist_to_segment(c, w[0].0, w[1].0) <= reach),
-    }
-}
-
-/// Distance from a point to the edge of a rect (0 inside).
-fn dist_point_to_rect(p: Pos2, r: Rect) -> f32 {
-    let dx = (r.left() - p.x).max(p.x - r.right()).max(0.0);
-    let dy = (r.top() - p.y).max(p.y - r.bottom()).max(0.0);
-    Vec2::new(dx, dy).length()
 }
 
 fn centered_hint(ui: &mut egui::Ui, rect: Rect, text: &str, theme: &Theme) {

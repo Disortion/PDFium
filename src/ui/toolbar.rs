@@ -20,10 +20,8 @@ use crate::ui::font as uifont;
 use crate::ui::icons::{self, Icon};
 use crate::ui::ink::InkStyle;
 use crate::ui::inkbar::{self, InkBarAction};
-use crate::ui::theme::{Mode, Theme, DIAL_SIZE, TOP_STRIP_HEIGHT};
+use crate::ui::theme::{Theme, DIAL_SIZE, TOP_STRIP_HEIGHT};
 
-/// Hit-target size of the ledge buttons (finger / pen friendly).
-const LEDGE_BUTTON: f32 = 48.0;
 /// Below this canvas width the ledges hug the screen edges more tightly.
 const NARROW_WIDTH: f32 = 480.0;
 /// Width of the left ledge that is not the scrolling chips: frame padding
@@ -41,7 +39,10 @@ pub enum ToolbarAction {
     Open,
     Print,
     SearchToggle(bool),
-    ThemeNext,
+    /// Open the settings page (themes, rendering switches).
+    Settings,
+    /// Show/hide the whiteboard surface.
+    BoardToggle,
     PageEnter(usize),
     PrevPage,
     NextPage,
@@ -132,18 +133,23 @@ pub struct LedgeView {
 // ---------------------------------------------------------------------------
 
 /// What the top strip needs to know besides its inputs: the find
-/// panel's open state and the theme mode (both drive button looks).
+/// panel's and the whiteboard's open state (both drive button looks),
+/// and which surface the zoom / ink controls act on.
 #[derive(Clone, Copy)]
 pub struct TopState {
     pub search_open: bool,
-    pub mode: Mode,
-    /// There is ink to step back over / forward again.
+    /// The whiteboard surface is on screen (the board button stays lit).
+    pub board_on: bool,
+    /// There is ink to step back over / forward again, on whichever
+    /// surface is on screen (document or board).
     pub can_undo: bool,
     pub can_redo: bool,
+    /// The zoom cluster has something to act on (a document or a board).
+    pub can_zoom: bool,
 }
 
 /// Slim strip across the top: open, zoom cluster, undo / redo, title,
-/// find, theme, print.
+/// find, whiteboard, settings, print.
 ///
 /// Zoom lives here — the board stays clean, the readout has room, and
 /// the old right ledge shrank to the page dial alone. Buttons shrink
@@ -160,7 +166,8 @@ pub fn show_top(
     ctx: ToolbarCtx<'_>,
 ) {
     let search_open = st.search_open;
-    let mode = st.mode;
+    let board_on = st.board_on;
+    let can_zoom = st.can_zoom;
     let can_undo = st.can_undo;
     let can_redo = st.can_redo;
     // Button size tracks the strip: full-size on a board, compact on a
@@ -194,7 +201,7 @@ pub fn show_top(
             Icon::ZoomOut,
             "Zoom out (Ctrl+Minus)",
             btn,
-            has_doc,
+            can_zoom,
             || {
                 act(ToolbarAction::ZoomOut);
             },
@@ -213,7 +220,7 @@ pub fn show_top(
             .corner_radius(8)
             .min_size(egui::vec2(pct_w, btn));
         if ui
-            .add(pct_button)
+            .add_enabled(can_zoom, pct_button)
             .on_hover_text("Actual size (100%)")
             .clicked()
         {
@@ -225,7 +232,7 @@ pub fn show_top(
             Icon::ZoomIn,
             "Zoom in (Ctrl+Plus)",
             btn,
-            has_doc,
+            can_zoom,
             || {
                 act(ToolbarAction::ZoomIn);
             },
@@ -278,17 +285,8 @@ pub fn show_top(
                     act(ToolbarAction::Print);
                 },
             );
-            icon_button(
-                ui,
-                theme,
-                Icon::Theme,
-                &format!("Change theme (now {})", mode.name()),
-                btn,
-                true,
-                || {
-                    act(ToolbarAction::ThemeNext);
-                },
-            );
+            // Find only makes sense on a document; the board has no text
+            // layer to search.
             let (icon, tip) = if search_open {
                 (Icon::Close, "Close find (Esc)")
             } else {
@@ -305,9 +303,41 @@ pub fn show_top(
             {
                 act(ToolbarAction::SearchToggle(!search_open));
             }
+            // The whiteboard: a full writing surface with no PDF behind
+            // it. It works on the empty screen too, so it is never
+            // disabled — one press from any state to a clean board.
+            let board_fill = if board_on {
+                theme.accent.gamma_multiply(0.35)
+            } else {
+                Color32::TRANSPARENT
+            };
+            let board_tip = if board_on {
+                "Whiteboard: back to the document (Ctrl+B)"
+            } else {
+                "Whiteboard: draw on an infinite board (Ctrl+B)"
+            };
+            if icons::button(ui, Icon::Board, theme.bar_text, board_fill, btn, true)
+                .on_hover_text(board_tip)
+                .clicked()
+            {
+                act(ToolbarAction::BoardToggle);
+            }
+            // Themes moved off the strip into the settings page; the
+            // gear opens it (themes, rendering switches).
+            icon_button(
+                ui,
+                theme,
+                Icon::Settings,
+                "Settings — themes & rendering (Ctrl+,)",
+                btn,
+                true,
+                || {
+                    act(ToolbarAction::Settings);
+                },
+            );
             if show_title {
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    let color = if has_doc {
+                    let color = if has_doc || board_on {
                         theme.bar_text
                     } else {
                         theme.bar_text_muted
@@ -379,36 +409,15 @@ pub fn show_ledge(
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
-                        // The pen button wears the ink's colour: the chosen
-                        // colour reads from across the board, and dark ink
-                        // still shows a glyph via the luminance flip.
-                        let (pen_fill, pen_color, pen_tip) = if view.ink_on {
-                            let lum = luminance(view.ink_color);
-                            let glyph = if lum < 0.55 {
-                                Color32::WHITE
-                            } else {
-                                Color32::BLACK
-                            };
-                            (
-                                view.ink_color,
-                                glyph,
-                                if view.palette_open {
-                                    "Pen: hide the ink palette"
-                                } else {
-                                    "Pen: show the ink palette"
-                                },
-                            )
-                        } else {
-                            (
-                                Color32::TRANSPARENT,
-                                theme.bar_text,
-                                "Pen: choose a tool, colour and size",
-                            )
-                        };
-                        if icons::button(ui, Icon::Pen, pen_color, pen_fill, LEDGE_BUTTON, true)
-                            .on_hover_text(pen_tip)
-                            .clicked()
-                        {
+                        // The pen button wears the ink's colour; the press
+                        // toggles the palette (see `inkbar::pen_button`).
+                        if inkbar::pen_button(
+                            ui,
+                            theme,
+                            view.ink_on,
+                            view.palette_open,
+                            view.ink_color,
+                        ) {
                             (hctx.on_action)(ToolbarAction::PenButton);
                         }
                         if view.palette_open {
@@ -426,7 +435,9 @@ pub fn show_ledge(
                                 - LEDGE_GAP
                                 - LEDGE_CHROME)
                                 .max(56.0);
-                            if let Some(a) = inkbar::chips(ui, theme, ink.style, room) {
+                            if let Some(a) =
+                                inkbar::chips(ui, theme, ink.style, room, inkbar::Surface::Document)
+                            {
                                 *ink.action = Some(a);
                             }
                             sep(ui);
@@ -469,15 +480,6 @@ pub fn show_ledge(
         floating.push(pad);
     }
     floating
-}
-
-/// Relative luminance of a colour (0-1), for glyph-on-fill contrast.
-fn luminance(c: Color32) -> f32 {
-    // Perceptual weights (ITU-R BT.601); good enough for a flip test.
-    let r = c.r() as f32 / 255.0;
-    let g = c.g() as f32 / 255.0;
-    let b = c.b() as f32 / 255.0;
-    0.299 * r + 0.587 * g + 0.114 * b
 }
 
 /// The page indicator: current page in semibold, count in muted grey.
@@ -637,22 +639,39 @@ fn keypad(
                     }
                     ui.horizontal(|ui| {
                         let can_delete = !st.keypad_value.is_empty();
-                        if key_button(ui, theme, "Delete", KEY, can_delete).clicked() {
+                        if icon_key(
+                            ui,
+                            theme,
+                            Icon::Backspace,
+                            KEY,
+                            can_delete,
+                            theme.key_bg,
+                            theme.bar_text,
+                        )
+                        .on_hover_text("Delete")
+                        .clicked()
+                        {
                             st.backspace();
                         }
                         if key_button(ui, theme, "0", KEY, true).clicked() {
                             st.push_digit('0', view.pages);
                         }
-                        let go_color = if valid {
-                            theme.on_accent
-                        } else {
-                            theme.bar_text_muted
-                        };
-                        let go = egui::Button::new(RichText::new("Go").size(20.0).color(go_color))
-                            .fill(if valid { theme.accent } else { theme.key_bg })
-                            .corner_radius(12)
-                            .min_size(KEY);
-                        if ui.add_enabled(valid, go).clicked() {
+                        if icon_key(
+                            ui,
+                            theme,
+                            Icon::Done,
+                            KEY,
+                            valid,
+                            if valid { theme.accent } else { theme.key_bg },
+                            if valid {
+                                theme.on_accent
+                            } else {
+                                theme.bar_text_muted
+                            },
+                        )
+                        .on_hover_text("Go to page")
+                        .clicked()
+                        {
                             commit(st, view.pages, hctx);
                         }
                     });
@@ -690,6 +709,43 @@ fn key_button(
             .corner_radius(12)
             .min_size(size),
     )
+}
+
+/// A keypad key that carries a Lucide icon instead of a digit (Delete,
+/// Go). Painted like `key_button`: quiet tile, tint on press, accent
+/// fill reserved for the action key. Chain `on_hover_text` on the
+/// response for the tooltip.
+fn icon_key(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    icon: Icon,
+    size: egui::Vec2,
+    enabled: bool,
+    fill: Color32,
+    icon_col: Color32,
+) -> egui::Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, resp) = ui.allocate_exact_size(size, sense);
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        let bg = if resp.hovered() || resp.is_pointer_button_down_on() {
+            theme.hairline
+        } else {
+            fill
+        };
+        p.rect_filled(rect, 12, bg);
+        let c = if enabled {
+            icon_col
+        } else {
+            icon_col.gamma_multiply(0.4)
+        };
+        icons::paint(ui, icon, rect.center(), size.y * 0.22, c);
+    }
+    resp
 }
 
 // ---------------------------------------------------------------------------
@@ -777,14 +833,5 @@ mod tests {
         st.push_digit('x', 50);
         st.push_digit('-', 50);
         assert!(st.keypad_value.is_empty());
-    }
-
-    #[test]
-    fn pen_glyph_flips_with_ink_luminance() {
-        // Dark ink -> white glyph; light ink -> black glyph.
-        assert!(luminance(Color32::BLACK) < 0.55);
-        assert!(luminance(Color32::WHITE) > 0.55);
-        assert!(luminance(Color32::from_rgb(250, 204, 21)) > 0.55); // yellow
-        assert!(luminance(Color32::from_rgb(37, 99, 235)) < 0.55); // blue
     }
 }

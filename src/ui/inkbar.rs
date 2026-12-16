@@ -11,12 +11,57 @@ use egui::{vec2, Color32, Sense, Stroke, Ui};
 
 use crate::ui::icons::{self, Icon};
 use crate::ui::ink::{InkStyle, Tool, PALETTE};
-use crate::ui::theme::{Theme, TOUCH_TARGET};
+use crate::ui::theme::{luminance, Theme, LEDGE_BUTTON, TOUCH_TARGET};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InkBarAction {
     Clear,
     Done,
+}
+
+/// Which surface the palette edits — it decides which tools appear.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Surface {
+    Document,
+    Board,
+}
+
+/// The pen button that leads the left ledge, on documents and boards
+/// alike: it wears the current ink's colour, flips its glyph for
+/// contrast when that ink is dark, and the tooltip explains what the
+/// next press does.
+pub fn pen_button(
+    ui: &mut Ui,
+    theme: &Theme,
+    ink_on: bool,
+    palette_open: bool,
+    ink_color: Color32,
+) -> bool {
+    let (fill, color, tip) = if ink_on {
+        let glyph = if luminance(ink_color) < 0.55 {
+            Color32::WHITE
+        } else {
+            Color32::BLACK
+        };
+        (
+            ink_color,
+            glyph,
+            if palette_open {
+                "Pen: hide the ink palette"
+            } else {
+                "Pen: show the ink palette"
+            },
+        )
+    } else {
+        (
+            Color32::TRANSPARENT,
+            theme.bar_text,
+            "Pen: choose a tool, colour and size",
+        )
+    };
+    icons::button(ui, Icon::Pen, color, fill, LEDGE_BUTTON, true)
+        .on_hover_text(tip)
+        .clicked()
 }
 
 /// The icon each drawing tool shows on its chip.
@@ -42,8 +87,16 @@ fn tool_icon(t: Tool) -> Icon {
 
 /// Draw the ink palette chips, scrolling horizontally inside `max_w`.
 /// Tool/colour/size picks apply to `style` immediately; clear / done are
-/// reported back for the app to act on.
-pub fn chips(ui: &mut Ui, theme: &Theme, style: &mut InkStyle, max_w: f32) -> Option<InkBarAction> {
+/// reported back for the app to act on. `surface` picks the tool list:
+/// a whiteboard has no text layer, so its palette leaves out the snap
+/// highlighter (which only marks text rows).
+pub fn chips(
+    ui: &mut Ui,
+    theme: &Theme,
+    style: &mut InkStyle,
+    max_w: f32,
+    surface: Surface,
+) -> Option<InkBarAction> {
     let mut action = None;
     // Pan sideways instead of clipping, same trick as the old full-width bar.
     egui::ScrollArea::horizontal()
@@ -53,11 +106,17 @@ pub fn chips(ui: &mut Ui, theme: &Theme, style: &mut InkStyle, max_w: f32) -> Op
         .show(ui, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.add_space(4.0);
-                for t in [
-                    Tool::Pen,
-                    Tool::Marker,
-                    Tool::Highlighter,
-                    Tool::SnapHighlighter,
+                let tools = match surface {
+                    Surface::Document => vec![
+                        Tool::Pen,
+                        Tool::Marker,
+                        Tool::Highlighter,
+                        Tool::SnapHighlighter,
+                    ],
+                    Surface::Board => vec![Tool::Pen, Tool::Marker, Tool::Highlighter],
+                };
+                let mut list = tools;
+                list.extend([
                     Tool::Line,
                     Tool::Arrow,
                     Tool::Rectangle,
@@ -68,7 +127,8 @@ pub fn chips(ui: &mut Ui, theme: &Theme, style: &mut InkStyle, max_w: f32) -> Op
                     Tool::Heart,
                     Tool::Cloud,
                     Tool::Eraser,
-                ] {
+                ]);
+                for t in list {
                     if icon_chip(ui, theme, tool_icon(t), t.label(), style.tool == t) {
                         style.select(t);
                     }

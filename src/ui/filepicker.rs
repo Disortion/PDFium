@@ -198,11 +198,8 @@ impl FilePicker {
                          Turn the switch on in the Settings page that opens, \
                          then come back.",
                     );
-                    if ui
-                        .add(
-                            egui::Button::new("Allow file access")
-                                .min_size(vec2(0.0, TOUCH_TARGET * 0.8)),
-                        )
+                    if icons::text_button(ui, Icon::Shield, "Allow file access", theme, true)
+                        .on_hover_text("Opens the system storage-settings page")
                         .clicked()
                     {
                         storage::request_access();

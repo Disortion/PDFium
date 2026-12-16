@@ -14,6 +14,7 @@
 use egui::{Color32, Pos2, Response, Sense, Ui, Vec2};
 
 use super::lucide::paths;
+use super::theme::Theme;
 
 /// Lucide viewBox is 24x24; drawn icons sit inside `size` with padding.
 const PAD: f32 = 0.18;
@@ -24,8 +25,11 @@ pub enum Icon {
     Open,
     Search,
     Close,
-    Theme,
+    Settings,
     Print,
+    // The whiteboard surface.
+    Board,
+    Palette,
     // View.
     ZoomIn,
     ZoomOut,
@@ -54,6 +58,7 @@ pub enum Icon {
     Redo,
     Clear,
     Done,
+    Save,
     // Page.
     Prev,
     Next,
@@ -63,6 +68,8 @@ pub enum Icon {
     File,
     /// Open another PDF (new tab).
     Plus,
+    /// Grant storage access (Android).
+    Shield,
     // On-screen keyboard.
     Keyboard,
     Backspace,
@@ -141,4 +148,59 @@ pub fn paint(ui: &Ui, icon: Icon, c: Pos2, s: f32, col: Color32) {
             .collect();
         p.line(pts, stroke);
     }
+}
+
+/// A pill button with a Lucide icon before its label — the painted
+/// stand-in for `ui.add(Button::new(text))`, so even message-box
+/// buttons carry icons. `primary` paints the accent fill. Touch-height
+/// (44 px), like every target in the app.
+pub fn text_button(ui: &mut Ui, icon: Icon, label: &str, theme: &Theme, primary: bool) -> Response {
+    let font = egui::FontId::proportional(15.5);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, Color32::WHITE);
+    let size = Vec2::new(galley.size().x + 62.0, 44.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        let hot = resp.hovered() || resp.is_pointer_button_down_on();
+        let bg = if primary {
+            if hot {
+                theme.accent_hover
+            } else {
+                theme.accent
+            }
+        } else if hot {
+            theme.hairline
+        } else {
+            theme.panel_bg
+        };
+        p.rect_filled(rect, 10, bg);
+        if !primary {
+            p.rect_stroke(
+                rect,
+                10,
+                egui::Stroke::new(1.0, theme.hairline),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let col = if primary {
+            theme.on_accent
+        } else {
+            theme.bar_text
+        };
+        paint(
+            ui,
+            icon,
+            Pos2::new(rect.left() + 22.0, rect.center().y),
+            9.5,
+            col,
+        );
+        p.galley(
+            Pos2::new(rect.left() + 40.0, rect.center().y - galley.size().y / 2.0),
+            galley,
+            Color32::WHITE,
+        );
+    }
+    resp
 }

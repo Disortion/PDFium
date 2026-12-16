@@ -47,24 +47,40 @@ opens instantly, renders smoothly on integrated whiteboard GPUs, supports
 multi-touch and pen annotation natively, and displays Arabic documents —
 including search inside them — correctly. No DLLs beside the exe, no
 runtimes, no background services, no updates nagging for admin rights.
+And when there is no PDF to read at all, the whiteboard button turns the
+same pen, gestures and ink into a plain writing surface — one app for the
+whole lesson.
 
 The name is the product: **PDF** + a fast, light suffix — one word, one
 binary, one app to read everything.
 
 ## Features
 
-- **Edge-style interface** — slim top strip with the zoom cluster, four
-  color themes, side panel. Top-strip buttons size themselves to the
-  screen (compact on a phone, full-size on a board) and the title
-  yields first when space runs out. The bottom bar is split for the
-  board: the **pen docks bottom-left** (press to expand the ink
-  palette — tool or shape, colour, size, clear, Done — press again to put
-  it away; the pen button wears the current ink colour) and the **page
-  dial docks bottom-right**, compact and arrow-free. Familiar to anyone
-  who has used Edge's built-in reader, at a fraction of the memory.
-  Icons are Lucide, drawn as vector polylines — identical on every
-  platform, regenerated from the official lucide-static SVGs by
-  `scripts/gen_lucide.py`.
+- **Edge-style interface** — slim top strip with the zoom cluster, the
+  whiteboard and settings buttons, side panel. Top-strip buttons size
+  themselves to the screen (compact on a phone, full-size on a board)
+  and the title yields first when space runs out. The bottom bar is
+  split for the board: the **pen docks bottom-left** (press to expand
+  the ink palette — tool or shape, colour, size, clear, Done — press
+  again to put it away; the pen button wears the current ink colour)
+  and the **page dial docks bottom-right**, compact and arrow-free.
+  Familiar to anyone who has used Edge's built-in reader, at a fraction
+  of the memory. Icons are Lucide, drawn as vector polylines — identical
+  on every platform, regenerated from the official lucide-static SVGs
+  by `scripts/gen_lucide.py` — and every button in the app carries one.
+- **Whiteboards** — a top-bar button (or `Ctrl+B`) flips to a writing
+  surface with no PDF behind it: an infinite dot-grid plane you pan and
+  pinch around, drawn on with the same pen, highlighter, shapes (with
+  connect dots) and eraser. Boards are lettered A, B, C…, travel with
+  the arrows on the board ledge, each keeps its own colour, view and
+  undo history, and everything saves automatically to
+  `whiteboards.json` — the board survives a restart.
+- **Settings page** — themes moved here as colour cards (light, dark,
+  sepia, midnight; a click applies immediately), plus the rendering
+  switches: **blur-free pages** (leave unpainted areas blank instead of
+  an upscaled low-detail preview while tiles render), crisp scrolling
+  (the in-frame tile pass) and background page prefetch. Everything
+  persists in `settings.json`; old files keep their behavior.
 - **Document tabs** — open a second PDF and a tab strip grows under the
   top bar (with one document the chrome stays exactly as it was). Every
   tab keeps its own scroll position, zoom, ink and find results; a
@@ -98,8 +114,8 @@ binary, one app to read everything.
   releases still load). StarBoard pens just work (Windows pointer
   events).
 - **Four themes** — light (Paper) by default, with dark, sepia, and
-  midnight palettes; the file dialog is the native one and never blocks
-  the window.
+  midnight palettes, chosen on the settings page; the file dialog is the
+  native one and never blocks the window.
 - **Arabic & RTL** — embedded Noto Sans Arabic for UI text, BiDi-aware
   search that matches words written with or without harakat/diacritics
   and tatweel, presentation forms, and both logical- and visual-order PDF
@@ -113,7 +129,8 @@ binary, one app to read everything.
 
 Keyboard: `Ctrl+O` open · `Ctrl+T` new tab · `Ctrl+W` close tab ·
 `Ctrl+Tab` next tab · `Ctrl+Plus/−` zoom · `PgUp/PgDn` pages ·
-`Ctrl+F` search · `Ctrl+G` go to page · `Esc` close search.
+`Ctrl+F` search · `Ctrl+G` go to page · `Ctrl+B` whiteboard ·
+`Ctrl+,` settings · `Esc` close search.
 No keyboard at all? The page dial opens a keypad, and find opens an
 on-screen Arabic/Latin keyboard.
 
@@ -175,7 +192,8 @@ src/
   core/      document model, tile renderer (workers + LRU), layout, engine bootstrap
   search/    text extraction, BiDi/Arabic-aware matching
   text/      normalization, presentation-form folding, BiDi helpers
-  ui/        toolbar, tabs, viewer canvas, gestures, sidebar, theme, fonts
+  ui/        toolbar, tabs, viewer canvas, whiteboards, settings page,
+             gestures, sidebar, theme, fonts
 android/    AndroidManifest + launcher mipmaps
 installer/   WiX (MSI) + Inno Setup definitions
 scripts/     asset fetch, icon & fixture generation, APK packaging, version checks
