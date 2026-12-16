@@ -1,4 +1,4 @@
-//! PDFium — a fast, lightweight, PDFium-powered PDF viewer.
+//! Pdfora — a fast, lightweight, MuPDF-powered PDF viewer.
 //!
 //! * `app` — the egui application shared by every platform.
 //! * `platform` — per-platform entry points (`main` on desktop,

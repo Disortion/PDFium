@@ -11,7 +11,7 @@ import sys
 import urllib.request
 
 CRATES = [
-    "egui", "eframe", "egui-extras", "pdfium-render", "rustybuzz",
+    "egui", "eframe", "egui-extras", "mupdf", "mupdf-sys",
     "ttf-parser", "unicode-bidi", "unicode-normalization", "flume", "rayon",
     "image", "lru", "directories", "winresource", "clap", "serde",
     "serde_json", "anyhow", "thiserror", "parking_lot", "env_logger", "log",
@@ -31,7 +31,7 @@ def index_path(name: str) -> str:
 
 def latest(name: str):
     url = "https://index.crates.io/" + index_path(name)
-    req = urllib.request.Request(url, headers={"User-Agent": "pdfium-viewer-build-check/1.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "pdfora-build-check/1.0"})
     with urllib.request.urlopen(req, timeout=20) as resp:
         lines = resp.read().decode("utf-8").strip().splitlines()
     best = None

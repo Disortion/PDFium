@@ -1,36 +1,23 @@
-//! End-to-end Arabic pipeline test against the real PDFium engine:
+//! End-to-end Arabic pipeline test against the real MuPDF engine:
 //! render → extract → BiDi search → hit boxes.
 //!
-//! Requires the pdfium shared library; `library::load_bindings()` finds it
-//! in `.vendor/` (see src/core/library.rs) or via PDFIUM_LIBRARY.
+//! The engine is compiled into the test binary (mupdf crate); nothing is
+//! loaded at runtime, so this needs no setup beyond the fixture PDF.
 
-use pdfium_render::prelude::PdfPageIndex;
-use pdfium_viewer::core::library;
-use pdfium_viewer::search::{extract_page_text, find_in_page, hit_boxes};
+use pdfora::search::{extract_page_text, find_in_page, hit_boxes};
 
 fn fixture() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/arabic.pdf")
 }
 
-/// The engine is loaded once per process: pdfium-render keeps global
-/// bindings, so two tests calling `load_bindings()` at the same time race
-/// that global — the loser gets `PdfiumLibraryBindingsAlreadyInitialized`.
-/// Sharing one engine sidesteps the race entirely.
-fn engine() -> std::sync::Arc<pdfium_render::prelude::Pdfium> {
-    library::load_bindings().expect("pdfium library loaded")
-}
-
 #[test]
 fn arabic_extraction_and_search() {
-    let engine = engine();
-    let doc = engine
-        .load_pdf_from_file(&fixture(), None)
-        .expect("fixture opens");
-    let page = doc.pages().get(0 as PdfPageIndex).expect("page 0");
+    let doc = pdfora::core::document::engine_open(&fixture()).expect("fixture opens");
+    let page = doc.load_page(0).expect("page 0");
     let pt = extract_page_text(&page, 0);
 
     assert!(
-        pt.text.contains("PDFium"),
+        pt.text.contains("Pdfora"),
         "latin text extracted; got {:#?}",
         pt.text
     );
@@ -66,25 +53,27 @@ fn arabic_extraction_and_search() {
 
 #[test]
 fn render_produces_non_blank_bitmap() {
-    let engine = engine();
-    let doc = engine
-        .load_pdf_from_file(&fixture(), None)
-        .expect("fixture opens");
-    let page = doc.pages().get(0 as PdfPageIndex).expect("page 0");
-    let bitmap = page
-        .render_with_config(
-            &pdfium_render::prelude::PdfRenderConfig::new()
-                .set_target_width(400)
-                .set_target_height(
-                    (400.0 * page.height().value / page.width().value.max(1.0)) as i32,
-                ),
-        )
-        .expect("render");
-    let rgba = bitmap.as_rgba_bytes();
-    assert_eq!(rgba.len(), 400 * bitmap.height() as usize * 4);
+    let doc = pdfora::core::document::engine_open(&fixture()).expect("fixture opens");
+    let page = doc.load_page(0).expect("page 0");
+    let bounds = page.bounds().expect("bounds");
+
+    // Render page 0 at 400 px wide, mirroring core::render::render_tile:
+    // a white-cleared RGB pixmap + a draw device + a scale matrix.
+    let scale = 400.0 / bounds.width().max(1.0);
+    let height = (bounds.height() * scale).ceil().max(1.0) as i32;
+    let cs = mupdf::Colorspace::device_rgb();
+    let mut pix = mupdf::Pixmap::new_with_w_h(&cs, 400, height, false).expect("pixmap");
+    pix.clear_with(0xff).expect("white background");
+    let ctm = mupdf::Matrix::new_scale(scale, scale);
+    let dev = mupdf::Device::from_pixmap(&pix).expect("device");
+    page.run(&dev, &ctm).expect("render");
+    drop(dev); // closes the device, flushing every queued draw
+
+    let samples = pix.samples();
+    assert_eq!(samples.len(), 400 * height as usize * 3);
     // Not all white: the ink must have landed.
-    let dark = rgba
-        .chunks_exact(4)
+    let dark = samples
+        .chunks_exact(3)
         .filter(|px| px[0] < 200 || px[1] < 200 || px[2] < 200)
         .count();
     assert!(

@@ -3,6 +3,12 @@ name: Android CI
 # Cross-compile checks for the Android target on every push/PR, plus a full
 # release APK whenever a v* tag is pushed (see release.yml for the Windows
 # artifacts; this file owns the Android ones).
+#
+# mupdf-sys compiles MuPDF from source, so every job that builds for the
+# Android targets needs: a host C/C++ toolchain + libclang (bindgen), the
+# NDK's clang for the cross build (found by the `cc` crate through the
+# CC_<target> env vars below), and the NDK sysroot for header resolution
+# during binding generation (BINDGEN_EXTRA_CLANG_ARGS).
 on:
   push:
     branches: [main]
@@ -25,9 +31,13 @@ jobs:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
 
-      # NDK for the linker; modern NDKs only ship clang/lld. The Rust linker
-      # for the android targets is wired up by .cargo/config.toml (NDK clang
-      # wrappers); the PATH line below makes those wrappers resolvable.
+      # Host toolchain for the vendored MuPDF build (make + clang + bindgen).
+      - name: Install host build tooling
+        run: sudo apt-get update --fix-missing && sudo apt-get -y install libfontconfig1-dev libclang-dev clang
+
+      # NDK for the cross compiler; modern NDKs only ship clang/lld. The Rust
+      # linker for the android targets is wired up by .cargo/config.toml (NDK
+      # clang wrappers); the PATH line below makes those wrappers resolvable.
       - name: Install NDK
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
@@ -35,13 +45,22 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
           echo "$ANDROID_HOME/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"
 
+      # The `cc` crate (which drives the MuPDF Makefile) picks the NDK clang
+      # from these; bindgen resolves headers against the NDK sysroot.
+      - name: Wire the cross toolchain
+        run: |
+          NDK="$ANDROID_HOME/ndk/27.0.12077973"
+          NDKBIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "CC_aarch64_linux_android=$NDKBIN/aarch64-linux-android23-clang" >> "$GITHUB_ENV"
+          echo "CXX_aarch64_linux_android=$NDKBIN/aarch64-linux-android23-clang++" >> "$GITHUB_ENV"
+          echo "AR_aarch64_linux_android=$NDKBIN/llvm-ar" >> "$GITHUB_ENV"
+          echo "CC_x86_64_linux_android=$NDKBIN/x86_64-linux-android23-clang" >> "$GITHUB_ENV"
+          echo "CXX_x86_64_linux_android=$NDKBIN/x86_64-linux-android23-clang++" >> "$GITHUB_ENV"
+          echo "AR_x86_64_linux_android=$NDKBIN/llvm-ar" >> "$GITHUB_ENV"
+          echo "BINDGEN_EXTRA_CLANG_ARGS=--sysroot=$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot" >> "$GITHUB_ENV"
+
       - name: Fetch assets (fonts, icons incl. Android mipmaps)
         run: python3 scripts/fetch_assets.py
-
-      - name: Fetch pdfium (android arm64 + x64)
-        run: |
-          python3 scripts/setup_vendor.py android-arm64
-          python3 scripts/setup_vendor.py android-x64
 
       - name: rustfmt
         run: cargo fmt --all -- --check
@@ -67,6 +86,9 @@ jobs:
           targets: aarch64-linux-android
       - uses: Swatinem/rust-cache@v2
 
+      - name: Install host build tooling
+        run: sudo apt-get update --fix-missing && sudo apt-get -y install libfontconfig1-dev libclang-dev clang
+
       - name: Install SDK bits (NDK + platform + build-tools)
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
@@ -76,11 +98,17 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
           echo "$ANDROID_HOME/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"
 
+      - name: Wire the cross toolchain
+        run: |
+          NDK="$ANDROID_HOME/ndk/27.0.12077973"
+          NDKBIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "CC_aarch64_linux_android=$NDKBIN/aarch64-linux-android23-clang" >> "$GITHUB_ENV"
+          echo "CXX_aarch64_linux_android=$NDKBIN/aarch64-linux-android23-clang++" >> "$GITHUB_ENV"
+          echo "AR_aarch64_linux_android=$NDKBIN/llvm-ar" >> "$GITHUB_ENV"
+          echo "BINDGEN_EXTRA_CLANG_ARGS=--sysroot=$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot" >> "$GITHUB_ENV"
+
       - name: Fetch assets (fonts, icons incl. Android mipmaps)
         run: python3 scripts/fetch_assets.py
-
-      - name: Fetch pdfium (android arm64)
-        run: python3 scripts/setup_vendor.py android-arm64
 
       - name: Build + package + sign APK
         run: python3 scripts/make_apk.py
@@ -94,11 +122,12 @@ jobs:
           ls -la dist/
           APK=$(ls dist/*.apk)
           test -n "$APK" || { echo "no APK produced"; exit 1; }
-          unzip -l "$APK" | grep -E "libpdfium.so|libpdfium_viewer.so" || {
-            echo "native libraries missing from APK"; exit 1; }
-          test "$(unzip -l "$APK" | grep -cE 'lib/arm64-v8a/[^/]+\.so')" -eq 2 \
-            || { echo "expected exactly 2 native libs in lib/arm64-v8a"; exit 1; }
-          echo "APK contains both native libraries"
+          # The one native library: libpdfora.so (MuPDF statically linked in).
+          unzip -l "$APK" | grep -E "libpdfora.so" || {
+            echo "native library missing from APK"; exit 1; }
+          test "$(unzip -l "$APK" | grep -cE 'lib/arm64-v8a/[^/]+\.so')" -eq 1 \
+            || { echo "expected exactly 1 native lib in lib/arm64-v8a"; exit 1; }
+          echo "APK contains the native library"
           # Install invariants: a pure-native APK (no classes.dex) MUST
           # declare android:hasCode="false" or the package manager rejects
           # the scan ("code is missing" -> "App not installed as package
@@ -132,7 +161,7 @@ jobs:
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: pdfium-android-${{ github.ref_name }}
+          name: pdfora-android-${{ github.ref_name }}
           path: dist/*.apk
           if-no-files-found: error
 
@@ -158,6 +187,9 @@ jobs:
           targets: x86_64-linux-android
       - uses: Swatinem/rust-cache@v2
 
+      - name: Install host build tooling
+        run: sudo apt-get update --fix-missing && sudo apt-get -y install libfontconfig1-dev libclang-dev clang
+
       - name: Install SDK bits (NDK + platform + build-tools)
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
@@ -167,6 +199,15 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
           echo "$ANDROID_HOME/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"
 
+      - name: Wire the cross toolchain
+        run: |
+          NDK="$ANDROID_HOME/ndk/27.0.12077973"
+          NDKBIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "CC_x86_64_linux_android=$NDKBIN/x86_64-linux-android23-clang" >> "$GITHUB_ENV"
+          echo "CXX_x86_64_linux_android=$NDKBIN/x86_64-linux-android23-clang++" >> "$GITHUB_ENV"
+          echo "AR_x86_64_linux_android=$NDKBIN/llvm-ar" >> "$GITHUB_ENV"
+          echo "BINDGEN_EXTRA_CLANG_ARGS=--sysroot=$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot" >> "$GITHUB_ENV"
+
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -175,9 +216,6 @@ jobs:
 
       - name: Fetch assets (fonts, icons incl. Android mipmaps)
         run: python3 scripts/fetch_assets.py
-
-      - name: Fetch pdfium (android x64)
-        run: python3 scripts/setup_vendor.py android-x64
 
       - name: Build x86_64 APK (debug key is fine for a smoke test)
         run: python3 scripts/make_apk.py --target x86_64
@@ -200,15 +238,15 @@ jobs:
           script: |
             adb logcat -c
             adb install -r dist/*.apk
-            adb shell pm path io.github.disortion.pdfium
-            adb shell am start -n io.github.disortion.pdfium/android.app.NativeActivity
+            adb shell pm path io.github.disortion.pdfora
+            adb shell am start -n io.github.disortion.pdfora/android.app.NativeActivity
             sleep 10
-            adb shell pidof io.github.disortion.pdfium > /tmp/pdfium.pid || true
-            adb logcat -d -s PDFium:* AndroidRuntime:* DEBUG:* libc:* > /tmp/pdfium.logcat || true
-            adb logcat -d -b crash > /tmp/pdfium.crash || true
-            echo "===== logcat: PDFium / AndroidRuntime / DEBUG / libc ====="
-            cat /tmp/pdfium.logcat
+            adb shell pidof io.github.disortion.pdfora > /tmp/pdfora.pid || true
+            adb logcat -d -s Pdfora:* AndroidRuntime:* DEBUG:* libc:* > /tmp/pdfora.logcat || true
+            adb logcat -d -b crash > /tmp/pdfora.crash || true
+            echo "===== logcat: Pdfora / AndroidRuntime / DEBUG / libc ====="
+            cat /tmp/pdfora.logcat
             echo "===== logcat: crash buffer ====="
-            cat /tmp/pdfium.crash
-            test -s /tmp/pdfium.pid
-            echo "installed and running (pid $(cat /tmp/pdfium.pid))"
+            cat /tmp/pdfora.crash
+            test -s /tmp/pdfora.pid
+            echo "installed and running (pid $(cat /tmp/pdfora.pid))"

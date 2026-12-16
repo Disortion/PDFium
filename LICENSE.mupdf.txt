@@ -1,0 +1,24 @@
+MuPDF — Copyright (c) Artifex Software, Ltd.
+
+Licensed under the GNU Affero General Public License, Version 3.0
+(the "License"); you may not use MuPDF except in compliance with the
+License. You can obtain a copy of the License at:
+
+    https://www.gnu.org/licenses/agpl-3.0.html
+
+or in the file COPYING distributed with MuPDF.
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+MuPDF source:      https://github.com/ArtifexSoftware/mupdf
+Vendored through:  the mupdf-sys crate (https://crates.io/crates/mupdf-sys),
+                   which compiles MuPDF from source at build time.
+MuPDF home:        https://mupdf.com
+
+This build also includes MuPDF's third-party components (FreeType,
+HarfBuzz, OpenJPEG, lcms2, libjpeg, jbig2dec, zlib), each covered by its
+own permissive license reproduced in the MuPDF source distribution.

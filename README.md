@@ -1,38 +1,45 @@
-# PDFium
+# Pdfora
 
-A fast, lightweight PDF viewer for Windows — an Edge-inspired reading UI,
-written in Rust, tuned for interactive whiteboards (StarBoard & friends) and
-full Arabic/RTL documents. **No administrator rights needed to install or
-run.**
+**One executable. Every PDF. Built on MuPDF.**
+
+A fast, lightweight PDF viewer for Windows and Android — an Edge-inspired
+reading UI written in Rust, tuned for interactive whiteboards (StarBoard and
+friends) and full Arabic/RTL documents. **No administrator rights needed to
+install or run**, and nothing to install beside it: the MuPDF engine is
+compiled straight into the binary.
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
 │ 📂 − 100% ＋ ⛶fit ⛶page   كتاب Physics 12.pdf   🔍 🌙 ⎙ │
 ├─────────────┬────────────────────────────────────────────────┤
 │ 🔍 ابحث… ⌨  │                                                │
-│  results    │               page canvas (tiles)               │
-│  ────────   │                                                │
+│  results    │                                                │
+│  ────────   │               page canvas (tiles)               │
 │  p1 · كتاب  │                                                │
-│  p2 · كتاب  │  ✎pen (in its ink colour)            [3/42] │
+│  p2 · كتاب  │  ✎pen (in its ink colour)            [3/42]   │
 └─────────────┴────────────────────────────────────────────────┘
 ```
 
-Zoom, fit and undo / redo live in the top strip. The bottom bar is split for the
-board: **pen and ink dock bottom-left** — one press expands the palette
+Zoom, fit and undo / redo live in the top strip. The bottom bar is split for
+the board: **pen and ink dock bottom-left** — one press expands the palette
 (tool or shape, colour, size, clear, Done; press again to put it away) — and
 the **page dial docks bottom-right**, compact and arrow-free: tap it for
-the keypad, or use PgUp/PgDn to turn pages. All toolbar icons are
-Lucide, stroked as vector polylines so they render identically on every
-platform.
+the keypad, or use PgUp/PgDn to turn pages. All toolbar icons are Lucide,
+stroked as vector polylines so they render identically on every platform.
 
-## Why
+## Why Pdfora
 
 Classroom and meeting-room machines are locked down: no admin, shared
-accounts, sometimes aging hardware. Most PDF viewers are either heavyweight
-(Edge/Adobe with services and updaters) or awkward with touch. PDFium is a
-single small executable that opens instantly, renders smoothly on integrated
-whiteboard GPUs, supports multi-touch and pen annotation natively, and
-displays Arabic documents — including search inside them — correctly.
+accounts, sometimes aging hardware. Most PDF viewers are either
+heavyweight (Edge/Adobe with services and updaters) or awkward with touch.
+Pdfora is a **single small executable that carries its own engine** — it
+opens instantly, renders smoothly on integrated whiteboard GPUs, supports
+multi-touch and pen annotation natively, and displays Arabic documents —
+including search inside them — correctly. No DLLs beside the exe, no
+runtimes, no background services, no updates nagging for admin rights.
+
+The name is the product: **PDF** + a fast, light suffix — one word, one
+binary, one app to read everything.
 
 ## Features
 
@@ -71,19 +78,22 @@ displays Arabic documents — including search inside them — correctly.
   button, plus line, arrow, rectangle, circle, triangle, diamond, star,
   heart, and cloud shape tools (a connect toggle snaps lines and shapes
   together at their dots), with undo / redo (Ctrl+Z / Ctrl+Y) in the
-  top strip. Drawing stays live
-  while the palette is open — taps on the floating chrome are filtered
-  out, never inked under the buttons. Stroke and shape edits are saved
-  in a companion `.pdfium.json` file after an exit confirmation.
-  StarBoard pens just work (Windows pointer events).
-- **Four themes** — light (Paper) by default, with dark, sepia, and midnight palettes; the file dialog is the native one and never blocks the window.
+  top strip. Drawing stays live while the palette is open — taps on the
+  floating chrome are filtered out, never inked under the buttons.
+  Stroke and shape edits are saved in a companion `.pdfora.json` file
+  after an exit confirmation (drawings saved by earlier PDFium-era
+  releases still load). StarBoard pens just work (Windows pointer
+  events).
+- **Four themes** — light (Paper) by default, with dark, sepia, and
+  midnight palettes; the file dialog is the native one and never blocks
+  the window.
 - **Arabic & RTL** — embedded Noto Sans Arabic for UI text, BiDi-aware
-  search that matches words written with or without harakat/diacritics and
-  tatweel, presentation forms, and both logical- and visual-order PDF text
-  layers; Arabic-Indic digits (٢٠٢٤) match ASCII (2024) either way; results
-  snippets render joined correctly. Find has a built-in on-screen
-  **Arabic / Latin / digits keyboard** (⌨), so boards and tablets can search
-  with no physical keyboard at all.
+  search that matches words written with or without harakat/diacritics
+  and tatweel, presentation forms, and both logical- and visual-order PDF
+  text layers; Arabic-Indic digits (٢٠٢٤) match ASCII (2024) either way;
+  results snippets render joined correctly. Find has a built-in on-screen
+  **Arabic / Latin / digits keyboard** (⌨), so boards and tablets can
+  search with no physical keyboard at all.
 - **No admin, ever** — per-user MSI, per-user setup EXE, or a portable
   ZIP you can run from a USB stick. All settings live in your user
   profile.
@@ -97,31 +107,34 @@ on-screen Arabic/Latin keyboard.
 ## Install
 
 Grab the latest artifacts from
-[Releases](https://github.com/Disortion/PDFium/releases):
+[Releases](https://github.com/Disortion/pdfora/releases):
 
 | File | What it is |
 | --- | --- |
-| `PDFium-Setup-vX.Y.Z.exe` | **Recommended (Windows).** Inno Setup installer — per-user, no admin prompt. |
-| `PDFium-X.Y.Z-x64.msi` | Silent/scriptable per-user MSI for IT-managed rollouts (`msiexec /i ...` — no UI by design). |
-| `PDFium-X.Y.Z-win-x64-portable.zip` | Unzip anywhere (USB stick included) and run `pdfium-viewer.exe`. |
-| `PDFium-X.Y.Z-android-aarch64-release.apk` | Android arm64 phone/tablet/IWB-panel build. Register for `application/pdf` intents — "Open with → PDFium" from Drive, Chrome, file managers. |
+| `Pdfora-Setup-vX.Y.Z.exe` | **Recommended (Windows).** Inno Setup installer — per-user, no admin prompt. |
+| `Pdfora-X.Y.Z-x64.msi` | Silent/scriptable per-user MSI for IT-managed rollouts (`msiexec /i ...` — no UI by design). |
+| `Pdfora-X.Y.Z-win-x64-portable.zip` | Unzip anywhere (USB stick included) and run `pdfora.exe`. |
+| `Pdfora-X.Y.Z-android-aarch64-release.apk` | Android arm64 phone/tablet/IWB-panel build. Register for `application/pdf` intents — "Open with → Pdfora" from Drive, Chrome, file managers. |
 
-The Windows bundles include the PDFium rendering library (`pdfium.dll`)
-and full license texts; the installer registers PDFium in Windows' PDF
-“Open with” list without changing the default app. The APK ships
-`libpdfium.so` the same way and accepts both VIEW and SEND PDF intents.
+Every Windows bundle is **one self-contained `pdfora.exe`** (the MuPDF
+engine is compiled in) plus license texts; the installer registers Pdfora
+in Windows' PDF "Open with" list without changing the default app. The APK
+is the same: one `libpdfora.so` carrying app and engine. Settings and
+layouts from a previous PDFium-era install (theme, recents, saved
+annotations) carry over.
 
 ## Build from source
 
-Requires [Rust](https://rustup.rs) (1.82+). On first build the required
-binary assets (Arabic fonts, icons) are fetched automatically; Python 3
-must be on PATH.
+Requires [Rust](https://rustup.rs) (1.82+), Python 3, and — because the
+MuPDF engine is compiled from source — a C/C++ toolchain with `make` and
+libclang (bindgen). On Linux the system-font fallback additionally needs
+fontconfig headers:
 
 ```bash
-# 1. get the pdfium shared library for your platform (one-time)
-python3 scripts/setup_vendor.py          # or: ... win
+# one-time, Linux hosts:
+sudo apt install build-essential clang libclang-dev libfontconfig1-dev
 
-# 2. build & run
+# build & run (binary assets are fetched automatically on first build)
 cargo run --release -- path/to/file.pdf
 ```
 
@@ -130,15 +143,12 @@ The assets can also be fetched manually:
 ```bash
 python3 scripts/fetch_assets.py          # fonts + icons
 python3 scripts/fetch_assets.py --fixture # + integration-test PDF
-python3 scripts/setup_vendor.py --all    # pdfium for win & linux
 ```
 
-Run the test suite (integration tests need the fixture and the Linux
-pdfium library):
+Run the test suite (integration tests need the fixture PDF):
 
 ```bash
 python3 scripts/fetch_assets.py --fixture
-python3 scripts/setup_vendor.py
 cargo test
 ```
 
@@ -149,13 +159,13 @@ src/
   app.rs         the egui app + document tabs (shared by every platform)
   main.rs        desktop entry point
   platform_android.rs  android_main + JNI glue (Android only)
-  core/      document model, tile renderer (workers + LRU), layout, pdfium loader
+  core/      document model, tile renderer (workers + LRU), layout, engine bootstrap
   search/    text extraction, BiDi/Arabic-aware matching
   text/      normalization, presentation-form folding, BiDi helpers
   ui/        toolbar, tabs, viewer canvas, gestures, sidebar, theme, fonts
 android/    AndroidManifest + launcher mipmaps
 installer/   WiX (MSI) + Inno Setup definitions
-scripts/     asset/vendor fetch, icon & fixture generation, APK packaging, version checks
+scripts/     asset fetch, icon & fixture generation, APK packaging, version checks
              (gen_lucide.py regenerates the Lucide icon table from lucide-static)
 .github/     CI + release workflows (Windows, Linux, Android)
 ```
@@ -166,15 +176,19 @@ Touch/StarBoard guide: [docs/TOUCH.md](docs/TOUCH.md)
 
 ### Building for Android
 
-Same crate, no Java: the app is one `cdylib` (`libpdfium_viewer.so`) driven
-by the framework's `NativeActivity`. With the Android SDK + NDK installed:
+Same crate, no Java: the app is one `cdylib` (`libpdfora.so`) driven by the
+framework's `NativeActivity`, with MuPDF compiled in. With the Android
+SDK + NDK installed:
 
 ```bash
 rustup target add aarch64-linux-android
-python3 scripts/setup_vendor.py android-arm64
 python3 scripts/fetch_assets.py
-python3 scripts/make_apk.py     # -> dist/PDFium-*-android-aarch64-release.apk
+python3 scripts/make_apk.py     # -> dist/Pdfora-*-android-aarch64-release.apk
 ```
+
+The cross build needs the NDK's clang on the cross-toolchain path (see
+the exact environment in [docs/ANDROID.md](docs/ANDROID.md)) because the
+vendored MuPDF C sources compile for the target during `cargo build`.
 
 Full details and design notes: [docs/ANDROID.md](docs/ANDROID.md).
 
@@ -182,31 +196,45 @@ Full details and design notes: [docs/ANDROID.md](docs/ANDROID.md).
 
 PDF text layers store Arabic in two different ways depending on the
 producer: *logical* order (reading order) or *visual* order (pre-shaped,
-laid out left-to-right). PDFium extracts whichever the file contains. The
-matcher therefore normalizes both sides (strips harakat and tatweel, folds
-presentation forms like ﺏ → ب, case-folds) and, for purely-RTL queries,
-searches both the needle and its reversal — so typing `كتاب` finds `كِتاب`
-and `بياتك`-order files alike. Match spans map back to per-character boxes
-for on-page highlights that respect the right-to-left reading.
+laid out left-to-right). MuPDF's structured-text extraction normalizes
+most of this on its way out (and reports per-character quads in the
+process). The matcher then normalizes both sides (strips harakat and
+tatweel, folds presentation forms like ﺏ → ب, case-folds) and, for
+purely-RTL queries, searches both the needle and its reversal — so typing
+`كتاب` finds `كِتاب` and `بياتك`-order files alike. Match spans map back
+to per-character boxes for on-page highlights that respect the
+right-to-left reading.
 
 ## Performance notes
 
 - Tile-based rendering: only visible tiles rasterize, at device-pixel
   resolution, on a worker pool; results land in an LRU keyed by
   (page, x, y, scale-step) with scale snapping to avoid re-render churn.
-- The tile cache is capped at 32 MiB and rendering uses at most two workers.
-  Cached GPU textures use additional memory, so this reduces but cannot
-  guarantee total process memory on devices with only ~328 MiB available.
+- The tile cache is capped at 32 MiB and rendering uses at most two
+  workers. Cached GPU textures use additional memory, so this reduces but
+  cannot guarantee total process memory on devices with only ~328 MiB
+  available.
+- MuPDF's own cache (decoded fonts, glyphs, images) is pinned to a modest
+  64 MiB store; the whole process promises ≤ 8% of installed RAM with a
+  live memory governor shrinking caches under pressure.
 - `lto = "fat"`, single codegen unit, symbol stripping — the release exe
   is small and fast to start.
-- The PDFium engine (Chrome's PDF stack) is loaded as a shared library at
-  runtime, next to the executable — no services, no background agents.
+- The MuPDF engine is compiled in (no engine DLL to find, load or keep in
+  lockstep at update time) and its contexts are thread-local, so the
+  render workers, loader and search threads all run concurrently without
+  serializing on one global engine lock.
 
 ## Credits & licenses
 
-- Application: Apache-2.0 (this repository).
-- [PDFium](https://pdfium.googlesource.com/pdfium/) engine —
-  Apache-2.0/BSD, prebuilt binaries courtesy of
-  [bblanchon/pdfium-binaries](https://github.com/bblanchon/pdfium-binaries).
+- Application: **AGPL-3.0** (this repository). Statically linking MuPDF
+  makes the whole program a combined work under the AGPL — that is the
+  deal MuPDF's license offers, and it keeps the viewer free for everyone.
+- [MuPDF](https://mupdf.com) engine (Artifex Software) — AGPL-3.0, built
+  from source through the [mupdf-rs](https://github.com/messense/mupdf-rs)
+  Rust bindings, with its third-party stack (FreeType, HarfBuzz, OpenJPEG,
+  lcms2, libjpeg, jbig2dec) under their own permissive licenses.
 - [Noto Sans Arabic](https://github.com/notofonts/arabic) — SIL OFL 1.1.
 - UI by [egui](https://github.com/emilk/egui) (Apache-2.0/MIT).
+- Pdfora was previously released as *PDFium* (Apache-2.0, powered by the
+  PDFium engine loaded at runtime); v6.0.0 renamed the project and moved
+  to MuPDF, relicensing accordingly.

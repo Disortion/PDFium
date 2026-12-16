@@ -1,20 +1,20 @@
 [package]
-name = "pdfium-viewer"
-version = "5.2.0"
+name = "pdfora"
+version = "6.0.0"
 edition = "2021"
 rust-version = "1.82"
-description = "PDFium — a fast, lightweight, PDFium-powered PDF viewer with an Edge-inspired interface, built for touch screens (StarBoard and other Windows IWBs), with full RTL/Arabic support"
-license = "Apache-2.0"
-repository = "https://github.com/Disortion/PDFium"
-keywords = ["pdf", "viewer", "pdfium", "arabic", "touch"]
+description = "Pdfora — a fast, lightweight, MuPDF-powered PDF viewer with an Edge-inspired interface, built for touch screens (StarBoard and other Windows IWBs), with full RTL/Arabic support"
+license = "AGPL-3.0"
+repository = "https://github.com/Disortion/pdfora"
+keywords = ["pdf", "viewer", "mupdf", "arabic", "touch"]
 categories = ["gui", "viewer"]
-default-run = "pdfium-viewer"
+default-run = "pdfora"
 build = "build.rs"
 
 [lib]
-name = "pdfium_viewer"
+name = "pdfora"
 path = "src/lib.rs"
-# cdylib: the Android build packs `libpdfiumviewer.so` into the APK and the
+# cdylib: the Android build packs `libpdfora.so` into the APK and the
 # framework dlsym's android_main out of it. rlib: desktop bins + integration
 # tests link the lib statically as usual.
 crate-type = ["cdylib", "rlib"]
@@ -30,17 +30,28 @@ desktop-bin = []
 fixture-pdfs = []
 
 [[bin]]
-name = "pdfium-viewer"
+name = "pdfora"
 path = "src/main.rs"
 required-features = ["desktop-bin"]
 
 [dependencies]
-# --- PDF engine: PDFium via pdfium-render. The shared library is loaded at
-# runtime from a directory next to the executable (or system); never requires
-# admin rights.
-pdfium-render = "0.9"   # bindings only; pdfium shared object ships beside the exe (runtime load, no admin)
-# The pdfium shared object ships beside the exe and is loaded at runtime.
-# See docs/ARCHITECTURE.md.
+# --- PDF engine: MuPDF, statically linked into the binary ----------------
+# The engine is compiled in from source via mupdf-sys (vendored MuPDF C
+# code). Nothing is loaded at runtime, no shared library ships beside the
+# exe, and no admin rights are ever needed. Feature set:
+#   base14-fonts  — URW base-14 fonts compiled in, so PDFs that use the
+#                   standard fonts without embedding them still render.
+#   system-fonts  — desktop fallback fonts resolved through the OS font
+#                   manager (fontconfig / DirectWrite / CoreText). On
+#                   Android the crate installs its own loader over
+#                   /system/fonts instead.
+#   brotli       — decode brotli-compressed streams some producers emit.
+# Everything else (JS, XPS, SVG, EPUB, OCR...) is off: we are a PDF viewer.
+mupdf = { version = "0.8", default-features = false, features = [
+    "base14-fonts",
+    "system-fonts",
+    "brotli",
+] }
 
 egui = "0.38"
 eframe = { version = "0.38", default-features = false, features = [

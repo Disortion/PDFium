@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate tests/fixtures/arabic.pdf — a one-page PDF containing Arabic and
 Latin text with an embedded Noto Sans Arabic subset, used by the integration
-test to prove the whole pipeline (pdfium render + text extraction + BiDi
+test to prove the whole pipeline (MuPDF render + text extraction + BiDi
 search) works with real Arabic content.
 
 Requires: reportlab (bundled with this sandbox's PDF toolchain).
@@ -18,7 +18,7 @@ OUT = os.path.join(os.path.dirname(HERE), "tests", "fixtures", "arabic.pdf")
 FONT = os.path.join(os.path.dirname(HERE), "assets", "fonts", "NotoSansArabic-Regular.ttf")
 
 AR_TEXT = "مرحبا"
-EN_TEXT = "PDFium"
+EN_TEXT = "Pdfora"
 
 
 def main() -> int:

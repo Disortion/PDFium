@@ -20,9 +20,18 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+
+      # mupdf-sys compiles MuPDF (and its third-party stack) from source,
+      # so linting needs the same host toolchain as a build: bindgen's
+      # libclang, a C/C++ toolchain, and fontconfig for the system-fonts
+      # fallback (font-kit).
+      - name: Install mupdf build tooling
+        run: sudo apt-get update --fix-missing && sudo apt-get -y install libfontconfig1-dev libclang-dev clang
+
       - name: rustfmt
         run: cargo fmt --all -- --check
-      # Lint without linking (no fonts/pdfium needed at this stage).
+      # Lint without linking; the MuPDF C library still compiles (clippy
+      # builds dependency build scripts), covered by the tooling above.
       - name: clippy
         run: cargo clippy --all-targets --no-deps -- -D warnings
 
@@ -34,14 +43,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
+      - name: Install mupdf build tooling
+        run: sudo apt-get update --fix-missing && sudo apt-get -y install libfontconfig1-dev libclang-dev clang
+
       - name: Install test tooling (reportlab for the fixture PDF)
         run: python3 -m pip install --user reportlab
 
       - name: Fetch assets (fonts, icons, test fixture)
         run: python3 scripts/fetch_assets.py --fixture
-
-      - name: Fetch pdfium shared library (linux-x64)
-        run: python3 scripts/setup_vendor.py linux
 
       - name: Build
         run: cargo build --workspace
@@ -64,9 +73,6 @@ jobs:
       - name: Fetch assets (fonts, icons, test fixture)
         run: python scripts/fetch_assets.py --fixture
 
-      - name: Fetch pdfium shared library (win-x64)
-        run: python scripts/setup_vendor.py win
-
       - name: Build
         run: cargo build --workspace
       - name: Test
@@ -83,15 +89,11 @@ jobs:
       - name: Fetch assets (fonts, icons)
         run: python scripts/fetch_assets.py
 
-      - name: Fetch pdfium shared library (win-x64)
-        run: python scripts/setup_vendor.py win
-
       - name: Release build
         run: cargo build --release --workspace
 
-      - name: Verify the binary + library landed
+      - name: Verify the binary landed
         shell: pwsh
         run: |
-          if (-not (Test-Path "target/release/pdfium-viewer.exe")) { throw "pdfium-viewer.exe missing" }
-          if (-not (Test-Path ".vendor/pdfium-win-x64/bin/pdfium.dll")) { throw "pdfium.dll missing" }
-          "release smoke ok"
+          if (-not (Test-Path "target/release/pdfora.exe")) { throw "pdfora.exe missing" }
+          "release smoke ok — single self-contained exe (MuPDF linked in)"

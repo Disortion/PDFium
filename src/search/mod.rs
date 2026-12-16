@@ -4,8 +4,15 @@
 //! *normalized* text (diacritics/tatweel stripped, presentation forms
 //! folded, case-folded) so typing ب in the find bar matches ﺏ no matter
 //! which form the font baked in, and matches with or without harakat.
+//!
+//! Text + per-character boxes come from MuPDF's structured-text device
+//! (`fz_new_stext_page_from_page`), run with the default options: ligatures
+//! are split into their components and synthetic spaces are inserted at
+//! glyph gaps — both helpful for substring search. MuPDF hands out char
+//! quads in page space with a top-left origin (y descending); this module
+//! flips them to the viewer's bottom-left, y-up convention on the way in.
 
-use pdfium_render::prelude::*;
+use mupdf::{TextBlockType, TextPageFlags};
 
 use crate::text::{fold_presentation_forms, has_rtl, is_arabic, normalize_for_match};
 
@@ -32,8 +39,21 @@ pub struct PageText {
     pub char_boxes: Vec<(f32, f32, f32, f32)>,
 }
 
-pub fn extract_page_text(page: &PdfPage<'_>, page_index: usize) -> PageText {
-    let text_page = match page.text() {
+pub fn extract_page_text(page: &mupdf::Page, page_index: usize) -> PageText {
+    // Page height in points (bounds are post-rotation); needed to flip
+    // MuPDF's y-down quads into the viewer's y-up space. Any engine error
+    // degrades to an empty page: search and snapping just skip it.
+    let page_height = match page.bounds() {
+        Ok(b) => b.height().max(0.0),
+        Err(_) => {
+            return PageText {
+                page: page_index,
+                text: String::new(),
+                char_boxes: Vec::new(),
+            }
+        }
+    };
+    let text_page = match page.to_text_page(TextPageFlags::empty()) {
         Ok(t) => t,
         Err(_) => {
             return PageText {
@@ -43,30 +63,43 @@ pub fn extract_page_text(page: &PdfPage<'_>, page_index: usize) -> PageText {
             }
         }
     };
-    let chars = text_page.chars();
-    let mut text = String::with_capacity(chars.len());
-    let mut char_boxes = Vec::with_capacity(chars.len());
-    for ch in chars.iter() {
-        let c = ch.unicode_char().unwrap_or('\u{FFFD}');
-        text.push(c);
-        let box_pt = ch
-            .tight_bounds()
-            .map(|r| {
-                (
-                    r.left().value,
-                    r.bottom().value,
-                    r.right().value,
-                    r.top().value,
-                )
-            })
-            .unwrap_or((0.0, 0.0, 0.0, 0.0));
-        char_boxes.push(box_pt);
+
+    let mut text = String::new();
+    let mut char_boxes = Vec::new();
+    for block in text_page.blocks() {
+        if block.r#type() != TextBlockType::Text {
+            continue; // image / vector blocks carry no characters
+        }
+        for line in block.lines() {
+            for ch in line.chars() {
+                let c = ch.char().unwrap_or('\u{FFFD}');
+                text.push(c);
+                char_boxes.push(quad_to_y_up(ch.quad(), page_height));
+            }
+        }
     }
     PageText {
         page: page_index,
         text,
         char_boxes,
     }
+}
+
+/// A character's quad (MuPDF page space: top-left origin, y-down) to the
+/// viewer's (x0, bottom, x1, top) tuple in points, y-up.
+fn quad_to_y_up(q: mupdf::Quad, page_height: f32) -> (f32, f32, f32, f32) {
+    let xs = [q.ul.x, q.ur.x, q.ll.x, q.lr.x];
+    let ys = [q.ul.y, q.ur.y, q.ll.y, q.lr.y];
+    let x0 = xs.iter().copied().fold(f32::INFINITY, f32::min);
+    let x1 = xs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let y_top_dev = ys.iter().copied().fold(f32::INFINITY, f32::min);
+    let y_bottom_dev = ys.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    (
+        x0,
+        page_height - y_bottom_dev, // bottom edge, y-up
+        x1,
+        page_height - y_top_dev, // top edge, y-up
+    )
 }
 
 /// Case/fold/normalize both sides, then substring-search. Returns char spans
@@ -77,9 +110,9 @@ pub fn extract_page_text(page: &PdfPage<'_>, page_index: usize) -> PageText {
 /// char ordinals would slice mid-char and panic.
 ///
 /// Many PDF writers shape Arabic *before* writing the content stream, so the
-/// glyphs are laid out left-to-right and PDFium extracts RTL words in reverse
-/// (visual) order. Other writers emit logical order. Since we cannot know
-/// which one a given file uses, for a purely-RTL query we search for the
+/// glyphs are laid out left-to-right and the engine extracts RTL words in
+/// reverse (visual) order. Other writers emit logical order. Since we cannot
+/// know which one a given file uses, for a purely-RTL query we search for the
 /// needle in BOTH forms: whole-string reversal is the exact visual form of a
 /// pure-RTL query (letters and word order both flip).
 pub fn find_in_page(page_text: &PageText, needle: &str) -> Vec<SearchHit> {
@@ -205,14 +238,22 @@ fn truncate(s: String, max_chars: usize) -> String {
 }
 
 /// Search a whole document on this thread (used by tests and the sidebar's
-/// "search all" worker).
-pub fn find_all(doc: &PdfDocument<'_>, needle: &str) -> Vec<SearchHit> {
+/// "search all" worker). The document handle is opened by the caller on
+/// this same thread — MuPDF contexts are thread-local.
+pub fn find_all(doc: &mupdf::Document, needle: &str) -> Vec<SearchHit> {
     let mut out = Vec::new();
     if needle.trim().is_empty() {
         return out;
     }
-    for (i, page) in doc.pages().iter().enumerate() {
-        let pt = extract_page_text(&page, i);
+    let count = match doc.page_count() {
+        Ok(n) if n > 0 => n,
+        _ => return out,
+    };
+    for i in 0..count {
+        let Ok(page) = doc.load_page(i) else {
+            continue;
+        };
+        let pt = extract_page_text(&page, i as usize);
         out.extend(find_in_page(&pt, needle));
     }
     out
@@ -271,10 +312,11 @@ mod tests {
 
     #[test]
     fn visual_order_arabic_match() {
-        // Many writers shape Arabic before writing, so pdfium extracts the
-        // word in *visual* order: مرحبا stored as ابحرم (reversed). The find
-        // bar must still hit it, report it RTL, and box all five letters.
-        let p = pt("ابحرم\r\nPDFium", &[]);
+        // Many writers shape Arabic before writing, so the engine extracts
+        // the word in *visual* order: مرحبا stored as ابحرم (reversed). The
+        // find bar must still hit it, report it RTL, and box all five
+        // letters.
+        let p = pt("ابحرم\r\nPdfora", &[]);
         let hits = find_in_page(&p, "مرحبا");
         assert_eq!(hits.len(), 1, "{hits:?}");
         assert!(hits[0].rtl);

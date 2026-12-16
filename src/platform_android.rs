@@ -1,12 +1,12 @@
-//! PDFium — Android entry point.
+//! Pdfora — Android entry point.
 //!
-//! One crate, every platform: the app core lives in `pdfium_viewer::app`;
+//! One crate, every platform: the app core lives in `pdfora::app`;
 //! here we only do what Android requires. The APK uses the framework's
 //! `android.app.NativeActivity` (no Java code in the APK at all — see
 //! docs/ANDROID.md), so the entry contract is:
 //!
-//! * the crate is built as a `cdylib` named `libpdfium_viewer.so`
-//!   (meta-data `android.app.lib_name` = `pdfium_viewer` in the manifest);
+//! * the crate is built as a `cdylib` named `libpdfora.so`
+//!   (meta-data `android.app.lib_name` = `pdfora` in the manifest);
 //! * the framework dlsym's `ANativeActivity_onCreate` (provided by the
 //!   `android-activity` crate), which spawns the main-loop thread that
 //!   calls our `#[unsafe(no_mangle)] fn android_main(app: AndroidApp)`.
@@ -17,9 +17,8 @@
 //!   lets a native app read content:// URIs through a Java
 //!   `ContentResolver`, so we use a handful of JNI calls to stream the PDF
 //!   into persistent app-private storage;
-//! * pdfium (`libpdfium.so`) is loaded from the APK's own
-//!   `applicationInfo.nativeLibraryDir`, exactly like the desktop loads it
-//!   from beside the exe — no extractNativeLibs, no admin, no root.
+//! * the MuPDF engine is compiled into `libpdfora.so` itself — nothing is
+//!   dlopened, no extractNativeLibs gymnastics, no root, no admin.
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
@@ -29,10 +28,9 @@ use jni::sys::jobject;
 use jni::{jni_sig, jni_str};
 
 use crate::app;
-use crate::core::library;
 
 /// Package id from the manifest; used for the Settings deep-link URI.
-const PACKAGE: &str = "io.github.disortion.pdfium";
+const PACKAGE: &str = "io.github.disortion.pdfora";
 
 /// Active activities, newest last, so UI code can make JNI calls on demand.
 /// NativeActivity creates another instance for each external PDF open.
@@ -44,10 +42,10 @@ static APP: OnceLock<Mutex<Vec<android_activity::AndroidApp>>> = OnceLock::new()
 fn android_main(app: android_activity::AndroidApp) {
     android_logger::init_once(
         android_logger::Config::default()
-            .with_tag("PDFium")
+            .with_tag("Pdfora")
             .with_max_level(log::LevelFilter::Info),
     );
-    log::info!("android_main: PDFium {} starting", crate::VERSION);
+    log::info!("android_main: Pdfora {} starting", crate::VERSION);
 
     // The release profile uses panic = "abort": the default hook prints
     // to stderr, which never reaches logcat, so a Rust panic looks like a
@@ -73,9 +71,6 @@ fn android_main(app: android_activity::AndroidApp) {
         .unwrap()
         .push(app.clone());
 
-    // Tell the loader where the APK keeps its native libraries.
-    library::set_android_native_dir(guess_native_library_dir(&app));
-
     // Persist settings (recents, theme) in the app's private storage:
     // NativeActivity sets no HOME, so the desktop per-user lookup has no
     // path to offer here.
@@ -98,23 +93,14 @@ fn android_main(app: android_activity::AndroidApp) {
     options.android_app = Some(app);
     let start_files = start_file.into_iter().collect::<Vec<PathBuf>>();
     if let Err(err) = eframe::run_native(
-        "PDFium",
+        "Pdfora",
         options,
-        Box::new(move |cc| match app::bootstrap(start_files, cc) {
-            Ok(mut a) => {
-                if let Some(error) = import_error {
-                    a.set_status_message(error);
-                }
-                Ok(Box::new(a) as Box<dyn eframe::App>)
+        Box::new(move |cc| {
+            let mut a = app::bootstrap(start_files, cc);
+            if let Some(error) = import_error {
+                a.set_status_message(error);
             }
-            Err(e) => {
-                // Never hard-exit on Android: the process may host other
-                // components; show the reason instead.
-                log::error!("engine bootstrap failed: {e}");
-                Ok(Box::new(app::FatalApp {
-                    message: e.to_string(),
-                }) as Box<dyn eframe::App>)
-            }
+            Ok(Box::new(a) as Box<dyn eframe::App>)
         }),
     ) {
         log::error!("eframe::run_native failed: {err}");
@@ -125,38 +111,6 @@ fn android_main(app: android_activity::AndroidApp) {
             .unwrap()
             .retain(|activity| activity.activity_as_ptr() != activity_ptr);
     }
-}
-
-/// `applicationInfo.nativeLibraryDir` of our package: where
-/// `libpdfiumviewer.so` and `libpdfium.so` were installed by the APK.
-/// android-activity does not expose it, so we ask the activity.
-fn guess_native_library_dir(app: &android_activity::AndroidApp) -> Option<PathBuf> {
-    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
-    let activity = app.activity_as_ptr() as jobject;
-    vm.attach_current_thread(|env| -> Result<String, jni::errors::Error> {
-        let activity = unsafe { env.as_cast_raw::<JObject>(&activity)? };
-        let activity = activity.as_ref();
-        let info = env
-            .call_method(
-                activity,
-                jni_str!("getApplicationInfo"),
-                jni_sig!("()Landroid/content/pm/ApplicationInfo;"),
-                &[],
-            )?
-            .l()?;
-        let dir = env
-            .get_field(
-                &info,
-                jni_str!("nativeLibraryDir"),
-                jni_sig!("Ljava/lang/String;"),
-            )?
-            .l()?;
-        let dir = unsafe { env.as_cast_raw::<JString>(&dir)? };
-        Ok(dir.try_to_string(env)?.to_string())
-    })
-    .ok()
-    .map(PathBuf::from)
-    .filter(|p| !p.as_os_str().is_empty())
 }
 
 /// Copy the PDF referenced by the launch intent into persistent app storage.

@@ -5,7 +5,7 @@
 //! * The visible band of the document is covered by [`TILE`]×[`TILE`] pixel
 //!   tiles keyed `(page, tile_x, tile_y, scale)`.
 //! * The UI thread only ever *schedules* renders (a flume channel) and
-//!   *blits* finished RGBA buffers — zero pdfium calls on the UI thread
+//!   *blits* finished RGBA buffers — zero MuPDF calls on the UI thread
 //!   after a page's first paint.
 //! * A true LRU caps cached RGBA tiles; the budget is live and follows the
 //!   memory governor (see `core::memory`).

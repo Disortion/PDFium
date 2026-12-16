@@ -1,6 +1,6 @@
 //! Font setup: default egui fonts for Latin, plus Noto Sans Arabic so
 //! *UI strings* (snippets, tooltips, About) with Arabic render with proper
-//! joined forms. Page content itself is rasterized by pdfium, which does
+//! joined forms. Page content itself is rasterized by MuPDF, which does
 //! its own font handling, so this only affects chrome text.
 //!
 //! egui's built-in shaper already applies Arabic joining when the font has

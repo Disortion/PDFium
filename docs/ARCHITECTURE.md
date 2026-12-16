@@ -1,8 +1,9 @@
 # Architecture
 
-PDFium (the app) is a thin, fast shell around PDFium (the engine — Chrome's
-PDF stack). Everything heavy happens inside the engine or on worker
-threads; the UI thread never blocks on rendering.
+Pdfora (the app) is a thin, fast shell around MuPDF (the engine — Artifex'
+PDF stack, also the engine behind many embeddable viewers). Everything heavy
+happens inside the engine or on worker threads; the UI thread never blocks
+on rendering.
 
 ```
 ┌────────────────────────────────────────────────────────────┐
@@ -26,29 +27,44 @@ threads; the UI thread never blocks on rendering.
 │   core::layout    ─ scroll positions, zoom, page geometry   │
 │   core::tile      ─ TileKey grid + LRU cache               │
 │   core::render    ─ worker pool: jobs in, RGBA tiles out   │
-│   core::library   ─ runtime pdfium.so/dll discovery        │
+│   core::engine    ─ MuPDF bootstrap (compiled in, store cap)│
 │                                                             │
 │   search / text   ─ extraction, BiDi, Arabic normalization │
 └────────────────────────────────────────────────────────────┘
 ```
 
-## Runtime library loading
+## The engine: compiled in, not loaded
 
-`core::library` probes, in order: `PDFIUM_LIBRARY` env var →
-(`<exe_dir>` on desktop / `nativeLibraryDir` on Android) → repo `.vendor/`
-(dev/CI convenience) → system loader. Because the engine
-is dlopen'd at runtime rather than linked, the build needs no SDK, and the
-installed footprint is just the exe plus one DLL — no services, no
-registry, nothing requiring elevation.
+MuPDF (and its third-party stack — FreeType, HarfBuzz, OpenJPEG, ...) is
+compiled from source into the program by `mupdf-sys` at `cargo build`
+time. Nothing is discovered, dlopened or shipped separately at runtime:
+
+- the installed footprint is one executable — no engine DLL, no services,
+  no registry, nothing requiring elevation;
+- `core::engine` pins the one process-wide knob that exists (MuPDF's
+  store size, 64 MiB) before anything touches the engine, and hands out
+  the marker handle;
+- **contexts are thread-local**: every thread that touches MuPDF gets its
+  own clone of the process-wide base context (created lazily by the
+  `mupdf` crate). A context family shares one store and one lock set, so
+  the render workers, the loader thread and the text-row fetcher run
+  truly concurrently — no serialization, no cross-thread handles.
+
+Building from source needs a C/C++ toolchain, `make`, and libclang
+(bindgen) on the host; on Linux the `system-fonts` fallback also needs
+fontconfig headers (`sudo apt install libfontconfig1-dev`). CI installs
+these; see the README for the local quick start.
 
 ## Android
 
-The same crate is built as a `cdylib`; the APK contains
-`libpdfium_viewer.so` + `libpdfium.so` and zero Java code. Entry is the
-framework's `NativeActivity` → `android-activity` crate → our
-`android_main`, which resolves `nativeLibraryDir` over JNI, streams any
-launch-intent PDF through `ContentResolver` into persistent private storage, and
-hands off to the same `app.rs`. See [ANDROID.md](ANDROID.md).
+The same crate is built as a `cdylib`; the APK contains only
+`libpdfora.so` — the app *and* the MuPDF engine statically linked — and
+zero Java code. Entry is the framework's `NativeActivity` →
+`android-activity` crate → our `android_main`, which streams any
+launch-intent PDF through `ContentResolver` into persistent private
+storage and hands off to the same `app.rs`. (MuPDF's Android font loader
+resolves fallback fonts from `/system/fonts`.) See
+[ANDROID.md](ANDROID.md).
 
 ## Tiled rendering pipeline
 
@@ -56,8 +72,11 @@ hands off to the same `app.rs`. See [ANDROID.md](ANDROID.md).
 2. The visible area is covered by tiles (squares of at most `TILE_PX`
    device pixels) at the *snapped* scale step (see below).
 3. Missing tiles are requested from the render pool (bounded MPMC queue
-   via flume); the pool renders them with pdfium into RGBA buffers and
-   returns them through a channel.
+   via flume); the pool renders them with MuPDF into RGBA buffers and
+   returns them through a channel. Each tile job opens its own pixmap
+   whose bounding box *is* the tile: MuPDF's draw device clips everything
+   outside the box, so a tile rasterizes exactly its own pixels (the
+equivalent of pdfium's origin-offset render config).
 4. The viewer uploads finished tiles as egui textures, keeps the previous
    texture alive for one frame (no flash), and ages stale ones out of the
    LRU by a memory budget (bytes), not a count.
@@ -116,9 +135,13 @@ See [TOUCH.md](TOUCH.md) for the StarBoard-specific tuning knobs.
 ## Text & search
 
 Extraction (`search::extract_page_text`) pulls logical-order chars plus
-per-char tight bounds from the engine. Matching (`search::find_in_page`)
-works on `Vec<char>` — never byte offsets, because Arabic letters are
-multi-byte — over a normalized form of both sides:
+per-char quads from MuPDF's structured-text device (default options: ligatures
+split into components, synthetic spaces inserted at glyph gaps — both good
+for substring search; quads arrive in MuPDF's top-left/y-down page space and
+are flipped to the viewer's bottom-left/y-up convention on the way in).
+Matching (`search::find_in_page`) works on `Vec<char>` — never byte
+offsets, because Arabic letters are multi-byte — over a normalized form of
+both sides:
 
 - NFC, then strip harakat (064B–065F), superscript alef, tatweel;
   whitespace collapses to single spaces.

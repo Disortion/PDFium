@@ -39,6 +39,12 @@ struct StoredPoint {
 }
 
 fn annotation_path(pdf: &std::path::Path) -> PathBuf {
+    pdf.with_extension("pdfora.json")
+}
+
+/// Pre-rename sidecar (PDFium era): read once as a fallback so a rename of
+/// the app never costs anyone their saved drawings.
+fn legacy_annotation_path(pdf: &std::path::Path) -> PathBuf {
     pdf.with_extension("pdfium.json")
 }
 
@@ -48,9 +54,15 @@ fn stored_rect(r: [f32; 4]) -> egui::Rect {
 }
 
 /// Load the local annotation sidecar for a PDF. A missing sidecar means the
-/// document has no saved PDFium annotations.
+/// document has no saved annotations. Falls back to the pre-rename
+/// `.pdfium.json` sidecar when the new one is absent, so drawings saved by
+/// earlier versions keep loading.
 pub fn load_annotations(pdf: &std::path::Path) -> std::io::Result<Vec<InkStroke>> {
-    let bytes = match std::fs::read(annotation_path(pdf)) {
+    let mut sidecar = annotation_path(pdf);
+    if !sidecar.is_file() && legacy_annotation_path(pdf).is_file() {
+        sidecar = legacy_annotation_path(pdf);
+    }
+    let bytes = match std::fs::read(sidecar) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e),
@@ -119,11 +131,11 @@ pub fn save_annotations(pdf: &std::path::Path, strokes: &[InkStroke]) -> std::io
             .collect(),
     };
     let sidecar = annotation_path(pdf);
-    let temporary = sidecar.with_extension("pdfium.json.tmp");
+    let temporary = sidecar.with_extension("pdfora.json.tmp");
     let bytes = serde_json::to_vec(&file).map_err(std::io::Error::other)?;
     std::fs::write(&temporary, bytes)?;
     if sidecar.exists() {
-        let backup = sidecar.with_extension("pdfium.json.bak");
+        let backup = sidecar.with_extension("pdfora.json.bak");
         if backup.exists() {
             std::fs::remove_file(&backup)?;
         }
@@ -278,7 +290,7 @@ mod fingerprint_tests {
 
     #[test]
     fn same_content_same_fingerprint_even_after_a_move() {
-        let dir = std::env::temp_dir().join(format!("pdfium-fp-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("pdfora-fp-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let a = dir.join("a.pdf");
         let b = dir.join("renamed.pdf");

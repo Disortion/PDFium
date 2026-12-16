@@ -7,20 +7,12 @@
 //! path reproduces the on-device crash ("The snap highlight crashes the
 //! app").
 
-use std::sync::Arc;
-
 use egui::{Event, Pos2, Rect, Vec2};
-use pdfium_render::prelude::Pdfium;
 
-use pdfium_viewer::core::document::Document;
-use pdfium_viewer::core::library;
-use pdfium_viewer::ui::gestures::{Gesture, GestureEngine};
-use pdfium_viewer::ui::ink::Tool;
-use pdfium_viewer::ui::viewer::Viewer;
-
-fn engine() -> Arc<Pdfium> {
-    library::load_bindings().expect("test pdfium library")
-}
+use pdfora::core::document::Document;
+use pdfora::ui::gestures::{Gesture, GestureEngine};
+use pdfora::ui::ink::Tool;
+use pdfora::ui::viewer::Viewer;
 
 fn fixture() -> std::path::PathBuf {
     let p = std::path::Path::new("tests/fixtures/arabic.pdf").to_path_buf();
@@ -32,10 +24,9 @@ fn fixture() -> std::path::PathBuf {
 }
 
 fn open_viewer() -> Viewer {
-    let engine = engine();
-    let doc = Document::open(&engine, &fixture()).expect("open fixture");
+    let doc = Document::open(&fixture()).expect("open fixture");
     let mut v = Viewer::new(64 << 20);
-    v.open(engine, doc, 1);
+    v.open(doc, 1);
     v
 }
 
@@ -164,13 +155,13 @@ fn snap_strokes_survive_save_load_roundtrip_on_real_file() {
     assert!(!ink.is_empty() && ink.iter().all(|s| !s.rects.is_empty()));
 
     // Write + read back exactly what the app writes beside the PDF.
-    let tmp = std::env::temp_dir().join("pdfium-snap-roundtrip.pdf");
+    let tmp = std::env::temp_dir().join("pdfora-snap-roundtrip.pdf");
     std::fs::copy(fixture(), &tmp).unwrap();
-    pdfium_viewer::storage::save_annotations(&tmp, &ink).unwrap();
-    let back = pdfium_viewer::storage::load_annotations(&tmp).unwrap();
+    pdfora::storage::save_annotations(&tmp, &ink).unwrap();
+    let back = pdfora::storage::load_annotations(&tmp).unwrap();
     assert_eq!(back.len(), ink.len());
     assert!(back.iter().all(|s| !s.rects.is_empty()));
-    let _ = std::fs::remove_file(tmp.with_extension("pdfium.json"));
+    let _ = std::fs::remove_file(tmp.with_extension("pdfora.json"));
     let _ = std::fs::remove_file(tmp);
 }
 
@@ -225,9 +216,8 @@ fn drag_during_open_close_and_tab_switch_never_panics() {
         }
     }
     // Reopen and drag again on the same Viewer instance.
-    let engine = engine();
-    let doc = Document::open(&engine, &fixture()).unwrap();
-    v.open(engine, doc, 1);
+    let doc = Document::open(&fixture()).unwrap();
+    v.open(doc, 1);
     // A throwaway drag kicks off the row fetch for the reopened document;
     // the real drag then runs with the rows cached (as it would live,
     // where the first rows land mid-drag and the next sweep picks them up).

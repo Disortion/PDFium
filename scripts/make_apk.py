@@ -5,11 +5,10 @@ Pipeline (each step uses a stock SDK command; no AndroidX, no Java sources):
   1. aapt2 compile/link — resources + manifest, with the versionCode/
      versionName derived from Cargo.toml.
   2. cargo build --release --target aarch64-linux-android --no-default-features
-     (produces target/aarch64-linux-android/release/libpdfium_viewer.so)
-  3. libpdfium.so from .vendor/pdfium-android-arm64 (16 KB-aligned build by
-     bblanchon; see docs/ANDROID.md).
-  4. zip: unaligned APK -> zipalign -f 4096 (16 KB pages, Android 15+)
-  5. apksigner sign (release keystore from ANDROID_KEYSTORE or a generated
+     (produces target/aarch64-linux-android/release/libpdfora.so — MuPDF
+     and everything else compiled in; it is the only native library).
+  3. zip: unaligned APK -> zipalign -f 4096 (16 KB pages, Android 15+)
+  4. apksigner sign (release keystore from ANDROID_KEYSTORE or a generated
      debug one).
 
 Usage:
@@ -45,9 +44,9 @@ TARGET_SDK = 35
 # NativeActivity cannot dlopen them).
 ABI = {"aarch64": "arm64-v8a", "x86_64": "x86_64"}
 
-# Rust triple -> setup_vendor.py key / .vendor/pdfium-android-<name> dir
-# (the vendor layout uses the Android ABI shorthand, not the Rust triple).
-VENDOR = {"aarch64": "arm64", "x86_64": "x64"}
+# The one native library the APK ships: our cdylib with MuPDF linked in.
+CDYLIB = "libpdfora.so"
+
 
 
 def cargo_version() -> tuple[int, int, int, str]:
@@ -124,10 +123,10 @@ def main() -> int:
     major, minor, patch, vstr = cargo_version()
     vcode = version_code(major, minor, patch)
     label = "debug" if args.debug else "release"
-    out = args.out or os.path.join(ROOT, "dist", f"PDFium-{vstr}-android-{args.target}-{label}.apk")
+    out = args.out or os.path.join(ROOT, "dist", f"Pdfora-{vstr}-android-{args.target}-{label}.apk")
     os.makedirs(os.path.dirname(out), exist_ok=True)
 
-    print(f"building PDFium {vstr} (versionCode {vcode}) for {rust_target} [{profile}]")
+    print(f"building Pdfora {vstr} (versionCode {vcode}) for {rust_target} [{profile}]")
 
     # 1. cargo build --------------------------------------------------
     cmd = ["cargo", "build", f"--target={rust_target}", "--no-default-features"]
@@ -136,7 +135,7 @@ def main() -> int:
     print("+", " ".join(cmd))
     if subprocess.call(cmd, cwd=ROOT) != 0:
         return 1
-    so = os.path.join(ROOT, "target", rust_target, profile, "libpdfium_viewer.so")
+    so = os.path.join(ROOT, "target", rust_target, profile, CDYLIB)
     if not os.path.isfile(so):
         print(f"missing {so}", file=sys.stderr)
         return 1
@@ -185,17 +184,12 @@ def main() -> int:
             compiled,
         ], check=True)
 
-        # 3. add native libs ------------------------------------------
+        # 3. add the native library ------------------------------------
+        # libpdfora.so carries the whole app *and* the MuPDF engine —
+        # nothing else is packed or dlopened.
         jni_dir = os.path.join(link_out, "lib", ABI[args.target])
         os.makedirs(jni_dir, exist_ok=True)
-        shutil.copy2(so, os.path.join(jni_dir, "libpdfium_viewer.so"))
-        vkey = VENDOR[args.target]
-        pdfium = os.path.join(ROOT, ".vendor", f"pdfium-android-{vkey}", "lib", "libpdfium.so")
-        if not os.path.isfile(pdfium):
-            raise SystemExit(
-                f"missing {pdfium} — run: python3 scripts/setup_vendor.py android-{vkey}"
-            )
-        shutil.copy2(pdfium, os.path.join(jni_dir, "libpdfium.so"))
+        shutil.copy2(so, os.path.join(jni_dir, CDYLIB))
 
         # aapt2's base.apk already holds the root AndroidManifest.xml and
         # resources. Add the native libs INTO that zip — wrapping base.apk
@@ -206,8 +200,7 @@ def main() -> int:
         subprocess.run(
             [
                 "zip", "-q", apk_unaligned,
-                os.path.join("lib", ABI[args.target], "libpdfium_viewer.so"),
-                os.path.join("lib", ABI[args.target], "libpdfium.so"),
+                os.path.join("lib", ABI[args.target], CDYLIB),
             ],
             cwd=link_out, check=True,
         )

@@ -11,7 +11,7 @@
 //!   [`FALLBACK_TILE_BUDGET`] applies).
 //! * [`ceiling`] turns those into the number of bytes we may use.
 //! * [`tile_budget`] decides how much of that ceiling the tile cache may take,
-//!   given what everything *else* (egui, pdfium, fonts) already costs.
+//!   given what everything *else* (egui, MuPDF, fonts) already costs.
 //! * [`Governor`] polls at a low rate so the UI thread never waits on the OS.
 
 /// 8 % of 8 GB: the promise this app makes on every machine.

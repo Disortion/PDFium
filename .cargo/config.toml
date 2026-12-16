@@ -14,8 +14,9 @@
 [target.aarch64-linux-android]
 linker = "aarch64-linux-android23-clang"
 # Android 15+ devices may use 16 KB memory pages; NDK r27 still links
-# shared libs with 4 KB LOAD alignment by default (libpdfium.so from
-# bblanchon is already 16 KB-aligned — match it for our cdylib).
+# shared libs with 4 KB LOAD alignment by default — force 16 KB for our
+# cdylib (libpdfora.so), which now also carries the statically linked
+# MuPDF engine, so the whole APK stays 16 KB-page compatible.
 rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]
 
 [target.x86_64-linux-android]

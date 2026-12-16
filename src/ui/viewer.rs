@@ -22,7 +22,6 @@ use crate::ui::gestures::{Gesture, GestureEngine, InkStroke};
 use crate::ui::ink::{InkStyle, Tool};
 use crate::ui::shapes::{shape_anchors, shape_outline};
 use crate::ui::theme::Theme;
-use pdfium_render::prelude::PdfPageIndex;
 
 /// (page index, fraction down that page) of a document-space y.
 fn anchor_at(layout: &PageLayout, y: f32) -> (usize, f32) {
@@ -262,7 +261,6 @@ pub struct Viewer {
     /// this list right before the viewer's turn each frame.
     pub floating_rects: Vec<egui::Rect>,
     /// Kept so the pool can be rebuilt when real page sizes arrive.
-    engine: Option<Arc<pdfium_render::prelude::Pdfium>>,
     workers: usize,
 }
 
@@ -303,18 +301,12 @@ impl Viewer {
             inflight: HashSet::new(),
             scroll_target: None,
             floating_rects: Vec::new(),
-            engine: None,
             workers: 1,
         }
     }
 
     /// Open a document (replacing any previous one) and spin up its pool.
-    pub fn open(
-        &mut self,
-        engine: Arc<pdfium_render::prelude::Pdfium>,
-        doc: crate::core::document::Document,
-        workers: usize,
-    ) {
+    pub fn open(&mut self, doc: crate::core::document::Document, workers: usize) {
         if let Some(pool) = self.pool.take() {
             pool.set_wanted_tiles(HashSet::new());
         }
@@ -354,8 +346,7 @@ impl Viewer {
         } else {
             source
         };
-        self.pool = Some(RenderPool::spawn(engine.clone(), source, workers));
-        self.engine = Some(engine);
+        self.pool = Some(RenderPool::spawn(source, workers));
         self.workers = workers;
         self.doc = Some(doc);
     }
@@ -380,15 +371,12 @@ impl Viewer {
         self.cache.clear();
         self.textures.clear();
         self.inflight.clear();
-        if let Some(engine) = self.engine.clone() {
+        if let Some(new_doc_path) = new_doc.path.clone() {
             if let Some(old) = self.pool.take() {
                 old.set_wanted_tiles(HashSet::new());
             }
-            let source = match new_doc.path.as_ref() {
-                Some(p) => Source::File(p.clone()),
-                None => return,
-            };
-            self.pool = Some(RenderPool::spawn(engine, source, self.workers));
+            let source = Source::File(new_doc_path);
+            self.pool = Some(RenderPool::spawn(source, self.workers));
         }
     }
 
@@ -1162,7 +1150,7 @@ impl Viewer {
         if self.text_rows.contains_key(&page) || self.text_rows_pending.contains(&page) {
             return;
         }
-        let (Some(engine), Some(doc)) = (self.engine.clone(), self.doc.clone()) else {
+        let Some(doc) = self.doc.clone() else {
             return;
         };
         let Some(path) = doc.path.clone() else {
@@ -1173,12 +1161,11 @@ impl Viewer {
         let (tx, rx) = flume::bounded::<RowFetchResult>(1);
         self.text_rows_rx.push((page, rx));
         std::thread::spawn(move || {
-            // The document handle MUST outlive the page handle: pdfium-render's
-            // PdfPage stores raw FPDF pointers with only a PhantomData lifetime,
-            // so dropping the PdfDocument here (as a chained `.and_then` did)
-            // closes the C document under the page -> use-after-free segfault.
-            let boxes = match engine.load_pdf_from_file(&path, None) {
-                Ok(d) => match d.pages().get(page as PdfPageIndex) {
+            // The thread's own MuPDF context opens the file: contexts are
+            // thread-local, so this runs beside the render workers without
+            // contention. Errors degrade to "no rows on this page".
+            let boxes = match crate::core::document::engine_open(&path) {
+                Ok(d) => match d.load_page(page as i32) {
                     Ok(pg) => {
                         let pt = crate::search::extract_page_text(&pg, page);
                         let boxes = pt.char_boxes;
@@ -1530,7 +1517,7 @@ fn tile_texture(
         .collect();
     let img = egui::ColorImage::new([t.width as usize, t.height as usize], pixels);
     let name = format!(
-        "pdfium-tile-p{}-x{}-y{}-s{}",
+        "pdfora-tile-p{}-x{}-y{}-s{}",
         t.key.page, t.key.tx, t.key.ty, t.key.scale_step
     );
     let handle = ctx.load_texture(name, img, egui::TextureOptions::LINEAR);

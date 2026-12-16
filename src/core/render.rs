@@ -1,11 +1,13 @@
 //! Worker pool that turns tile jobs into RGBA buffers.
 //!
 //! Threading model: one `flume` channel pair; one OS thread per worker.
-//! Each worker keeps its *own* `PdfDocument` open for the file it is
-//! currently rendering (pdfium's document handle is not shared across
-//! threads, but independent handles for the same file are fine, and the
-//! underlying file pages are mapped lazily by the OS). The UI thread never
-//! blocks on pdfium; it drains `Done` messages once per frame.
+//! Each worker keeps its *own* MuPDF document open for the file it is
+//! currently rendering. MuPDF contexts are thread-local (every thread
+//! clones the process-wide base context and shares its store and lock
+//! set), so an independent document handle per worker is exactly the
+//! concurrency model the engine wants — no cross-thread sharing, no
+//! serialization. The UI thread never blocks on MuPDF; it drains `Done`
+//! messages once per frame.
 //!
 //! If a job arrives for a different file than the worker's open document,
 //! the worker reopens — this also makes "follow the scroll position"
@@ -15,7 +17,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use pdfium_render::prelude::*;
+use mupdf::{Colorspace, Device, IRect, Matrix, Pixmap};
 
 use super::tile::{ladder_scale, Done, Job, RenderedTile, TileKey};
 use parking_lot::RwLock;
@@ -35,7 +37,7 @@ pub struct RenderPool {
 }
 
 impl RenderPool {
-    pub fn spawn(engine: Arc<Pdfium>, source: Source, workers: usize) -> Self {
+    pub fn spawn(source: Source, workers: usize) -> Self {
         let worker_count = workers.max(1);
         let (jobs_tx, jobs_rx) = flume::bounded::<Job>(worker_count * 2);
         let (done_tx, done_rx) = flume::unbounded::<Done>();
@@ -43,12 +45,11 @@ impl RenderPool {
         for _ in 0..worker_count {
             let rx = jobs_rx.clone();
             let tx = done_tx.clone();
-            let engine = Arc::clone(&engine);
             let source = source.clone();
             let wanted_tiles = Arc::clone(&wanted_tiles);
             std::thread::Builder::new()
-                .name("pdfium-tile".into())
-                .spawn(move || worker_loop(engine, source, rx, tx, wanted_tiles))
+                .name("pdfora-tile".into())
+                .spawn(move || worker_loop(source, rx, tx, wanted_tiles))
                 .expect("spawn render worker");
         }
         Self {
@@ -68,15 +69,15 @@ impl RenderPool {
 }
 
 fn worker_loop(
-    engine: Arc<Pdfium>,
     source: Source,
     jobs: flume::Receiver<Job>,
     done: flume::Sender<Done>,
     wanted_tiles: Arc<RwLock<HashSet<TileKey>>>,
 ) {
-    // One document per worker for the life of the pool: pdfium renders pages
-    // on demand, so an idle handle costs almost nothing.
-    let doc: PdfDocument<'_> = match open(engine.as_ref(), &source) {
+    // One document per worker for the life of the pool: MuPDF renders pages
+    // on demand, so an idle handle costs almost nothing (the thread's own
+    // context is created lazily on first use).
+    let doc: mupdf::Document = match open(&source) {
         Ok(d) => d,
         Err(e) => {
             // Drain jobs, reporting the open failure for each.
@@ -120,26 +121,31 @@ fn worker_loop(
     }
 }
 
-fn open<'e>(engine: &'e Pdfium, source: &'e Source) -> Result<PdfDocument<'e>, PdfiumError> {
+fn open(source: &Source) -> Result<mupdf::Document, mupdf::Error> {
     match source {
-        Source::File(path) => engine.load_pdf_from_file(path, None),
-        Source::Bytes(b) => engine.load_pdf_from_byte_slice(b.as_slice(), None),
+        Source::File(path) => crate::core::document::engine_open(path),
+        Source::Bytes(b) => mupdf::Document::from_copied_bytes(b.as_slice(), "pdf"),
     }
 }
 
 /// Render one tile of the currently open document.
 /// `page_w/page_h`: full page size in px at the tile's ladder scale.
+///
+/// This is the mupdf equivalent of pdfium's offset-render config: the page
+/// is run through a draw device under a scale matrix, into a pixmap whose
+/// bounding box *is* the tile — MuPDF clips everything outside the pixmap
+/// box, so only the tile's pixels are rasterized. The pixmap's samples come
+/// out as RGB rows; they are widened to RGBA here.
 pub fn render_tile(
-    doc: &PdfDocument<'_>,
+    doc: &mupdf::Document,
     key: TileKey,
     page_w: u32,
     page_h: u32,
-    preview: bool,
+    _preview: bool,
 ) -> Result<RenderedTile, String> {
     let _ = ladder_scale(key.scale_step); // scale already baked into page_w/h
     let page = doc
-        .pages()
-        .get(key.page as PdfPageIndex)
+        .load_page(key.page as i32)
         .map_err(|e| format!("page {}: {e}", key.page))?;
 
     let tile = super::tile::TILE as i32;
@@ -153,21 +159,32 @@ pub fn render_tile(
     let tw = (x1 - x0) as u32;
     let th = (y1 - y0) as u32;
 
-    let mut bitmap = PdfBitmap::empty(tw as Pixels, th as Pixels, PdfBitmapFormat::BGRA)
-        .map_err(|e| format!("bitmap: {e}"))?;
+    // Page bounds in points (already rotated by MuPDF); the matrix maps
+    // points to the page-sized pixel grid the tile grid was computed for.
+    let bounds = page.bounds().map_err(|e| format!("bounds: {e}"))?;
+    let bw = bounds.width().max(1.0);
+    let bh = bounds.height().max(1.0);
+    let ctm = Matrix::new_scale(page_w as f32 / bw, page_h as f32 / bh);
 
-    // Whole page at this scale, positioned so our crop lands at (0,0).
-    let config = PdfRenderConfig::new()
-        .set_target_width(page_w as Pixels)
-        .set_target_height(page_h as Pixels)
-        .set_origin(-x0, -y0)
-        .use_lcd_text_rendering(!preview)
-        .render_annotations(true);
+    // The pixmap's bbox *is* the crop: MuPDF's draw device maps device
+    // coordinates straight onto pixmap pixels, so the page content that
+    // lands in [x0..x1) x [y0..y1) is exactly what the tile sees.
+    let cs = Colorspace::device_rgb();
+    let rect = IRect { x0, y0, x1, y1 };
+    let mut pix = Pixmap::new_with_rect(&cs, rect, false).map_err(|e| format!("pixmap: {e}"))?;
+    // pdfium-render painted onto a white background; match that so PDFs
+    // without an explicit background fill still read as paper.
+    pix.clear_with(0xff).map_err(|e| format!("clear: {e}"))?;
 
-    page.render_into_bitmap_with_config(&mut bitmap, &config)
-        .map_err(|e| format!("render: {e}"))?;
+    {
+        let dev = Device::from_pixmap(&pix).map_err(|e| format!("device: {e}"))?;
+        // fz_run_page = contents + annotations + widgets (pdfium's
+        // render_annotations(true)).
+        page.run(&dev, &ctm).map_err(|e| format!("render: {e}"))?;
+        // Dropping the device closes it, flushing every queued draw.
+    }
 
-    let rgba = bitmap.as_rgba_bytes();
+    let rgba = rgb_to_rgba(&pix, tw, th);
     Ok(RenderedTile {
         key,
         width: tw,
@@ -176,19 +193,34 @@ pub fn render_tile(
     })
 }
 
+/// Widen a pixmap's interleaved RGB samples into RGBA rows.
+fn rgb_to_rgba(pix: &Pixmap, w: u32, h: u32) -> Vec<u8> {
+    let n = pix.n() as usize;
+    let stride = pix.stride() as usize;
+    let samples = pix.samples();
+    let mut out = Vec::with_capacity((w as usize) * (h as usize) * 4);
+    if n == 3 {
+        for row in 0..h as usize {
+            let line = &samples[row * stride..row * stride + w as usize * 3];
+            for px in line.chunks_exact(3) {
+                out.extend_from_slice(&[px[0], px[1], px[2], 255]);
+            }
+        }
+    } else {
+        // Defensive: an unexpected channel count still produces a filled
+        // tile instead of a panic.
+        out.resize((w as usize) * (h as usize) * 4, 255);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::library;
 
     #[test]
     fn pool_reports_open_failure() {
-        let engine = library::load_bindings().expect("test pdfium");
-        let pool = RenderPool::spawn(
-            engine,
-            Source::File(PathBuf::from("/nonexistent/whatever.pdf")),
-            1,
-        );
+        let pool = RenderPool::spawn(Source::File(PathBuf::from("/nonexistent/whatever.pdf")), 1);
         let key = TileKey {
             page: 0,
             tx: 0,

@@ -65,7 +65,7 @@ def fetch_fonts(force: bool) -> None:
             print(f"font {name}: present, skipping")
             continue
         print(f"downloading {name}")
-        req = urllib.request.Request(url, headers={"User-Agent": "pdfium-viewer-setup"})
+        req = urllib.request.Request(url, headers={"User-Agent": "pdfora-setup"})
         with urllib.request.urlopen(req, timeout=120) as resp:
             data = resp.read()
         if len(data) < 10_000:
@@ -78,7 +78,7 @@ def fetch_fonts(force: bool) -> None:
         data = None
         for url in FONT_LICENSE_URLS:
             try:
-                req = urllib.request.Request(url, headers={"User-Agent": "pdfium-viewer-setup"})
+                req = urllib.request.Request(url, headers={"User-Agent": "pdfora-setup"})
                 with urllib.request.urlopen(req, timeout=60) as resp:
                     data = resp.read()
                 break

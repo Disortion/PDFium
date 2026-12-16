@@ -67,18 +67,18 @@ fn main() {
         res.set_icon("assets/icons/icon.ico");
         res.set_version_info(winresource::VersionInfo::FILEVERSION, file_version);
         res.set_version_info(winresource::VersionInfo::PRODUCTVERSION, file_version);
-        res.set("FileDescription", "PDFium — lightweight PDF viewer");
-        res.set("ProductName", "PDFium");
+        res.set("FileDescription", "Pdfora — lightweight PDF viewer");
+        res.set("ProductName", "Pdfora");
         res.set("FileVersion", &version);
         res.set("ProductVersion", &version);
         res.set(
             "LegalCopyright",
-            "Copyright (c) 2026 PDFium contributors. Apache-2.0.",
+            "Copyright (c) 2026 Pdfora contributors. AGPL-3.0.",
         );
         if let Err(err) = res.compile() {
             // Resource embedding is cosmetic; a missing toolchain (windres)
             // must not break the build.
-            eprintln!("pdfium-viewer build.rs: resource embedding skipped ({err})");
+            eprintln!("pdfora build.rs: resource embedding skipped ({err})");
         }
     }
 }

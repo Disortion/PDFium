@@ -1,10 +1,10 @@
 //! Text utilities: logical-order extraction, BiDi reordering for display,
 //! and Arabic-aware helpers.
 //!
-//! PDF text is stored in *logical* order (reading order). PDFium gives us
+//! PDF text is stored in *logical* order (reading order). MuPDF gives us
 //! glyphs in that order too. For UI display (find results, side panel) we
 //! run the Unicode BiDi algorithm; for *hit-testing inside the rendered
-//! page* we keep the logical order because pdfium draws it correctly.
+//! page* we keep the logical order because MuPDF draws it correctly.
 
 use unicode_bidi::BidiInfo;
 
@@ -142,7 +142,7 @@ fn presentation_to_base(cp: u32) -> u32 {
         return 0x0644;
     }
     // Anything else in Forms-A (FB50..) approximates by the next lower
-    // boundary; rare in real PDFs (pdfium already outputs base letters).
+    // boundary; rare in real PDFs (MuPDF already outputs base letters).
     0x0628
 }
 

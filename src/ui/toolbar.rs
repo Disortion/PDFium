@@ -365,7 +365,7 @@ pub fn show_ledge(
 
     // -- Left ledge: the pen, and the palette while it is expanded --
     let left_anchor = Pos2::new(canvas.left() + margin, canvas.bottom() - margin);
-    let left = egui::Area::new(egui::Id::unique("pdfium-ledge-ink"))
+    let left = egui::Area::new(egui::Id::unique("pdfora-ledge-ink"))
         .order(egui::Order::Foreground)
         .pivot(Align2::LEFT_BOTTOM)
         .fixed_pos(left_anchor)
@@ -442,7 +442,7 @@ pub fn show_ledge(
 
     // -- Right ledge: the page dial alone, on the corner --
     let right_anchor = Pos2::new(canvas.right() - margin, canvas.bottom() - margin);
-    let nav = egui::Area::new(egui::Id::unique("pdfium-ledge-nav"))
+    let nav = egui::Area::new(egui::Id::unique("pdfora-ledge-nav"))
         .order(egui::Order::Foreground)
         .pivot(Align2::RIGHT_BOTTOM)
         .fixed_pos(right_anchor)
@@ -608,7 +608,7 @@ fn keypad(
     const KEY: egui::Vec2 = egui::vec2(76.0, 56.0);
     let valid = st.target(view.pages).is_some();
 
-    let area = egui::Area::new(egui::Id::unique("pdfium-keypad"))
+    let area = egui::Area::new(egui::Id::unique("pdfora-keypad"))
         .order(egui::Order::Foreground)
         .pivot(Align2::CENTER_BOTTOM)
         .fixed_pos(Pos2::new(dial.center().x, ledge_top - 10.0))

@@ -1,4 +1,4 @@
-//! PDFium — application shell (Rust, egui).
+//! Pdfora — application shell (Rust, egui).
 //!
 //! Everything here is platform-agnostic. The desktop entry point lives in
 //! `src/main.rs`; the Android entry point (`android_main`) lives in
@@ -10,7 +10,7 @@
 //! cache) and its find state; background tabs are parked
 //! (`Viewer::pause`) so an idle open PDF costs a few MiB, not a render
 //! pipeline.
-use crate::core::library;
+use crate::core::engine;
 use crate::core::loader::{self, OpenEvent};
 use crate::core::memory::{self, Governor, Pressure};
 use crate::search;
@@ -23,8 +23,6 @@ use crate::ui::theme::{Mode, Theme, TOP_STRIP_HEIGHT};
 use crate::ui::toolbar::{LedgeInk, LedgeView, ToolbarAction, ToolbarCtx, ToolbarState};
 use crate::ui::Viewer;
 use eframe::egui;
-use pdfium_render::prelude::*;
-use std::sync::Arc;
 
 /// Shared viewport options for every entry point.
 pub fn native_options() -> eframe::NativeOptions {
@@ -37,49 +35,31 @@ pub fn native_options() -> eframe::NativeOptions {
                 width: ICON_SIZE,
                 height: ICON_SIZE,
             })
-            .with_app_id("pdfium-viewer"),
+            .with_app_id("pdfora"),
         ..Default::default()
     }
 }
 
-/// Common startup: install fonts, load the pdfium engine, build the `App`,
-/// and open `start_files` (PDFs handed to us by the OS, if any — each in
-/// its own tab).
+/// Common startup: install fonts, bring the MuPDF engine up (compiled in:
+/// pin its store size before anything touches it), build the `App`, and
+/// open `start_files` (PDFs handed to us by the OS, if any — each in its
+/// own tab).
 ///
-/// Fails only when the pdfium engine cannot be loaded; each platform decides
-/// how to surface that (dialog + exit on desktop, log line + notice app on
-/// Android).
-pub fn bootstrap(
-    start_files: Vec<std::path::PathBuf>,
-    cc: &eframe::CreationContext,
-) -> Result<App, library::LoadError> {
+/// Cannot fail: the engine is part of the binary, so there is no library
+/// to find or load.
+pub fn bootstrap(start_files: Vec<std::path::PathBuf>, cc: &eframe::CreationContext) -> App {
     let mut fonts = egui::FontDefinitions::default();
     uifont::install(&mut fonts);
     cc.egui_ctx.set_fonts(fonts);
-    let engine: Arc<Pdfium> = library::load_bindings()?;
-    let mut app = App::new(engine.clone());
+    // Bring the compiled-in MuPDF engine up (pins its store size). The
+    // handle itself is a marker — MuPDF contexts are thread-local and
+    // created on demand — so it is not stored.
+    let _engine = engine::load_engine();
+    let mut app = App::new();
     for f in start_files {
         app.open_path(f);
     }
-    Ok(app)
-}
-
-/// Replacement `eframe::App` shown when the pdfium engine failed to load.
-/// Keeps the process alive on Android instead of hard-crashing the activity.
-pub struct FatalApp {
-    pub message: String,
-}
-
-impl eframe::App for FatalApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        egui::CentralPanel::default().show(ui, |ui| {
-            ui.vertical_centered(|ui| {
-                ui.add_space(ui.available_height() * 0.4);
-                ui.heading("PDFium could not start");
-                ui.colored_label(egui::Color32::RED, &self.message);
-            });
-        });
-    }
+    app
 }
 
 const ICON_SIZE: u32 = 64;
@@ -161,11 +141,19 @@ impl Settings {
                 return Some(dir.join("settings.json"));
             }
         }
+        directories::ProjectDirs::from("", "", "Pdfora").map(|d| d.data_dir().join("settings.json"))
+    }
+    fn legacy_path() -> Option<std::path::PathBuf> {
+        // Settings written before the rename (the "PDFium" data dir);
+        // consulted only when the new file is missing, then saved under
+        // the new name.
         directories::ProjectDirs::from("", "", "PDFium").map(|d| d.data_dir().join("settings.json"))
     }
     fn load() -> Self {
-        Self::path()
+        let bytes = Self::path()
             .and_then(|p| std::fs::read(p).ok())
+            .or_else(|| Self::legacy_path().and_then(|p| std::fs::read(p).ok()));
+        bytes
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default()
     }
@@ -255,7 +243,6 @@ enum ConfirmTarget {
 }
 
 pub struct App {
-    engine: Arc<Pdfium>,
     tabs: Vec<Tab>,
     /// Index of the tab on screen (valid whenever `tabs` is not empty).
     active: usize,
@@ -284,13 +271,12 @@ enum EmptyAction {
 }
 
 impl App {
-    fn new(engine: Arc<Pdfium>) -> Self {
+    fn new() -> Self {
         let settings = Settings::load();
         // No explicit theme pick (never chosen, or a pre-theme settings
         // file) means the default: Light. Users who picked a theme keep it.
         let theme_mode = settings.theme.unwrap_or_default();
         Self {
-            engine,
             tabs: Vec::new(),
             active: 0,
             toolbar: ToolbarState::default(),
@@ -356,7 +342,7 @@ impl App {
             .chain(std::iter::once(format!("path:{}", path.display())))
             .collect();
         tab.restore_page = self.settings.spot(&tab.spot_keys).filter(|&p| p > 0);
-        tab.open_rx = Some(loader::spawn(self.engine.clone(), path, tab.gen));
+        tab.open_rx = Some(loader::spawn(path, tab.gen));
         self.status_message.clear();
         self.tabs.push(tab);
         self.active = self.tabs.len() - 1;
@@ -478,7 +464,7 @@ impl App {
                             .map(|n| n.get().clamp(1, 2))
                             .unwrap_or(2);
                         let tab = &mut self.tabs[i];
-                        tab.viewer.open(self.engine.clone(), doc, workers);
+                        tab.viewer.open(doc, workers);
                         for tile in preview {
                             tab.viewer.cache.insert(tile);
                         }
@@ -611,14 +597,15 @@ impl App {
             self.tabs[i].viewer.set_hit(None, Vec::new());
             return;
         }
-        let engine = self.engine.clone();
         let path = doc.path.clone();
         let (tx, rx) = flume::bounded::<Vec<search::SearchHit>>(1);
         self.tabs[i].find_rx = Some(rx);
         std::thread::spawn(move || {
+            // The thread's own MuPDF context opens the file (contexts are
+            // thread-local), extracts every page and matches.
             let hits = path
                 .as_deref()
-                .and_then(|p| engine.load_pdf_from_file(p, None).ok())
+                .and_then(|p| crate::core::document::engine_open(p).ok())
                 .map(|d| search::find_all(&d, &q))
                 .unwrap_or_default();
             let _ = tx.send(hits);
@@ -633,9 +620,8 @@ impl App {
             return;
         };
         let Some(path) = doc.path.clone() else { return };
-        let engine = self.engine.clone();
-        let boxes = match engine.load_pdf_from_file(&path, None) {
-            Ok(d) => match d.pages().get(hit.page as PdfPageIndex) {
+        let boxes = match crate::core::document::engine_open(&path) {
+            Ok(d) => match d.load_page(hit.page as i32) {
                 Ok(page) => {
                     let pt = search::extract_page_text(&page, hit.page);
                     search::hit_boxes(&pt, hit)
