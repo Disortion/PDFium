@@ -690,7 +690,7 @@ impl App {
         self.poll_dialog();
         self.poll_search(dt);
         let now = ctx.input(|i| i.time);
-        self.track_page(ctx, now);
+        self.track_page(&ctx, now);
         let total_cache: usize = self.tabs.iter().map(|t| t.viewer.cache.bytes_used()).sum();
         if let Some(reading) = self.governor.poll(now, total_cache) {
             self.apply_memory(reading);
