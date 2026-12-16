@@ -6,16 +6,23 @@
 //!    tiles are (a) painted as paper-white placeholders now, (b) scheduled
 //!    on the render pool, (c) a low-res *fallback* from a coarser ladder
 //!    step (if cached) is upscaled meanwhile — this is what makes zooming
-//!    feel continuous instead of flashing white.
+//!    feel continuous instead of flashing white. While the zoom is
+//!    *settled* (scrolling, not pinching) MuPDF keeps up with the UI: the
+//!    few missing visible tiles are rendered in-frame on this thread
+//!    first, so plain scrolling paints crisp tiles instead of the
+//!    upscaled fallback — see [`SyncPass`]. Whatever exceeds the pass's
+//!    budget (fast flings, cold jumps, slow devices) takes the async
+//!    path above.
 //! 3. Ink strokes draw last, above page content.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use egui::{Color32, Pos2, Rect, Response, Sense, Vec2};
 
 use crate::core::layout::{LaidOutPage, PageLayout};
-use crate::core::render::{RenderPool, Source};
+use crate::core::render::{render_tile, RenderPool, Source};
 use crate::core::tile::{self, Done, Job, RenderedTile, TileCache, TileKey};
 use crate::search::SearchHit;
 use crate::ui::gestures::{Gesture, GestureEngine, InkStroke};
@@ -56,6 +63,52 @@ const SNAP_RADIUS: f32 = 20.0;
 
 /// How many ink edits undo can walk back through.
 const UNDO_LIMIT: usize = 200;
+
+/// In-frame tile renders while the zoom is settled (scrolling): at most
+/// this many tiles per frame…
+const SYNC_TILES_PER_FRAME: usize = 8;
+/// …and at most this much wall time spent inside MuPDF before the rest
+/// of the missing tiles falls back to the async pool + coarse
+/// placeholder.
+const SYNC_FRAME_BUDGET: Duration = Duration::from_millis(6);
+/// A single tile slower than this smells like hardware MuPDF cannot keep
+/// up on; [`Viewer::sync_overruns`] counts these and eventually parks the
+/// in-frame pass.
+const SYNC_TILE_OVERRUN: Duration = Duration::from_millis(12);
+/// How many slow tiles in a row (per document) before the in-frame pass
+/// is disabled: three strikes and the viewer keeps rendering entirely on
+/// the pool again, like the pre-MuPDF days.
+const SYNC_OVERRUN_LIMIT: u8 = 3;
+
+/// One frame's in-frame tile-render pass (see the module doc). Created at
+/// the top of `ui()`; disabled from the start while a pinch is animating
+/// (the ladder step is a moving target, and scaled cached tiles are the
+/// better show) or when no document is open, and it stops permanently
+/// once either budget — tile count or wall clock — runs out.
+#[derive(Debug)]
+struct SyncPass {
+    enabled: bool,
+    tiles: usize,
+    deadline: Instant,
+}
+
+impl SyncPass {
+    fn new(enabled: bool) -> Self {
+        Self {
+            enabled,
+            tiles: 0,
+            deadline: Instant::now() + SYNC_FRAME_BUDGET,
+        }
+    }
+
+    fn can_render(&self) -> bool {
+        self.enabled && self.tiles < SYNC_TILES_PER_FRAME && Instant::now() < self.deadline
+    }
+
+    fn record(&mut self) {
+        self.tiles += 1;
+    }
+}
 
 /// One live snap-highlighter drag: which pages the sweep has visited and
 /// the band the pointer has covered so far (document space, y-down).
@@ -200,6 +253,19 @@ pub struct Viewer {
     pub doc: Option<Arc<crate::core::document::Document>>,
     pub layout: PageLayout,
     pub pool: Option<RenderPool>,
+    /// The source the pool was spawned from — also what the UI thread's
+    /// own engine handle (below) is (re)opened from.
+    source: Source,
+    /// This (UI) thread's private engine handle for the in-frame tile
+    /// renders. MuPDF contexts are thread-local, so the sync pass needs a
+    /// document opened *here*; it is created lazily on the first settled
+    /// scroll that needs it and dropped with the document.
+    sync_doc: Option<mupdf::Document>,
+    /// Times a single in-frame tile exceeded [`SYNC_TILE_OVERRUN`] (weak
+    /// hardware). At [`SYNC_OVERRUN_LIMIT`] the sync pass stays off for
+    /// the rest of the document — scrolling then uses the async pool +
+    /// coarse fallback again, which is smoother there than hitching.
+    sync_overruns: u8,
     pub cache: TileCache,
     /// Scroll offset: document-space y of the top of the viewport.
     pub scroll_top: f32,
@@ -270,6 +336,12 @@ impl Viewer {
             doc: None,
             layout: PageLayout::from_infos(&[], 1.0, Default::default(), 24.0, 12.0),
             pool: None,
+            // Placeholder until a document opens; `open_sync_doc` fails on
+            // it and disables the sync pass, which is exactly right for the
+            // empty viewer.
+            source: Source::Bytes(Arc::new(Vec::new())),
+            sync_doc: None,
+            sync_overruns: 0,
             cache: TileCache::new(cache_budget_bytes),
             scroll_top: 0.0,
             velocity: 0.0,
@@ -346,7 +418,10 @@ impl Viewer {
         } else {
             source
         };
-        self.pool = Some(RenderPool::spawn(source, workers));
+        self.pool = Some(RenderPool::spawn(source.clone(), workers));
+        self.source = source;
+        self.sync_doc = None;
+        self.sync_overruns = 0;
         self.workers = workers;
         self.doc = Some(doc);
     }
@@ -376,7 +451,10 @@ impl Viewer {
                 old.set_wanted_tiles(HashSet::new());
             }
             let source = Source::File(new_doc_path);
-            self.pool = Some(RenderPool::spawn(source, self.workers));
+            self.pool = Some(RenderPool::spawn(source.clone(), self.workers));
+            self.source = source;
+            self.sync_doc = None;
+            self.sync_overruns = 0;
         }
     }
 
@@ -422,6 +500,7 @@ impl Viewer {
             pool.set_wanted_tiles(HashSet::new());
         }
         self.doc = None;
+        self.sync_doc = None;
         self.cache.clear();
         self.textures.clear();
         self.ink.clear();
@@ -765,6 +844,17 @@ impl Viewer {
         let mut target_jobs: Vec<(f32, Job)> = Vec::new();
         let mut prefetch_jobs: Vec<Job> = Vec::new();
         let mut wanted_tiles = HashSet::new();
+        // While the zoom is settled — scrolling, never mid-pinch, where the
+        // ladder step is still a moving target — MuPDF keeps up with the
+        // UI, so the missing visible tiles are rendered right here and
+        // painted in the same frame: no upscaled coarse placeholder
+        // between "area exposed" and "tile ready". The pass's budgets keep
+        // cold jumps and slow devices from hitching; whatever it does not
+        // cover takes the async pool + fallback path exactly as before.
+        let zoom_settled = (self.zoom - self.zoom_display).abs() < 0.005;
+        let mut sync = SyncPass::new(
+            zoom_settled && self.pool.is_some() && self.sync_overruns < SYNC_OVERRUN_LIMIT,
+        );
         for page_index in self.layout.visible_range(vy0, vy1) {
             let page = &self.layout.pages[page_index];
             let rect = self.page_screen_rect(page, canvas);
@@ -797,6 +887,50 @@ impl Viewer {
             } else {
                 Vec::new()
             };
+            // In-frame pass: render this page's missing visible tiles now,
+            // so the paint loop below finds them in the cache and never
+            // has to show the upscaled fallback. Tiles already inflight
+            // are left to the workers — no duplicated renders.
+            if sync.can_render() {
+                let missing: Vec<TileKey> = visible_keys
+                    .iter()
+                    .filter(|k| !self.cache.contains(k) && !self.inflight.contains(k))
+                    .copied()
+                    .collect();
+                // Open this thread's engine handle only when there is
+                // something to render with it, not on every settled frame.
+                if !missing.is_empty() && self.sync_doc.is_none() {
+                    self.sync_doc = open_sync_doc(&self.source);
+                }
+                for key in missing {
+                    if !sync.can_render() {
+                        break;
+                    }
+                    let Some(sync_doc) = self.sync_doc.as_ref() else {
+                        // This thread cannot open its own handle (odd
+                        // source); stop spending frame time on it.
+                        sync.enabled = false;
+                        break;
+                    };
+                    let started = Instant::now();
+                    match render_tile(sync_doc, key, grid.w, grid.h, false) {
+                        Ok(t) => {
+                            self.cache.insert(t);
+                            sync.record();
+                            // One slow tile can be a cold start; three in
+                            // one document is hardware that cannot keep
+                            // up — park the pass and blur like before.
+                            if started.elapsed() > SYNC_TILE_OVERRUN {
+                                self.sync_overruns += 1;
+                            }
+                        }
+                        Err(_) => {
+                            sync.enabled = false;
+                            break;
+                        }
+                    }
+                }
+            }
             let mut target_missing = false;
             for key in visible_keys {
                 let t_rect = tile_screen_rect(&grid, &key, rect.min, self.zoom_display);
@@ -808,8 +942,11 @@ impl Viewer {
                     None => {
                         target_missing = true;
                         wanted_tiles.insert(key);
-                        // Placeholder: cached coarser tiles that cover this
-                        // area, each drawn at its own (different) rect.
+                        // Placeholder — the in-frame pass above did not
+                        // cover this tile (budget spent, fast fling, or a
+                        // device where it is parked): cached coarser tiles
+                        // that cover this area, each drawn at its own
+                        // (different) rect.
                         for step in (0..key.scale_step).rev() {
                             let g0 = tile::PageTileGrid::new(
                                 page.index as u32,
@@ -1439,6 +1576,18 @@ fn neighbor_pages(dominant: usize, page_count: usize, forward: bool) -> [usize; 
     }
 }
 
+/// Open the UI thread's own engine handle for the in-frame tile renders.
+/// Mirrors the render pool's `open`: file-backed documents go through the
+/// same portable `engine_open`, byte documents open from memory. Returns
+/// None on failure — the caller disables the sync pass and the viewer
+/// carries on entirely on the pool.
+fn open_sync_doc(source: &Source) -> Option<mupdf::Document> {
+    match source {
+        Source::File(p) => crate::core::document::engine_open(p).ok(),
+        Source::Bytes(b) => mupdf::Document::from_bytes(b.as_slice(), "pdf").ok(),
+    }
+}
+
 fn visible_tile_keys(
     grid: &tile::PageTileGrid,
     rotation: u16,
@@ -1668,6 +1817,39 @@ mod tests {
         assert_eq!(v.zoom, PageLayout::MAX_ZOOM);
         v.set_zoom(0.001);
         assert_eq!(v.zoom, PageLayout::MIN_ZOOM);
+    }
+
+    #[test]
+    fn sync_pass_stops_at_either_budget() {
+        // Fresh, enabled pass renders.
+        let mut s = SyncPass::new(true);
+        assert!(s.can_render());
+
+        // Tile cap: the pass stops after its per-frame tile count even
+        // with time to spare.
+        for _ in 0..SYNC_TILES_PER_FRAME {
+            s.record();
+        }
+        assert!(!s.can_render(), "tile budget exhausted");
+
+        // Wall-clock cap: an expired deadline stops a pass that is still
+        // under the tile cap.
+        let mut s = SyncPass::new(true);
+        s.deadline = Instant::now() - Duration::from_millis(1);
+        assert!(!s.can_render(), "time budget exhausted");
+
+        // A pass disabled at construction (pinch animating, no pool, or
+        // too many slow tiles) never renders.
+        assert!(!SyncPass::new(false).can_render());
+    }
+
+    #[test]
+    fn sync_pass_is_reset_fresh_each_frame() {
+        // `ui()` builds a new pass every frame, so last frame's exhaustion
+        // never bleeds into this one: same constructor, same budgets.
+        let s = SyncPass::new(true);
+        assert_eq!(s.tiles, 0);
+        assert!(s.can_render());
     }
 
     #[test]

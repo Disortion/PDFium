@@ -42,7 +42,9 @@ Zoom *snaps* to ~1.25× steps a moment after you release the pinch, so the
 page re-rasterizes once (crisp) instead of continuously (blurry then
 crisp then blurry...). During the pinch you always see the scaled
 previous tiles — zero hitches — then the new-resolution tiles replace
-them.
+them. At a steady zoom, newly exposed rows render within the same frame
+(MuPDF keeps up), so scrolling stays crisp and never shows upscaled
+placeholders; only a fast fling or a slow device falls back to them.
 
 ## StarBoard specifics
 

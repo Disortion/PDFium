@@ -77,6 +77,15 @@ resolves fallback fonts from `/system/fonts`.) See
    outside the box, so a tile rasterizes exactly its own pixels (the
    offset-crop trick that replaced the old engine's origin-offset
    render config).
+3b. **In-frame renders while scrolling.** MuPDF rasterizes a tile in a few
+   milliseconds, so while the zoom is *settled* (no pinch animating) the
+   UI thread renders the handful of missing visible tiles itself, in the
+   same frame, through its own thread-local engine handle — a plain
+   scroll therefore never shows the upscaled coarse placeholder. The
+   pass is capped (tiles and wall-clock per frame) so cold jumps and
+   fast flings still take the async path, and it parks itself for the
+   document after a few over-budget tiles (weak hardware reverts to
+   placeholders instead of hitching).
 4. The viewer uploads finished tiles as egui textures, keeps the previous
    texture alive for one frame (no flash), and ages stale ones out of the
    LRU by a memory budget (bytes), not a count.

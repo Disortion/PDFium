@@ -65,10 +65,13 @@ binary, one app to read everything.
 - **Smooth tiled rendering** — pages render as GPU texture tiles on worker
   threads with an LRU cache, so panning and pinch-zoom (10%–600%) never
   block the UI, even on weak integrated GPUs (OpenGL/glow renderer).
-  Whole pages are prefetched in the background: while you read page N,
+  While you scroll at a steady zoom, the few newly exposed tiles render
+  within the frame itself — MuPDF keeps up — so panning stays crisp
+  instead of blurring into upscaled placeholders. Whole pages are
+  prefetched in the background: while you read page N,
   the workers already rasterize N+1 (and N−1) at the current zoom, so a
-  page turn lands on pixels that are already there — no white flash, no
-  blurry placeholder. The screen only repaints while something is
+  page turn lands on pixels that are already there — no white flash. The
+  screen only repaints while something is
   actually moving, so an idle document burns no CPU.
 - **Touch first** — pinch-to-zoom, two-finger pan with one-euro filtering,
   palm rejection, long-press, double-tap. Ledge targets stay finger-sized
