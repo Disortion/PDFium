@@ -69,15 +69,12 @@ fn run(path: PathBuf, generation: u64, tx: &flume::Sender<OpenMessage>) {
     };
     // Password check up front: MuPDF opens encrypted files fine and only
     // fails later (on page count), which would read as a broken file.
-    match doc.needs_password() {
-        Ok(true) => {
-            let _ = tx.send((
-                generation,
-                OpenEvent::Failed("This PDF is password-protected.".into()),
-            ));
-            return;
-        }
-        _ => {}
+    if let Ok(true) = doc.needs_password() {
+        let _ = tx.send((
+            generation,
+            OpenEvent::Failed("This PDF is password-protected.".into()),
+        ));
+        return;
     }
     let (count, first, meta) = match document::first_look(&doc) {
         Ok(Some(look)) => look,

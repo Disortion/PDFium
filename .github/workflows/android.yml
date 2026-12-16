@@ -38,26 +38,42 @@ jobs:
       # NDK for the cross compiler; modern NDKs only ship clang/lld. The Rust
       # linker for the android targets is wired up by .cargo/config.toml (NDK
       # clang wrappers); the PATH line below makes those wrappers resolvable.
+      # The install is verified afterwards: a silent sdkmanager failure must
+      # fail the job here, not inside mupdf-sys's C build where the
+      # CC_<target> env vars would point into a missing directory.
       - name: Install NDK
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-            "ndk;27.0.12077973" > /dev/null || true
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
-          echo "$ANDROID_HOME/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"
+          set -e
+          NDK_VERSION=27.0.12077973
+          NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
+          if [ ! -d "$NDK" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" > /dev/null
+          fi
+          if [ ! -x "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ]; then
+            echo "::error::NDK $NDK_VERSION not usable at $NDK"
+            exit 1
+          fi
+          echo "ANDROID_NDK_HOME=$NDK" >> "$GITHUB_ENV"
+          echo "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"
 
       # The `cc` crate (which drives the MuPDF Makefile) picks the NDK clang
       # from these; bindgen resolves headers against the NDK sysroot.
       - name: Wire the cross toolchain
         run: |
-          NDK="$ANDROID_HOME/ndk/27.0.12077973"
-          NDKBIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          set -e
+          NDKBIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          if [ ! -x "$NDKBIN/aarch64-linux-android23-clang" ]; then
+            echo "::error::NDK clang wrapper missing in $NDKBIN"
+            ls "$NDKBIN" || true
+            exit 1
+          fi
           echo "CC_aarch64_linux_android=$NDKBIN/aarch64-linux-android23-clang" >> "$GITHUB_ENV"
           echo "CXX_aarch64_linux_android=$NDKBIN/aarch64-linux-android23-clang++" >> "$GITHUB_ENV"
           echo "AR_aarch64_linux_android=$NDKBIN/llvm-ar" >> "$GITHUB_ENV"
           echo "CC_x86_64_linux_android=$NDKBIN/x86_64-linux-android23-clang" >> "$GITHUB_ENV"
           echo "CXX_x86_64_linux_android=$NDKBIN/x86_64-linux-android23-clang++" >> "$GITHUB_ENV"
           echo "AR_x86_64_linux_android=$NDKBIN/llvm-ar" >> "$GITHUB_ENV"
-          echo "BINDGEN_EXTRA_CLANG_ARGS=--sysroot=$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot" >> "$GITHUB_ENV"
+          echo "BINDGEN_EXTRA_CLANG_ARGS=--sysroot=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot" >> "$GITHUB_ENV"
 
       - name: Fetch assets (fonts, icons incl. Android mipmaps)
         run: python3 scripts/fetch_assets.py
@@ -91,21 +107,39 @@ jobs:
 
       - name: Install SDK bits (NDK + platform + build-tools)
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-            "ndk;27.0.12077973" \
-            "platforms;android-35" \
-            "build-tools;35.0.0" > /dev/null
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
-          echo "$ANDROID_HOME/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"
+          set -e
+          NDK_VERSION=27.0.12077973
+          NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
+          if [ ! -d "$NDK" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+              "ndk;$NDK_VERSION" \
+              "platforms;android-35" \
+              "build-tools;35.0.0" > /dev/null
+          else
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+              "platforms;android-35" \
+              "build-tools;35.0.0" > /dev/null
+          fi
+          if [ ! -x "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ]; then
+            echo "::error::NDK $NDK_VERSION not usable at $NDK"
+            exit 1
+          fi
+          echo "ANDROID_NDK_HOME=$NDK" >> "$GITHUB_ENV"
+          echo "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"
 
       - name: Wire the cross toolchain
         run: |
-          NDK="$ANDROID_HOME/ndk/27.0.12077973"
-          NDKBIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          set -e
+          NDKBIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          if [ ! -x "$NDKBIN/aarch64-linux-android23-clang" ]; then
+            echo "::error::NDK clang wrapper missing in $NDKBIN"
+            ls "$NDKBIN" || true
+            exit 1
+          fi
           echo "CC_aarch64_linux_android=$NDKBIN/aarch64-linux-android23-clang" >> "$GITHUB_ENV"
           echo "CXX_aarch64_linux_android=$NDKBIN/aarch64-linux-android23-clang++" >> "$GITHUB_ENV"
           echo "AR_aarch64_linux_android=$NDKBIN/llvm-ar" >> "$GITHUB_ENV"
-          echo "BINDGEN_EXTRA_CLANG_ARGS=--sysroot=$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot" >> "$GITHUB_ENV"
+          echo "BINDGEN_EXTRA_CLANG_ARGS=--sysroot=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot" >> "$GITHUB_ENV"
 
       - name: Fetch assets (fonts, icons incl. Android mipmaps)
         run: python3 scripts/fetch_assets.py
@@ -192,21 +226,39 @@ jobs:
 
       - name: Install SDK bits (NDK + platform + build-tools)
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-            "ndk;27.0.12077973" \
-            "platforms;android-35" \
-            "build-tools;35.0.0" > /dev/null
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
-          echo "$ANDROID_HOME/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"
+          set -e
+          NDK_VERSION=27.0.12077973
+          NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
+          if [ ! -d "$NDK" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+              "ndk;$NDK_VERSION" \
+              "platforms;android-35" \
+              "build-tools;35.0.0" > /dev/null
+          else
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+              "platforms;android-35" \
+              "build-tools;35.0.0" > /dev/null
+          fi
+          if [ ! -x "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ]; then
+            echo "::error::NDK $NDK_VERSION not usable at $NDK"
+            exit 1
+          fi
+          echo "ANDROID_NDK_HOME=$NDK" >> "$GITHUB_ENV"
+          echo "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_PATH"
 
       - name: Wire the cross toolchain
         run: |
-          NDK="$ANDROID_HOME/ndk/27.0.12077973"
-          NDKBIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          set -e
+          NDKBIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          if [ ! -x "$NDKBIN/x86_64-linux-android23-clang" ]; then
+            echo "::error::NDK clang wrapper missing in $NDKBIN"
+            ls "$NDKBIN" || true
+            exit 1
+          fi
           echo "CC_x86_64_linux_android=$NDKBIN/x86_64-linux-android23-clang" >> "$GITHUB_ENV"
           echo "CXX_x86_64_linux_android=$NDKBIN/x86_64-linux-android23-clang++" >> "$GITHUB_ENV"
           echo "AR_x86_64_linux_android=$NDKBIN/llvm-ar" >> "$GITHUB_ENV"
-          echo "BINDGEN_EXTRA_CLANG_ARGS=--sysroot=$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot" >> "$GITHUB_ENV"
+          echo "BINDGEN_EXTRA_CLANG_ARGS=--sysroot=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot" >> "$GITHUB_ENV"
 
       - name: Enable KVM
         run: |
