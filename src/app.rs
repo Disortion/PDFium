@@ -116,11 +116,40 @@ struct Settings {
     sidebar_open: bool,
     last_dir: Option<String>,
     recent: Vec<String>,
-    /// Last page (0-based) each PDF was left on, keyed by its path.
-    last_pages: std::collections::HashMap<String, usize>,
+    /// Where each PDF was left, most recent first: (key, 0-based page).
+    /// A PDF has two keys — a content fingerprint (survives moves and
+    /// renames) and its path (covers a file that was edited in place).
+    reading_spots: Vec<(String, usize)>,
 }
 
+/// How many (key, page) entries are kept.
+const MAX_SPOTS: usize = 300;
+
 impl Settings {
+    /// The remembered page for a document, by the first key that is known.
+    fn spot(&self, keys: &[String]) -> Option<usize> {
+        keys.iter().find_map(|k| {
+            self.reading_spots
+                .iter()
+                .find(|(s, _)| s == k)
+                .map(|(_, page)| *page)
+        })
+    }
+
+    /// Remember `page` under every key. Returns whether anything changed.
+    fn set_spot(&mut self, keys: &[String], page: usize) -> bool {
+        let known = self.spot(keys);
+        if known == Some(page) || (known.is_none() && page == 0) {
+            return false;
+        }
+        self.reading_spots.retain(|(s, _)| !keys.contains(s));
+        for k in keys.iter().rev() {
+            self.reading_spots.insert(0, (k.clone(), page));
+        }
+        self.reading_spots.truncate(MAX_SPOTS);
+        true
+    }
+
     fn path() -> Option<std::path::PathBuf> {
         // Desktop: the OS per-user data dir. Android: NativeActivity sets
         // no HOME, so `ProjectDirs` is None there and recents/themes would
@@ -191,6 +220,8 @@ struct Tab {
     opening_path: Option<std::path::PathBuf>,
     /// Page to jump to once the document has loaded (its last-read page).
     restore_page: Option<usize>,
+    /// Keys the reading position is filed under (fingerprint, path).
+    spot_keys: Vec<String>,
 }
 
 impl Tab {
@@ -207,6 +238,7 @@ impl Tab {
             opening: None,
             opening_path: None,
             restore_page: None,
+            spot_keys: Vec::new(),
         }
     }
 }
@@ -317,12 +349,13 @@ impl App {
         tab.gen = self.tabs.iter().map(|t| t.gen).max().unwrap_or(0) + 1;
         tab.opening = Some(file_label(&path));
         tab.opening_path = Some(path.clone());
-        tab.restore_page = self
-            .settings
-            .last_pages
-            .get(&path.display().to_string())
-            .copied()
-            .filter(|&p| p > 0);
+        // Filed by content fingerprint first, so the page survives the file
+        // being moved or renamed; the path is the fallback.
+        tab.spot_keys = crate::storage::fingerprint(&path)
+            .into_iter()
+            .chain(std::iter::once(format!("path:{}", path.display())))
+            .collect();
+        tab.restore_page = self.settings.spot(&tab.spot_keys).filter(|&p| p > 0);
         tab.open_rx = Some(loader::spawn(self.engine.clone(), path, tab.gen));
         self.status_message.clear();
         self.tabs.push(tab);
@@ -378,17 +411,15 @@ impl App {
         };
         // Still loading (or restoring): its page is not known yet and must
         // not overwrite the saved one.
-        if tab.opening.is_some() || tab.restore_page.is_some() {
+        if tab.opening.is_some()
+            || tab.restore_page.is_some()
+            || tab.spot_keys.is_empty()
+            || tab.viewer.doc.is_none()
+        {
             return;
         }
-        let Some(path) = tab.viewer.doc.as_ref().and_then(|d| d.path.as_ref()) else {
-            return;
-        };
-        let key = path.display().to_string();
         let page = tab.viewer.resume_page();
-        let known = self.settings.last_pages.get(&key).copied().unwrap_or(0);
-        if page != known {
-            self.settings.last_pages.insert(key, page);
+        if self.settings.set_spot(&tab.spot_keys, page) {
             self.pages_dirty_since = Some(now);
         }
     }

@@ -108,6 +108,11 @@ pub struct TileCache {
     clock: AtomicU64,
     used: AtomicUsize,
     budget: AtomicUsize,
+    /// Clock value at the start of the current frame. Tiles stamped after
+    /// it were painted (or just inserted) this frame and are never evicted:
+    /// a full cache must not throw away what is on screen right now.
+    /// 0 = no frame begun yet, nothing is protected.
+    frame_floor: AtomicU64,
 }
 
 impl TileCache {
@@ -117,7 +122,21 @@ impl TileCache {
             clock: AtomicU64::new(0),
             used: AtomicUsize::new(0),
             budget: AtomicUsize::new(budget_bytes),
+            frame_floor: AtomicU64::new(0),
         }
+    }
+
+    /// Start a frame: everything `get` or `insert`ed from now on is
+    /// protected from eviction until the next call.
+    pub fn begin_frame(&self) {
+        let now = self.clock.load(Ordering::Relaxed);
+        self.frame_floor.store(now, Ordering::Relaxed);
+    }
+
+    /// Is this tile cached? Unlike `get`, does not count as a use, so
+    /// bookkeeping passes cannot disturb the eviction order.
+    pub fn contains(&self, key: &TileKey) -> bool {
+        self.store.read().contains_key(key)
     }
 
     fn tick(&self) -> u64 {
@@ -172,10 +191,12 @@ impl TileCache {
         if self.bytes_used() <= limit {
             return;
         }
+        let floor = self.frame_floor.load(Ordering::Relaxed);
         let mut store = self.store.write();
         while self.used.load(Ordering::Relaxed) > limit {
             let victim = store
                 .iter()
+                .filter(|(_, e)| floor == 0 || e.last_used.load(Ordering::Relaxed) <= floor)
                 .min_by_key(|(_, e)| e.last_used.load(Ordering::Relaxed))
                 .map(|(k, _)| *k);
             let Some(victim) = victim else { break };
@@ -294,6 +315,27 @@ mod tests {
         assert_eq!(snap_scale(1.0), snap_scale(1.02));
         assert_eq!(snap_scale(5.9), 10); // snaps to the 6.0 step
         assert_ne!(snap_scale(0.4), snap_scale(0.5));
+    }
+
+    #[test]
+    fn tiles_used_this_frame_survive_eviction() {
+        let cache = TileCache::new(1024 * 1024); // 1 MiB
+        let tile = |i: u32| RenderedTile {
+            key: dummy_key(0, i, 0, 4),
+            width: 512,
+            height: 256, // 512 KiB
+            rgba: rgba_of(512 * 256 * 4),
+        };
+        cache.insert(tile(0));
+        cache.insert(tile(1));
+        cache.begin_frame();
+        // Tile 0 is on screen this frame; tile 1 is not touched.
+        assert!(cache.get(&dummy_key(0, 0, 0, 4)).is_some());
+        assert!(cache.contains(&dummy_key(0, 1, 0, 4)));
+        cache.insert(tile(2));
+        assert!(cache.contains(&dummy_key(0, 0, 0, 4)), "painted tile kept");
+        assert!(!cache.contains(&dummy_key(0, 1, 0, 4)), "idle tile evicted");
+        assert!(cache.contains(&dummy_key(0, 2, 0, 4)));
     }
 
     #[test]

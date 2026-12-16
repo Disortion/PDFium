@@ -243,3 +243,54 @@ mod tests {
         assert_eq!(actual[0].rects, expected[0].rects);
     }
 }
+
+/// A cheap identity for a PDF that survives moving and renaming: its size
+/// plus an FNV-1a hash of the first and last 64 KiB. Used to remember where
+/// a document was left. `None` if the file cannot be read.
+pub fn fingerprint(path: &std::path::Path) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    const CHUNK: u64 = 64 * 1024;
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut feed = |bytes: &[u8]| {
+        for b in bytes {
+            hash ^= u64::from(*b);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    let mut head = vec![0u8; CHUNK.min(len) as usize];
+    file.read_exact(&mut head).ok()?;
+    feed(&head);
+    if len > CHUNK {
+        let tail_len = CHUNK.min(len - CHUNK);
+        file.seek(SeekFrom::Start(len - tail_len)).ok()?;
+        let mut tail = vec![0u8; tail_len as usize];
+        file.read_exact(&mut tail).ok()?;
+        feed(&tail);
+    }
+    Some(format!("fp:{len:x}-{hash:016x}"))
+}
+
+#[cfg(test)]
+mod fingerprint_tests {
+    use super::fingerprint;
+
+    #[test]
+    fn same_content_same_fingerprint_even_after_a_move() {
+        let dir = std::env::temp_dir().join(format!("pdfium-fp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("a.pdf");
+        let b = dir.join("renamed.pdf");
+        let c = dir.join("other.pdf");
+        let body: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&a, &body).unwrap();
+        std::fs::write(&c, &body[..199_000]).unwrap();
+        let fa = fingerprint(&a).unwrap();
+        std::fs::rename(&a, &b).unwrap();
+        assert_eq!(fingerprint(&b), Some(fa.clone()));
+        assert_ne!(fingerprint(&c), Some(fa));
+        assert!(fingerprint(&dir.join("missing.pdf")).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

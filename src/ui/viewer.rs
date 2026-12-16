@@ -739,6 +739,9 @@ impl Viewer {
             }
         }
 
+        // Whatever is painted from here on is protected from eviction.
+        self.cache.begin_frame();
+
         // ---- Paint visible pages ----
         let view_h_doc = canvas.height() / self.zoom_display;
         let scroll_direction = self
@@ -931,7 +934,7 @@ impl Viewer {
         }
 
         // Drop textures of tiles the cache has evicted.
-        self.textures.retain(|k, _| self.cache.get(k).is_some());
+        self.textures.retain(|k, _| self.cache.contains(k));
 
         // ---- Whole-page prefetch: make page turns instant ----
         // Once the visible band is scheduled, render the *entire* next
@@ -964,7 +967,7 @@ impl Viewer {
                 let missing: Vec<TileKey> = grid
                     .all_tiles()
                     .into_iter()
-                    .filter(|k| self.cache.get(k).is_none() && !self.inflight.contains(k))
+                    .filter(|k| !self.cache.contains(k) && !self.inflight.contains(k))
                     .collect();
                 // Upper-bound cost: every missing tile at full size.
                 let cost = missing.len() * tile::TILE as usize * tile::TILE as usize * 4;
