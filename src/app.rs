@@ -900,10 +900,18 @@ impl App {
                 self.apply_action(a);
             }
 
+            // Phones: the find sidebar takes nearly the whole width instead
+            // of squeezing the page (and the ledges) into a sliver.
+            let screen_w = ctx.input(|i| i.content_rect().width());
+            let sidebar_w = if screen_w < 600.0 {
+                (screen_w - 48.0).max(200.0)
+            } else {
+                280.0
+            };
             if self.search_open && !self.board_mode {
                 let mut sidebar_event = None;
                 egui::Panel::left("sidebar")
-                    .exact_size(280.0)
+                    .exact_size(sidebar_w)
                     .frame(
                         egui::Frame::new()
                             .fill(self.theme.panel_bg)
@@ -999,21 +1007,25 @@ impl App {
                             palette_open: tab.viewer.style.palette_open(),
                             ink_color: tab.viewer.style.color,
                         };
-                        let mut push = |a: ToolbarAction| ledge_actions.push(a);
-                        floating = crate::ui::toolbar::show_ledge(
-                            &ctx,
-                            ui.max_rect(),
-                            &self.theme,
-                            &mut self.toolbar,
-                            view,
-                            LedgeInk {
-                                style: &mut tab.viewer.style,
-                                action: &mut ink_action,
-                            },
-                            ToolbarCtx {
-                                on_action: &mut push,
-                            },
-                        );
+                        // Too narrow for the ledges (find sidebar open on a
+                        // phone): leave them out rather than stack them.
+                        if ui.max_rect().width() >= 160.0 {
+                            let mut push = |a: ToolbarAction| ledge_actions.push(a);
+                            floating = crate::ui::toolbar::show_ledge(
+                                &ctx,
+                                ui.max_rect(),
+                                &self.theme,
+                                &mut self.toolbar,
+                                view,
+                                LedgeInk {
+                                    style: &mut tab.viewer.style,
+                                    action: &mut ink_action,
+                                },
+                                ToolbarCtx {
+                                    on_action: &mut push,
+                                },
+                            );
+                        }
                     }
                 });
             for a in ledge_actions.drain(..) {
@@ -1059,7 +1071,7 @@ impl App {
                         &self.theme,
                         &mut tab.sidebar.osk,
                         &mut tab.sidebar.query,
-                        280.0, // keep clear of the open find sidebar
+                        sidebar_w, // keep clear of the open find sidebar
                     );
                     floating.push(osk_rect);
                     osk_event = ev;
@@ -1089,10 +1101,12 @@ impl App {
                         egui::Frame::new()
                             .fill(self.theme.panel_bg)
                             .stroke(egui::Stroke::new(1.5, self.theme.danger))
-                            .corner_radius(14)
+                            .corner_radius(18)
                             .inner_margin(egui::Margin::symmetric(16, 10))
+                            .shadow(Theme::panel_shadow())
                             .show(ui, |ui| {
-                                ui.horizontal(|ui| {
+                                ui.set_max_width((screen_w - 48.0).max(160.0));
+                                ui.horizontal_wrapped(|ui| {
                                     ui.label(
                                         egui::RichText::new(&self.status_message)
                                             .size(15.0)
@@ -1184,7 +1198,7 @@ impl App {
                             if !self.exit_error.is_empty() {
                                 ui.colored_label(egui::Color32::RED, &self.exit_error);
                             }
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 if icons::text_button(ui, Icon::Save, save_label, &self.theme, true)
                                     .on_hover_text("Save your drawings")
                                     .clicked()

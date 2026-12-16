@@ -27,13 +27,20 @@ pub fn show(
     open: &mut bool,
 ) -> Option<Mode> {
     let mut picked = None;
+    // Fit phones: never wider or taller than the screen, scroll the rest.
+    let screen = ctx.input(|i| i.content_rect());
+    let width = (screen.width() - 24.0).clamp(240.0, 520.0);
+    let height = (screen.height() - 24.0).max(200.0);
     egui::Window::new("settings-page")
         .title_bar(false)
         .collapsible(false)
         .resizable(false)
         .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-        .min_width(300.0)
-        .default_width(520.0)
+        .min_width(width.min(300.0))
+        .default_width(width)
+        .max_width(width)
+        .max_height(height)
+        .vscroll(true)
         .show(ctx, |ui| {
             egui::Frame::new()
                 .inner_margin(egui::Margin::same(18))
@@ -123,7 +130,7 @@ fn section_label(ui: &mut Ui, theme: &Theme, text: &str) {
 /// strip. The chosen mode gets an accent ring.
 fn theme_cards(ui: &mut Ui, current: Mode, theme: &Theme) -> Option<Mode> {
     let mut picked = None;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::splat(10.0);
         for mode in [Mode::Light, Mode::Dark, Mode::Sepia, Mode::Midnight] {
             if theme_card(ui, mode, mode == current, theme) {

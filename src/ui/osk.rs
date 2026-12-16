@@ -94,7 +94,7 @@ pub fn show(
             egui::Frame::new()
                 .fill(theme.bar_bg)
                 .stroke(egui::Stroke::new(1.0, theme.hairline))
-                .corner_radius(14)
+                .corner_radius(18)
                 .inner_margin(egui::Margin::same(12))
                 .shadow(Theme::panel_shadow())
                 .show(ui, |ui| {
