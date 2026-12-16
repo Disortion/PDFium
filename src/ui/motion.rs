@@ -49,11 +49,11 @@ pub fn spring(ctx: &Context, key: Id, from: f32, target: f32, stiffness: f32, da
 /// A bar arriving: 0 → 1 with a lively overshoot. Use `(1 - t)` as the
 /// distance still to travel and `t` (clamped) as the opacity.
 pub fn slide_in(ctx: &Context, name: &str, from: f32) -> f32 {
-    spring(ctx, Id::new(("slide-in", name)), from, 1.0, 320.0, 21.0)
+    spring(ctx, Id::unique(("slide-in", name)), from, 1.0, 320.0, 21.0)
 }
 
 /// A panel opening (`open`) or closing: 0 → 1 without overshoot.
 pub fn reveal(ctx: &Context, name: &str, open: bool) -> f32 {
     let target = if open { 1.0 } else { 0.0 };
-    spring(ctx, Id::new(("reveal", name)), 0.0, target, 380.0, 39.0)
+    spring(ctx, Id::unique(("reveal", name)), 0.0, target, 380.0, 39.0)
 }

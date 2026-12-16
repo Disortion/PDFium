@@ -15,7 +15,7 @@ const FADE: f64 = 0.5;
 /// Paint the cover for the first moments of the app's life.
 pub fn paint(ctx: &Context, theme: &Theme) {
     let abs = ctx.input(|i| i.time);
-    let key = Id::new("splash-t0");
+    let key = Id::unique("splash-t0");
     let t0 = ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(key, || abs));
     let now = abs - t0;
     if now >= HOLD + FADE {
@@ -29,10 +29,10 @@ pub fn paint(ctx: &Context, theme: &Theme) {
     let alpha = 1.0 - out;
 
     // The logo bounces in on a loose spring; the title follows a beat later.
-    let pop = motion::spring(ctx, Id::new("splash-pop"), 0.0, 1.0, 190.0, 13.0);
-    let rise = motion::spring(ctx, Id::new("splash-rise"), -0.5, 1.0, 170.0, 20.0);
+    let pop = motion::spring(ctx, Id::unique("splash-pop"), 0.0, 1.0, 190.0, 13.0);
+    let rise = motion::spring(ctx, Id::unique("splash-rise"), -0.5, 1.0, 170.0, 20.0);
 
-    let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("splash")));
+    let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::unique("splash")));
     painter.rect_filled(screen, 0.0, theme.canvas_bg.gamma_multiply(alpha));
 
     let size = 104.0 * (0.5 + 0.5 * pop.max(0.0)) * (1.0 + 0.14 * out);
