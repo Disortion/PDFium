@@ -152,7 +152,17 @@ jobs:
         run: python3 scripts/fetch_assets.py
 
       - name: Build + package + sign APK
-        run: python3 scripts/make_apk.py
+        # On a vX.Y.Z tag the APK versions itself from the tag (same
+        # source as the Windows installers); anywhere else — nightly
+        # smokes, manual runs, local builds — the version is Cargo.toml's.
+        run: |
+          set -e
+          REF="${GITHUB_REF_NAME:-}"
+          if [[ "$REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            python3 scripts/make_apk.py --version "${REF#v}"
+          else
+            python3 scripts/make_apk.py
+          fi
         env:
           ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
           ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}

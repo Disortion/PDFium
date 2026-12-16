@@ -3,7 +3,9 @@
 
 Pipeline (each step uses a stock SDK command; no AndroidX, no Java sources):
   1. aapt2 compile/link — resources + manifest, with the versionCode/
-     versionName derived from Cargo.toml.
+     versionName from --version, falling back to Cargo.toml. The release
+     workflow passes the tag's version, so releases version themselves
+     from the tag; Cargo.toml only versions local builds.
   2. cargo build --release --target aarch64-linux-android --no-default-features
      (produces target/aarch64-linux-android/release/libbutterpdf.so — MuPDF
      and everything else compiled in; it is the only native library).
@@ -15,6 +17,7 @@ Usage:
   python3 scripts/make_apk.py                # release arm64
   python3 scripts/make_apk.py --debug        # debug build + debug keystore
   python3 scripts/make_apk.py --target x86_64  # for the emulator
+  python3 scripts/make_apk.py --version 6.3.0  # tag-driven release build
 """
 from __future__ import annotations
 
@@ -55,9 +58,15 @@ def cargo_version() -> tuple[int, int, int, str]:
         line = line.strip()
         if line.startswith("version"):
             v = line.split("=", 1)[1].strip().strip('"')
-            major, minor, patch = (int(x) for x in v.split("."))
-            return major, minor, patch, v
+            return parse_version(v)
     raise RuntimeError("version not found in Cargo.toml")
+
+
+def parse_version(s: str) -> tuple[int, int, int, str]:
+    """A strict `X.Y.Z` — the release tags carry exactly this (minus the
+    leading `v`), and aapt2 rejects anything fancier anyway."""
+    major, minor, patch = (int(x) for x in s.split("."))
+    return major, minor, patch, s
 
 
 def version_code(major: int, minor: int, patch: int) -> int:
@@ -115,12 +124,22 @@ def main() -> int:
     ap.add_argument("--target", default="aarch64",
                     choices=["aarch64", "x86_64"], help="Android ABI to build")
     ap.add_argument("--out", default=None, help="output APK path")
+    ap.add_argument(
+        "--version",
+        default=None,
+        metavar="X.Y.Z",
+        help="APK version override. The release workflow passes the tag's "
+             "version so releases version themselves from the tag; unset, "
+             "the APK carries the Cargo.toml version (local builds).",
+    )
     args = ap.parse_args()
 
     profile = "debug" if args.debug else "release"
     rust_target = f"{args.target}-linux-android"
 
-    major, minor, patch, vstr = cargo_version()
+    major, minor, patch, vstr = (
+        parse_version(args.version) if args.version else cargo_version()
+    )
     vcode = version_code(major, minor, patch)
     label = "debug" if args.debug else "release"
     out = args.out or os.path.join(ROOT, "dist", f"ButterPDF-{vstr}-android-{args.target}-{label}.apk")

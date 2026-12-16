@@ -67,7 +67,10 @@ python3 scripts/make_apk.py                     # -> dist/ButterPDF-*.apk
 Gradle, no AndroidX, no Java sources: `aapt2 compile+link`, `cargo build
 --release` (which compiles MuPDF from source for the target), `zipalign
 -f 4096` (16 KB page alignment, required on Android 15+), `apksigner`.
-Version code/name come from `Cargo.toml`. Without `ANDROID_KEYSTORE` in the
+Version code/name come from `--version`, which the release workflow sets
+from the tag (releases version themselves from the tag, like the Windows
+installers); without it — local builds — the APK carries the
+`Cargo.toml` version. Without `ANDROID_KEYSTORE` in the
 environment it signs with a generated local debug keystore, so the first
 `make_apk.py` always succeeds; set the secret (upload it to the repo as
 `ANDROID_KEYSTORE`/`ANDROID_KEYSTORE_PASS`) for store-ready builds.
