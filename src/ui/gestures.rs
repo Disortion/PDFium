@@ -76,6 +76,14 @@ pub struct GestureConfig {
     /// How long (s) a drawing contact is held back so a second finger can
     /// turn it into a two-finger pan. 0 disables the delay.
     pub pan_grace: f32,
+    /// Two fingers must travel this far (px) before the page starts to
+    /// follow them, so resting or jittery fingers never nudge the page.
+    pub two_finger_slop: f32,
+    /// Fraction of the two-finger drag the page follows (1.0 = 1:1).
+    pub two_finger_pan_gain: f32,
+    /// The finger spread must change by this fraction before a pinch
+    /// starts; until then distance jitter is ignored and the drag only pans.
+    pub pinch_slop: f32,
 }
 
 impl Default for GestureConfig {
@@ -90,6 +98,9 @@ impl Default for GestureConfig {
             zoom_min: 0.10,
             zoom_max: 6.0,
             pan_grace: 0.04,
+            two_finger_slop: 14.0,
+            two_finger_pan_gain: 0.65,
+            pinch_slop: 0.06,
         }
     }
 }
@@ -160,6 +171,13 @@ pub struct GestureEngine {
     /// Pending filtered pan delta for this frame.
     pan: Vec2,
     pinch_anchor: Option<(Pos2, f32)>, // (midpoint, start distance)
+    /// Two-finger state: previous midpoint / spread, what has crossed the
+    /// slop so far. Pan and zoom go out once per frame (`emit_two`), not
+    /// once per touch event.
+    two_prev: (Pos2, f32),
+    two_pan_on: bool,
+    two_pinch_on: bool,
+    two_mid: Pos2,
     last_tap: Option<(Pos2, f64)>,
     /// One-euro per contact.
     filters: Vec<(egui::TouchId, EuroFilter)>,
@@ -208,6 +226,10 @@ impl GestureEngine {
             last_pen: None,
             pan: Vec2::ZERO,
             pinch_anchor: None,
+            two_prev: (Pos2::ZERO, 1.0),
+            two_pan_on: false,
+            two_pinch_on: false,
+            two_mid: Pos2::ZERO,
             last_tap: None,
             filters: Vec::new(),
             down_pos: None,
@@ -298,10 +320,12 @@ impl GestureEngine {
                                 // Pinch starts: freeze the anchor.
                                 let a = self.contacts[0];
                                 let b = self.contacts[1];
-                                self.pinch_anchor = Some((
-                                    ((a.pos.to_vec2() + b.pos.to_vec2()) / 2.0).to_pos2(),
-                                    a.pos.distance(b.pos),
-                                ));
+                                let mid0 = ((a.pos.to_vec2() + b.pos.to_vec2()) / 2.0).to_pos2();
+                                let dist0 = a.pos.distance(b.pos).max(1.0);
+                                self.pinch_anchor = Some((mid0, dist0));
+                                self.two_reset();
+                                self.two_prev = (mid0, dist0);
+                                self.two_mid = mid0;
                             } else if self.contacts.len() == 1 {
                                 self.down_pos = Some(*pos);
                                 self.down_time = Some(time);
@@ -338,34 +362,11 @@ impl GestureEngine {
                                     let _ = filtered;
                                 }
                                 2 => {
-                                    let a = self.contacts[0].pos;
-                                    let b = self.contacts[1].pos;
-                                    let mid = ((a.to_vec2() + b.to_vec2()) / 2.0).to_pos2();
-                                    let dist = a.distance(b).max(1.0);
-                                    if let Some((prev_mid, prev_dist)) = self.pinch_anchor {
-                                        let factor = dist / prev_dist.max(1.0);
-                                        let pan = mid - prev_mid;
-                                        let pan_ok = pan.length() > 0.5;
-                                        let zoom_ok = (factor - 1.0).abs() > 0.01;
-                                        // Two fingers also drag the page.
-                                        if pan_ok {
-                                            out.push(Gesture::Pan(pan));
-                                        }
-                                        if zoom_ok {
-                                            out.push(Gesture::Pinch {
-                                                factor,
-                                                center: mid,
-                                            });
-                                        }
-                                        // Only advance what was consumed, so slow
-                                        // movement accumulates instead of vanishing.
-                                        self.pinch_anchor = Some((
-                                            if pan_ok { mid } else { prev_mid },
-                                            if zoom_ok { dist } else { prev_dist },
-                                        ));
-                                    } else {
-                                        self.pinch_anchor = Some((mid, dist));
-                                    }
+                                    // Judged once per frame from where both
+                                    // fingers ended up (see `emit_two`): the
+                                    // events of one frame arrive one finger
+                                    // at a time, and each alone looks like a
+                                    // pinch.
                                 }
                                 _ => {}
                             }
@@ -399,6 +400,11 @@ impl GestureEngine {
                     }
                     egui::TouchPhase::End | egui::TouchPhase::Cancel => {
                         self.filters.retain(|(fid, _)| fid != id);
+                        if self.contacts.len() == 2 {
+                            // A finger lifts: hand over what was batched.
+                            self.emit_two(&mut out);
+                            self.two_reset();
+                        }
                         if let Some(idx) = self.contacts.iter().position(|c| c.id == *id) {
                             self.contacts.remove(idx);
                         }
@@ -550,11 +556,80 @@ impl GestureEngine {
             self.last_pointer = None;
         }
 
+        if self.contacts.len() == 2 {
+            self.emit_two(&mut out);
+        }
         if self.pan != Vec2::ZERO {
             out.push(Gesture::Pan(self.pan));
             self.pan = Vec2::ZERO;
         }
         out
+    }
+
+    fn two_reset(&mut self) {
+        self.two_pan_on = false;
+        self.two_pinch_on = false;
+    }
+
+    /// Judge the two-finger motion from where both fingers are now and
+    /// send it as at most one pan and one pinch.
+    fn emit_two(&mut self, out: &mut Vec<Gesture>) {
+        if self.contacts.len() != 2 {
+            return;
+        }
+        let Some((start_mid, start_dist)) = self.pinch_anchor else {
+            return;
+        };
+        let a = self.contacts[0].pos;
+        let b = self.contacts[1].pos;
+        let mid = ((a.to_vec2() + b.to_vec2()) / 2.0).to_pos2();
+        let dist = a.distance(b).max(1.0);
+        self.two_mid = mid;
+        let (prev_mid, prev_dist) = self.two_prev;
+        let gain = self.cfg.two_finger_pan_gain;
+        let mut pan = Vec2::ZERO;
+        let mut zoom = 1.0_f32;
+        // Pan: a dead zone first, then follow from the edge of it (no jump).
+        if self.two_pan_on {
+            pan = (mid - prev_mid) * gain;
+            self.two_prev.0 = mid;
+        } else {
+            let off = mid - start_mid;
+            let slop = self.cfg.two_finger_slop;
+            if off.length() > slop {
+                self.two_pan_on = true;
+                pan = (off - off.normalized() * slop) * gain;
+                self.two_prev.0 = mid;
+            }
+        }
+        // Pinch: ignore spread jitter until it clearly changes.
+        let slop = self.cfg.pinch_slop;
+        if self.two_pinch_on {
+            zoom = dist / prev_dist.max(1.0);
+            self.two_prev.1 = dist;
+        } else {
+            let ratio = dist / start_dist.max(1.0);
+            if (ratio - 1.0).abs() > slop {
+                self.two_pinch_on = true;
+                let edge = if ratio > 1.0 { 1.0 + slop } else { 1.0 - slop };
+                zoom = ratio / edge;
+                self.two_prev.1 = dist;
+            }
+        }
+        if pan.length() > 0.3 {
+            out.push(Gesture::Pan(pan));
+        } else if pan != Vec2::ZERO {
+            // Too small to bother the page with yet: keep it for later.
+            self.two_prev.0 = prev_mid;
+        }
+        if (zoom - 1.0).abs() > 0.002 {
+            out.push(Gesture::Pinch {
+                factor: zoom,
+                center: mid,
+            });
+        } else if zoom != 1.0 {
+            self.two_prev.1 = prev_dist;
+        }
     }
 
     fn filter_for(&mut self, id: egui::TouchId, pos: Pos2, t: f64) -> Pos2 {
@@ -684,7 +759,7 @@ mod tests {
     }
 
     #[test]
-    fn slow_two_finger_movement_still_pans() {
+    fn two_finger_jitter_does_not_pan() {
         let mut g = engine();
         g.on_event(&touch(1, egui::TouchPhase::Start, (100.0, 100.0)), 0.0);
         g.on_event(&touch(2, egui::TouchPhase::Start, (200.0, 100.0)), 0.01);
@@ -693,10 +768,30 @@ mod tests {
             let y = 100.0 + 0.4 * i as f32;
             all.extend(g.on_event(&touch(1, egui::TouchPhase::Move, (100.0, y)), 0.1));
             all.extend(g.on_event(&touch(2, egui::TouchPhase::Move, (200.0, y)), 0.1));
+            all.extend(g.on_frame(None, 0.1 + 0.016 * i as f64));
+        }
+        assert!(
+            !all.iter()
+                .any(|e| matches!(e, Gesture::Pan(_) | Gesture::Pinch { .. })),
+            "small wobble must not move the page: {all:?}"
+        );
+    }
+
+    #[test]
+    fn slow_two_finger_movement_still_pans() {
+        let mut g = engine();
+        g.on_event(&touch(1, egui::TouchPhase::Start, (100.0, 100.0)), 0.0);
+        g.on_event(&touch(2, egui::TouchPhase::Start, (200.0, 100.0)), 0.01);
+        let mut all = Vec::new();
+        for i in 1..=60 {
+            let y = 100.0 + 0.4 * i as f32;
+            all.extend(g.on_event(&touch(1, egui::TouchPhase::Move, (100.0, y)), 0.1));
+            all.extend(g.on_event(&touch(2, egui::TouchPhase::Move, (200.0, y)), 0.1));
+            all.extend(g.on_frame(None, 0.1 + 0.016 * i as f64));
         }
         assert!(
             all.iter().any(|e| matches!(e, Gesture::Pan(_))),
-            "sub-pixel steps accumulate into a pan: {all:?}"
+            "sustained slow steps accumulate into a pan: {all:?}"
         );
     }
 
@@ -735,10 +830,9 @@ mod tests {
         g.on_event(&touch(1, egui::TouchPhase::Start, (100.0, 100.0)), 0.0);
         g.on_event(&touch(2, egui::TouchPhase::Start, (300.0, 100.0)), 0.01);
         // Spread fingers
-        let evs = g.on_event(&touch(1, egui::TouchPhase::Move, (80.0, 100.0)), 0.10);
-        // contact 1 moved closer... move 1 away instead:
-        let _ = evs;
-        let evs2 = g.on_event(&touch(1, egui::TouchPhase::Move, (40.0, 100.0)), 0.20);
+        let _ = g.on_event(&touch(1, egui::TouchPhase::Move, (80.0, 100.0)), 0.10);
+        let mut evs2 = g.on_event(&touch(1, egui::TouchPhase::Move, (40.0, 100.0)), 0.20);
+        evs2.extend(g.on_frame(None, 0.21));
         assert!(
             evs2.iter()
                 .any(|e| matches!(e, Gesture::Pinch { factor, .. } if *factor > 1.05)),

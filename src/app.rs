@@ -116,6 +116,8 @@ struct Settings {
     sidebar_open: bool,
     last_dir: Option<String>,
     recent: Vec<String>,
+    /// Last page (0-based) each PDF was left on, keyed by its path.
+    last_pages: std::collections::HashMap<String, usize>,
 }
 
 impl Settings {
@@ -187,6 +189,8 @@ struct Tab {
     opening: Option<String>,
     /// Path of the file being opened, recorded as "recent" once it loads.
     opening_path: Option<std::path::PathBuf>,
+    /// Page to jump to once the document has loaded (its last-read page).
+    restore_page: Option<usize>,
 }
 
 impl Tab {
@@ -202,6 +206,7 @@ impl Tab {
             gen: 0,
             opening: None,
             opening_path: None,
+            restore_page: None,
         }
     }
 }
@@ -232,6 +237,8 @@ pub struct App {
     exit_confirmation: Option<ConfirmTarget>,
     exit_error: String,
     allow_exit: bool,
+    /// When the remembered page last changed and is still unsaved.
+    pages_dirty_since: Option<f64>,
     governor: Governor,
     /// Native open-file dialog running on its own thread, if any.
     dialog: Option<FileDialog>,
@@ -265,6 +272,7 @@ impl App {
             exit_confirmation: None,
             exit_error: String::new(),
             allow_exit: false,
+            pages_dirty_since: None,
             governor: Governor::new(),
             theme_dirty: true,
         }
@@ -309,6 +317,12 @@ impl App {
         tab.gen = self.tabs.iter().map(|t| t.gen).max().unwrap_or(0) + 1;
         tab.opening = Some(file_label(&path));
         tab.opening_path = Some(path.clone());
+        tab.restore_page = self
+            .settings
+            .last_pages
+            .get(&path.display().to_string())
+            .copied()
+            .filter(|&p| p > 0);
         tab.open_rx = Some(loader::spawn(self.engine.clone(), path, tab.gen));
         self.status_message.clear();
         self.tabs.push(tab);
@@ -343,11 +357,55 @@ impl App {
         self.close_tab_now(i);
     }
 
+    /// Remember the page the active tab is on, so the same PDF reopens
+    /// there. The settings file is written a moment after the last page
+    /// change rather than on every page turn.
+    fn track_page(&mut self, ctx: &egui::Context, now: f64) {
+        self.record_page(self.active, now);
+        if let Some(since) = self.pages_dirty_since {
+            if now - since >= 0.8 {
+                self.flush_pages();
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(900));
+            }
+        }
+    }
+
+    /// Note tab `i`'s current page in the settings (memory only).
+    fn record_page(&mut self, i: usize, now: f64) {
+        let Some(tab) = self.tabs.get(i) else {
+            return;
+        };
+        // Still loading (or restoring): its page is not known yet and must
+        // not overwrite the saved one.
+        if tab.opening.is_some() || tab.restore_page.is_some() {
+            return;
+        }
+        let Some(path) = tab.viewer.doc.as_ref().and_then(|d| d.path.as_ref()) else {
+            return;
+        };
+        let key = path.display().to_string();
+        let page = tab.viewer.resume_page();
+        let known = self.settings.last_pages.get(&key).copied().unwrap_or(0);
+        if page != known {
+            self.settings.last_pages.insert(key, page);
+            self.pages_dirty_since = Some(now);
+        }
+    }
+
+    fn flush_pages(&mut self) {
+        if self.pages_dirty_since.take().is_some() {
+            self.settings.save();
+        }
+    }
+
     /// Remove tab `i` outright, promoting its neighbour to the front.
     fn close_tab_now(&mut self, i: usize) {
         if i >= self.tabs.len() {
             return;
         }
+        self.record_page(i, 0.0);
+        self.flush_pages();
         self.tabs.remove(i);
         if self.tabs.is_empty() {
             self.active = 0;
@@ -411,6 +469,11 @@ impl App {
                             self.settings.recent.truncate(8);
                             self.settings.last_dir = path.parent().map(|p| p.display().to_string());
                             self.settings.save();
+                        }
+                        if let Some(page) = tab.restore_page.take() {
+                            if page < tab.viewer.page_count() {
+                                tab.viewer.jump_to_page_now(page);
+                            }
                         }
                         tab.opening = None;
                     }
@@ -596,9 +659,13 @@ impl App {
         self.poll_dialog();
         self.poll_search(dt);
         let now = ctx.input(|i| i.time);
+        self.track_page(ctx, now);
         let total_cache: usize = self.tabs.iter().map(|t| t.viewer.cache.bytes_used()).sum();
         if let Some(reading) = self.governor.poll(now, total_cache) {
             self.apply_memory(reading);
+        }
+        if ctx.input(|i| i.viewport().close_requested()) {
+            self.flush_pages();
         }
         if ctx.input(|i| i.viewport().close_requested()) && !self.allow_exit {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);

@@ -566,6 +566,21 @@ impl Viewer {
             .unwrap_or(0)
     }
 
+    /// The page to remember for this document (the one filling the view).
+    pub fn resume_page(&self) -> usize {
+        self.current_page(self.canvas_h.max(1.0))
+    }
+
+    /// Put the top of page `index` at the top of the view, at once.
+    pub fn jump_to_page_now(&mut self, index: usize) {
+        if let Some(top) = self.layout.page_top(index) {
+            self.scroll_target = None;
+            self.velocity = 0.0;
+            self.scroll_top = (top - 8.0).max(0.0);
+            self.clamp_scroll();
+        }
+    }
+
     pub fn zoom_about(&mut self, factor: f32, center: Pos2, canvas: Rect) {
         let new_zoom = (self.zoom * factor).clamp(PageLayout::MIN_ZOOM, PageLayout::MAX_ZOOM);
         if new_zoom == self.zoom {

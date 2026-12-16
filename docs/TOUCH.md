@@ -24,7 +24,7 @@ with StarBoard boards as the reference hardware.
 | Connect toggle (ink palette) | Shows dots on drawn shapes; line ends and shape corners snap onto them |
 | Undo / redo buttons (top strip) | Step the ink back or forward (Ctrl+Z / Ctrl+Y) |
 | Two-finger pinch | Zoom about the pinch center (10%–600%) |
-| Two-finger drag | Pan (filtered) |
+| Two-finger drag | Pan (small dead zone, damped, one update per frame) |
 | Tap | Follow link / select |
 | Double tap | (reserved) |
 | Long press (~0.5s) | (reserved) |

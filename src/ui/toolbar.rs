@@ -26,6 +26,14 @@ use crate::ui::theme::{Mode, Theme, DIAL_SIZE, TOP_STRIP_HEIGHT};
 const LEDGE_BUTTON: f32 = 48.0;
 /// Below this canvas width the ledges hug the screen edges more tightly.
 const NARROW_WIDTH: f32 = 480.0;
+/// Width of the left ledge that is not the scrolling chips: frame padding
+/// and stroke, the pen button, Done, two separators and the gaps between
+/// them (kept a little generous on purpose).
+const LEDGE_CHROME: f32 = 200.0;
+/// Padding and stroke around the page dial (8 + 8 margin, 1 + 1 stroke).
+const DIAL_FRAME: f32 = 18.0;
+/// Clear space kept between the palette and the page dial.
+const LEDGE_GAP: f32 = 16.0;
 
 /// Everything the toolbar can ask the app to do.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -407,8 +415,17 @@ pub fn show_ledge(
                             sep(ui);
                             // Keep clear of the dial on the right; the
                             // palette scrolls inside whatever remains.
-                            let room =
-                                (canvas.width() - 2.0 * margin - DIAL_SIZE.x - 120.0).max(56.0);
+                            // Everything on the row besides the chips: the
+                            // pen, Done, separators, item gaps and frame
+                            // padding (LEDGE_CHROME), plus the dial's own
+                            // frame (DIAL_FRAME) and a gap between the two
+                            // ledges, so the palette never reaches the dial.
+                            let room = (canvas.width()
+                                - 2.0 * margin
+                                - (DIAL_SIZE.x + DIAL_FRAME)
+                                - LEDGE_GAP
+                                - LEDGE_CHROME)
+                                .max(56.0);
                             if let Some(a) = inkbar::chips(ui, theme, ink.style, room) {
                                 *ink.action = Some(a);
                             }
