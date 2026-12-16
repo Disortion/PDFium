@@ -227,7 +227,14 @@ pub fn scan_skip() -> Vec<PathBuf> {
         let mut v = Vec::new();
         if let Some(d) = directories::UserDirs::new() {
             let home = d.home_dir().to_path_buf();
-            for n in ["AppData", "Library", "node_modules", ".cargo", "target", "snap"] {
+            for n in [
+                "AppData",
+                "Library",
+                "node_modules",
+                ".cargo",
+                "target",
+                "snap",
+            ] {
                 v.push(home.join(n));
             }
         }

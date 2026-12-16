@@ -666,12 +666,9 @@ impl Whiteboard {
                                 }
                                 if self.style.palette_open() {
                                     ui.separator();
-                                    let room = (canvas.width()
-                                        - 2.0 * margin
-                                        - NAV_LEDGE
-                                        - 16.0
-                                        - 200.0)
-                                        .max(56.0);
+                                    let room =
+                                        (canvas.width() - 2.0 * margin - NAV_LEDGE - 16.0 - 200.0)
+                                            .max(56.0);
                                     if let Some(a) = inkbar::chips(
                                         ui,
                                         theme,

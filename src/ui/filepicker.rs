@@ -85,7 +85,9 @@ pub fn scan_pdfs(root: &Path, skip: &[PathBuf]) -> Vec<Entry> {
     let mut out = Vec::new();
     let mut stack = vec![(root.to_path_buf(), 0usize)];
     while let Some((dir, depth)) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
             if name.starts_with('.') {
@@ -170,7 +172,11 @@ pub fn list_dir(dir: &Path) -> std::io::Result<Vec<Entry>> {
                 name,
                 path,
                 is_dir,
-                size: if is_dir { 0 } else { meta.as_ref().map_or(0, |m| m.len()) },
+                size: if is_dir {
+                    0
+                } else {
+                    meta.as_ref().map_or(0, |m| m.len())
+                },
                 modified: meta.and_then(|m| m.modified().ok()),
             });
         }
@@ -440,7 +446,9 @@ impl FilePicker {
             if !self.scan_done {
                 ui.label(RichText::new("Looking for PDFs\u{2026}").color(theme.bar_text_muted));
             } else if self.all.is_empty() {
-                ui.label(RichText::new("No PDFs found on this device.").color(theme.bar_text_muted));
+                ui.label(
+                    RichText::new("No PDFs found on this device.").color(theme.bar_text_muted),
+                );
             } else {
                 ui.label(
                     RichText::new(format!("{} PDFs", self.all.len()))
@@ -611,9 +619,16 @@ mod tests {
 
     #[test]
     fn sorts_by_name_date_and_size() {
-        let mut v = vec![entry("b.pdf", 5, 30), entry("A.pdf", 50, 10), entry("c.pdf", 1, 20)];
+        let mut v = vec![
+            entry("b.pdf", 5, 30),
+            entry("A.pdf", 50, 10),
+            entry("c.pdf", 1, 20),
+        ];
         sort_entries(&mut v, SortKey::NameAsc, false);
-        assert_eq!(v.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["A.pdf", "b.pdf", "c.pdf"]);
+        assert_eq!(
+            v.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
+            ["A.pdf", "b.pdf", "c.pdf"]
+        );
         sort_entries(&mut v, SortKey::NameDesc, false);
         assert_eq!(v[0].name, "c.pdf");
         sort_entries(&mut v, SortKey::Date, false);
@@ -643,7 +658,10 @@ mod tests {
         assert_eq!(fmt_size(2048), "2 KB");
         assert_eq!(fmt_size(3 * 1024 * 1024), "3.0 MB");
         assert_eq!(fmt_date(Some(UNIX_EPOCH)), "1970-01-01");
-        assert_eq!(fmt_date(Some(UNIX_EPOCH + Duration::from_secs(1_765_843_200))), "2025-12-16");
+        assert_eq!(
+            fmt_date(Some(UNIX_EPOCH + Duration::from_secs(1_765_843_200))),
+            "2025-12-16"
+        );
         assert_eq!(fmt_date(None), "");
     }
 }
