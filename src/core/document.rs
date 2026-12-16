@@ -84,7 +84,7 @@ impl Document {
 
     /// Open from in-memory bytes (tests, embedded samples).
     pub fn open_bytes(bytes: &[u8]) -> Result<Self, DocumentError> {
-        let doc = mupdf::Document::from_copied_bytes(bytes, "pdf")?;
+        let doc = mupdf::Document::from_bytes(bytes, "pdf")?;
         let (pages, meta) = gather(&doc)?;
         Ok(Self {
             path: None,

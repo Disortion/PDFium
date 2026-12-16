@@ -18,17 +18,11 @@
 //! * contexts are dropped with their thread, so a worker exiting cleans
 //!   up after itself.
 //!
-//! The only process-wide knob is the MuPDF store size, which
-//! [`load_engine`] pins before the first context exists (see the memory
-//! budget in `core::memory`: the tile cache gets the big share of RAM,
-//! MuPDF's decoded-font/image store gets a modest slice).
+//! The memory governor (`core::memory`) watches total process RSS; the
+//! tile cache it manages owns the big share of the RAM budget, MuPDF's
+//! own store stays modest in practice.
 
 use std::sync::Arc;
-
-/// Cap on MuPDF's internal store (decoded fonts, glyphs, images) in bytes.
-/// The tile cache owns the lion's share of the memory budget (see
-/// `core::memory`); this keeps the engine's own caching modest but useful.
-const STORE_MAX_BYTES: usize = 64 * 1024 * 1024;
 
 /// The PDF engine.
 ///
@@ -39,18 +33,12 @@ const STORE_MAX_BYTES: usize = 64 * 1024 * 1024;
 #[derive(Debug, Clone, Copy)]
 pub struct Engine;
 
-/// Bring the engine up: pin the store size, then hand out the handle.
+/// Bring the engine up and hand out the handle.
 ///
-/// Must run before any other MuPDF use in the process (the store limit
-/// cannot change once the base context exists); `bootstrap` calls it first
-/// thing, which every entry point funnels through. Never fails: the engine
-/// is compiled in, there is nothing to find or load.
+/// Cannot fail: the engine is compiled in, there is nothing to find or
+/// load. Every entry point funnels through `bootstrap`, which calls this
+/// first thing.
 pub fn load_engine() -> Arc<Engine> {
-    if let Err(err) = mupdf::set_store_max_size(STORE_MAX_BYTES) {
-        // The base context already exists (a test harness or a second
-        // activity beat us to it) — fine, the default store limit stands.
-        log::info!("mupdf store size already pinned: {err}");
-    }
-    log::info!("mupdf engine compiled in (MuPDF 1.27 via mupdf-sys)");
+    log::info!("MuPDF engine compiled in (MuPDF 1.27 via mupdf-sys)");
     Arc::new(Engine)
 }

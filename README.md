@@ -214,8 +214,8 @@ right-to-left reading.
   workers. Cached GPU textures use additional memory, so this reduces but
   cannot guarantee total process memory on devices with only ~328 MiB
   available.
-- MuPDF's own cache (decoded fonts, glyphs, images) is pinned to a modest
-  64 MiB store; the whole process promises ≤ 8% of installed RAM with a
+- MuPDF's own cache (decoded fonts, glyphs, images) stays modest in
+  practice; the whole process promises ≤ 8% of installed RAM with a
   live memory governor shrinking caches under pressure.
 - `lto = "fat"`, single codegen unit, symbol stripping — the release exe
   is small and fast to start.

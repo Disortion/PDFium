@@ -40,10 +40,9 @@ pub fn native_options() -> eframe::NativeOptions {
     }
 }
 
-/// Common startup: install fonts, bring the MuPDF engine up (compiled in:
-/// pin its store size before anything touches it), build the `App`, and
-/// open `start_files` (PDFs handed to us by the OS, if any — each in its
-/// own tab).
+/// Common startup: install fonts, bring the MuPDF engine up (compiled
+/// in), build the `App`, and open `start_files` (PDFs handed to us by the
+/// OS, if any — each in its own tab).
 ///
 /// Cannot fail: the engine is part of the binary, so there is no library
 /// to find or load.
@@ -51,9 +50,9 @@ pub fn bootstrap(start_files: Vec<std::path::PathBuf>, cc: &eframe::CreationCont
     let mut fonts = egui::FontDefinitions::default();
     uifont::install(&mut fonts);
     cc.egui_ctx.set_fonts(fonts);
-    // Bring the compiled-in MuPDF engine up (pins its store size). The
-    // handle itself is a marker — MuPDF contexts are thread-local and
-    // created on demand — so it is not stored.
+    // Bring the compiled-in MuPDF engine up. The handle is a marker —
+    // MuPDF contexts are thread-local and created on demand — so it is
+    // not stored.
     let _engine = engine::load_engine();
     let mut app = App::new();
     for f in start_files {

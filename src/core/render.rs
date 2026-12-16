@@ -124,7 +124,7 @@ fn worker_loop(
 fn open(source: &Source) -> Result<mupdf::Document, mupdf::Error> {
     match source {
         Source::File(path) => crate::core::document::engine_open(path),
-        Source::Bytes(b) => mupdf::Document::from_copied_bytes(b.as_slice(), "pdf"),
+        Source::Bytes(b) => mupdf::Document::from_bytes(b.as_slice(), "pdf"),
     }
 }
 

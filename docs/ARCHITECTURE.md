@@ -41,9 +41,8 @@ time. Nothing is discovered, dlopened or shipped separately at runtime:
 
 - the installed footprint is one executable — no engine DLL, no services,
   no registry, nothing requiring elevation;
-- `core::engine` pins the one process-wide knob that exists (MuPDF's
-  store size, 64 MiB) before anything touches the engine, and hands out
-  the marker handle;
+- `core::engine` hands out the marker handle — there is no other
+  process-wide state to set up;
 - **contexts are thread-local**: every thread that touches MuPDF gets its
   own clone of the process-wide base context (created lazily by the
   `mupdf` crate). A context family shares one store and one lock set, so

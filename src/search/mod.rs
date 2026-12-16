@@ -12,7 +12,7 @@
 //! quads in page space with a top-left origin (y descending); this module
 //! flips them to the viewer's bottom-left, y-up convention on the way in.
 
-use mupdf::{TextBlockType, TextPageFlags};
+use mupdf::text_page::{TextBlockType, TextPageFlags};
 
 use crate::text::{fold_presentation_forms, has_rtl, is_arabic, normalize_for_match};
 
