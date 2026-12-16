@@ -1,31 +1,41 @@
-# ButterPDF
+<p align="center">
+  <img src="assets/icons/icon.svg" width="128" alt="ButterPDF — a butter-yellow document with a pat of butter">
+</p>
 
-**One executable. Every PDF. Built on MuPDF.**
+<h1 align="center">ButterPDF</h1>
 
-A fast, lightweight PDF viewer for Windows and Android — an Edge-inspired
+<p align="center"><strong>One executable. Every PDF. Built on MuPDF.</strong></p>
+
+<p align="center">
+  <a href="https://github.com/Disortion/butterpdf/actions/workflows/ci.yml"><img src="https://github.com/Disortion/butterpdf/actions/workflows/ci.yml/badge.svg" alt="CI (lint + tests, Linux & Windows)"></a>
+  <a href="https://github.com/Disortion/butterpdf/actions/workflows/android.yml"><img src="https://github.com/Disortion/butterpdf/actions/workflows/android.yml/badge.svg" alt="Android CI (build + emulator install smoke)"></a>
+  <a href="https://github.com/Disortion/butterpdf/releases"><img src="https://img.shields.io/github/v/release/Disortion/butterpdf" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="License: AGPL-3.0">
+</p>
+
+A fast, lightweight PDF viewer for **Windows and Android** — an Edge-inspired
 reading UI written in Rust, tuned for interactive whiteboards (StarBoard and
 friends) and full Arabic/RTL documents. **No administrator rights needed to
 install or run**, and nothing to install beside it: the MuPDF engine is
 compiled straight into the binary.
 
-```
-┌──────────────────────────────────────────────────────────────┐
-│ 📂 − 100% ＋ ⛶fit ⛶page   كتاب Physics 12.pdf   🔍 🌙 ⎙ │
-├─────────────┬────────────────────────────────────────────────┤
-│ 🔍 ابحث… ⌨  │                                                │
-│  results    │                                                │
-│  ────────   │               page canvas (tiles)               │
-│  p1 · كتاب  │                                                │
-│  p2 · كتاب  │  ✎pen (in its ink colour)            [3/42]   │
-└─────────────┴────────────────────────────────────────────────┘
-```
+## Screenshots
 
-Zoom, fit and undo / redo live in the top strip. The bottom bar is split for
-the board: **pen and ink dock bottom-left** — one press expands the palette
-(tool or shape, colour, size, clear, Done; press again to put it away) — and
-the **page dial docks bottom-right**, compact and arrow-free: tap it for
-the keypad, or use PgUp/PgDn to turn pages. All toolbar icons are Lucide,
-stroked as vector polylines so they render identically on every platform.
+On Android — one native library, the same UI as the desktop, everything one
+thumb away (Sepia theme):
+
+<table>
+  <tr>
+    <td><img src="assets/screenshots/android-reading.jpg" width="260" alt="Reading view: a document open on the cream canvas, slim top strip, pen dock bottom-left, page dial bottom-right"></td>
+    <td><img src="assets/screenshots/android-zoom.jpg" width="260" alt="Zoomed in: the page fills the screen width; tiles re-render crisp at the new scale"></td>
+    <td><img src="assets/screenshots/android-page-keypad.jpg" width="260" alt="The page dial's keypad open with the page number typed and the Go key lit"></td>
+  </tr>
+  <tr align="center">
+    <td><sub>Reading view — the toolbar stays out of the way</sub></td>
+    <td><sub>Pinch-zoom — tiles re-render crisp, no placeholder blur</sub></td>
+    <td><sub>Tap the dial: jump to any page, no arrows</sub></td>
+  </tr>
+</table>
 
 ## Why ButterPDF
 
@@ -68,11 +78,11 @@ binary, one app to read everything.
   While you scroll at a steady zoom, the few newly exposed tiles render
   within the frame itself — MuPDF keeps up — so panning stays crisp
   instead of blurring into upscaled placeholders. Whole pages are
-  prefetched in the background: while you read page N,
-  the workers already rasterize N+1 (and N−1) at the current zoom, so a
-  page turn lands on pixels that are already there — no white flash. The
-  screen only repaints while something is
-  actually moving, so an idle document burns no CPU.
+  prefetched in the background: while you read page N, the workers
+  already rasterize N+1 (and N−1) at the current zoom, so a page turn
+  lands on pixels that are already there — no white flash. The screen
+  only repaints while something is actually moving, so an idle document
+  burns no CPU.
 - **Touch first** — pinch-to-zoom, two-finger pan with one-euro filtering,
   palm rejection, long-press, double-tap. Ledge targets stay finger-sized
   (44px+); the strip scales down on small screens. Tested with StarBoard
@@ -189,8 +199,8 @@ python3 scripts/fetch_assets.py
 python3 scripts/make_apk.py     # -> dist/ButterPDF-*-android-aarch64-release.apk
 ```
 
-The cross build needs the NDK's clang on the cross-toolchain path (see
-the exact environment in [docs/ANDROID.md](docs/ANDROID.md)) because the
+The cross build needs the NDK's clang on the cross-toolchain path (see the
+exact environment in [docs/ANDROID.md](docs/ANDROID.md)) because the
 vendored MuPDF C sources compile for the target during `cargo build`.
 
 Full details and design notes: [docs/ANDROID.md](docs/ANDROID.md).
