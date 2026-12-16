@@ -64,7 +64,11 @@ pub fn paint(ctx: &Context, theme: &Theme) {
         Pos2::new(body.right(), body.top() + size * 0.3),
         Pos2::new(body.right() - size * 0.3, body.top() + size * 0.3),
     ];
-    painter.add(Shape::convex_polygon(fold, deep.gamma_multiply(0.55 * alpha), Stroke::NONE));
+    painter.add(Shape::convex_polygon(
+        fold,
+        deep.gamma_multiply(0.55 * alpha),
+        Stroke::NONE,
+    ));
 
     let title_alpha = rise.clamp(0.0, 1.0) * alpha;
     let title_pos = Pos2::new(c.x, c.y + size * 0.5 + 40.0 + (1.0 - rise) * 18.0);

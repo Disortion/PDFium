@@ -16,14 +16,7 @@ struct SpringState {
 }
 
 /// Step a damped spring toward `target` and return its position.
-pub fn spring(
-    ctx: &Context,
-    key: Id,
-    from: f32,
-    target: f32,
-    stiffness: f32,
-    damping: f32,
-) -> f32 {
+pub fn spring(ctx: &Context, key: Id, from: f32, target: f32, stiffness: f32, damping: f32) -> f32 {
     let pass = ctx.cumulative_pass_nr();
     let dt = ctx.input(|i| i.stable_dt).clamp(0.0, 0.05);
     let saved = ctx.data_mut(|d| d.get_temp::<SpringState>(key));

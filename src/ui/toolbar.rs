@@ -795,7 +795,10 @@ fn keypad(
     let area = egui::Area::new(egui::Id::unique("butterpdf-keypad"))
         .order(egui::Order::Foreground)
         .pivot(Align2::CENTER_BOTTOM)
-        .fixed_pos(Pos2::new(dial.center().x, ledge_top - 10.0 + (1.0 - t) * 30.0))
+        .fixed_pos(Pos2::new(
+            dial.center().x,
+            ledge_top - 10.0 + (1.0 - t) * 30.0,
+        ))
         .show(ctx, |ui| {
             ui.set_opacity(t.clamp(0.0, 1.0));
             egui::Frame::new()
