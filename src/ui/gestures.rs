@@ -84,6 +84,10 @@ pub struct GestureConfig {
     /// The finger spread must change by this fraction before a pinch
     /// starts; until then distance jitter is ignored and the drag only pans.
     pub pinch_slop: f32,
+    /// Once a two-finger touch has clearly started as a drag, the spread
+    /// must change by this fraction before it may turn into a pinch, so a
+    /// drag with uneven fingers never zooms.
+    pub drag_pinch_slop: f32,
 }
 
 impl Default for GestureConfig {
@@ -101,6 +105,7 @@ impl Default for GestureConfig {
             two_finger_slop: 14.0,
             two_finger_pan_gain: 0.65,
             pinch_slop: 0.06,
+            drag_pinch_slop: 0.22,
         }
     }
 }
@@ -177,6 +182,8 @@ pub struct GestureEngine {
     two_prev: (Pos2, f32),
     two_pan_on: bool,
     two_pinch_on: bool,
+    /// The touch started as a drag (not a pinch): zoom needs a bigger change.
+    two_drag_only: bool,
     two_mid: Pos2,
     last_tap: Option<(Pos2, f64)>,
     /// One-euro per contact.
@@ -229,6 +236,7 @@ impl GestureEngine {
             two_prev: (Pos2::ZERO, 1.0),
             two_pan_on: false,
             two_pinch_on: false,
+            two_drag_only: false,
             two_mid: Pos2::ZERO,
             last_tap: None,
             filters: Vec::new(),
@@ -569,6 +577,7 @@ impl GestureEngine {
     fn two_reset(&mut self) {
         self.two_pan_on = false;
         self.two_pinch_on = false;
+        self.two_drag_only = false;
     }
 
     /// Judge the two-finger motion from where both fingers are now and
@@ -598,12 +607,20 @@ impl GestureEngine {
             let slop = self.cfg.two_finger_slop;
             if off.length() > slop {
                 self.two_pan_on = true;
+                // A drag unless the fingers are clearly spreading too
+                // (a pinch also drifts the midpoint a little).
+                self.two_drag_only =
+                    !self.two_pinch_on && (dist - start_dist).abs() <= off.length() * 0.5;
                 pan = (off - off.normalized() * slop) * gain;
                 self.two_prev.0 = mid;
             }
         }
         // Pinch: ignore spread jitter until it clearly changes.
-        let slop = self.cfg.pinch_slop;
+        let slop = if self.two_drag_only {
+            self.cfg.drag_pinch_slop
+        } else {
+            self.cfg.pinch_slop
+        };
         if self.two_pinch_on {
             zoom = dist / prev_dist.max(1.0);
             self.two_prev.1 = dist;
@@ -774,6 +791,33 @@ mod tests {
             !all.iter()
                 .any(|e| matches!(e, Gesture::Pan(_) | Gesture::Pinch { .. })),
             "small wobble must not move the page: {all:?}"
+        );
+    }
+
+    #[test]
+    fn uneven_two_finger_drag_never_zooms() {
+        let mut g = engine();
+        g.on_event(&touch(1, egui::TouchPhase::Start, (100.0, 100.0)), 0.0);
+        g.on_event(&touch(2, egui::TouchPhase::Start, (200.0, 100.0)), 0.01);
+        let mut all = Vec::new();
+        for i in 1..=10 {
+            let t = i as f32;
+            // Both fingers travel 8 px/step, the second drifting sideways
+            // so the spread grows by 12% over the drag.
+            all.extend(g.on_event(
+                &touch(1, egui::TouchPhase::Move, (100.0, 100.0 + 8.0 * t)),
+                0.1,
+            ));
+            all.extend(g.on_event(
+                &touch(2, egui::TouchPhase::Move, (200.0 + 1.2 * t, 100.0 + 8.0 * t)),
+                0.1,
+            ));
+            all.extend(g.on_frame(None, 0.1 + 0.016 * t as f64));
+        }
+        assert!(all.iter().any(|e| matches!(e, Gesture::Pan(_))), "{all:?}");
+        assert!(
+            !all.iter().any(|e| matches!(e, Gesture::Pinch { .. })),
+            "a drag must not zoom: {all:?}"
         );
     }
 
