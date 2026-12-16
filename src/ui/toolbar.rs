@@ -20,6 +20,7 @@ use crate::ui::font as uifont;
 use crate::ui::icons::{self, Icon};
 use crate::ui::ink::InkStyle;
 use crate::ui::inkbar::{self, InkBarAction};
+use crate::ui::motion;
 use crate::ui::theme::{Theme, DIAL_SIZE, TOP_STRIP_HEIGHT};
 
 /// Below this canvas width the ledges hug the screen edges more tightly.
@@ -483,12 +484,67 @@ pub fn show_ledge(
     let mut floating = Vec::new();
 
     // -- Left ledge: the pen, and the palette while it is expanded --
-    let left_anchor = Pos2::new(canvas.left() + margin, canvas.bottom() - margin);
-    let left = egui::Area::new(egui::Id::unique("butterpdf-ledge-ink"))
+    // Wide screens lay the palette out in a row; phones stand it up in a
+    // tall column so it never fights the page dial for width.
+    let mut ink = ink;
+    let left_rect = if canvas.width() < NARROW_WIDTH {
+        ink_ledge_column(ctx, canvas, theme, margin, &view, &mut ink, &mut hctx)
+    } else {
+        ink_ledge_row(ctx, canvas, theme, margin, &view, &mut ink, &mut hctx)
+    };
+
+    // -- Right ledge: the page dial alone, on the corner --
+    let right_anchor = Pos2::new(canvas.right() - margin, canvas.bottom() - margin);
+    let nav_t = motion::slide_in(ctx, "ledge-nav", -0.3);
+    let nav = egui::Area::new(egui::Id::unique("butterpdf-ledge-nav"))
+        .order(egui::Order::Foreground)
+        .pivot(Align2::RIGHT_BOTTOM)
+        .fixed_pos(right_anchor + egui::vec2(0.0, (1.0 - nav_t) * 70.0))
+        .show(ctx, |ui| {
+            ui.set_opacity(nav_t.clamp(0.0, 1.0));
+            egui::Frame::new()
+                .fill(theme.bar_bg)
+                .stroke(Stroke::new(1.0, theme.hairline))
+                .corner_radius(22)
+                .inner_margin(Margin::symmetric(10, 8))
+                .shadow(Theme::panel_shadow())
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        dial_rect = page_dial(ui, theme, st, &view, &mut hctx);
+                    });
+                });
+        });
+
+    floating.push(left_rect);
+    floating.push(nav.response.rect);
+    if st.keypad_open {
+        let nav_top = nav.response.rect.top();
+        let pad = keypad(ctx, theme, st, &view, dial_rect, nav_top, &mut hctx);
+        floating.push(pad);
+    }
+    floating
+}
+
+/// The ink ledge on wide screens: pen, then the palette in a row.
+fn ink_ledge_row(
+    ctx: &egui::Context,
+    canvas: Rect,
+    theme: &Theme,
+    margin: f32,
+    view: &LedgeView,
+    ink: &mut LedgeInk<'_>,
+    hctx: &mut ToolbarCtx<'_>,
+) -> Rect {
+    let anchor = Pos2::new(canvas.left() + margin, canvas.bottom() - margin);
+    let t = motion::slide_in(ctx, "ledge-ink", 0.0);
+    let reveal = motion::reveal(ctx, "ink-palette", view.palette_open);
+    let area = egui::Area::new(egui::Id::unique("butterpdf-ledge-ink"))
         .order(egui::Order::Foreground)
         .pivot(Align2::LEFT_BOTTOM)
-        .fixed_pos(left_anchor)
+        .fixed_pos(anchor + egui::vec2(0.0, (1.0 - t) * 70.0))
         .show(ctx, |ui| {
+            ui.set_opacity(t.clamp(0.0, 1.0));
             egui::Frame::new()
                 .fill(theme.bar_bg)
                 .stroke(Stroke::new(1.0, theme.hairline))
@@ -509,66 +565,102 @@ pub fn show_ledge(
                         ) {
                             (hctx.on_action)(ToolbarAction::PenButton);
                         }
-                        if view.palette_open {
+                        if reveal > 0.01 {
                             sep(ui);
                             // Keep clear of the dial on the right; the
-                            // palette scrolls inside whatever remains.
-                            // Everything on the row besides the chips: the
-                            // pen, Done, separators, item gaps and frame
-                            // padding (LEDGE_CHROME), plus the dial's own
-                            // frame (DIAL_FRAME) and a gap between the two
-                            // ledges, so the palette never reaches the dial.
+                            // palette scrolls inside whatever remains, and
+                            // grows from nothing as it springs open.
                             let room = (canvas.width()
                                 - 2.0 * margin
                                 - (DIAL_SIZE.x + DIAL_FRAME)
                                 - LEDGE_GAP
                                 - LEDGE_CHROME)
                                 .max(56.0);
-                            if let Some(a) =
-                                inkbar::chips(ui, theme, ink.style, room, inkbar::Surface::Document)
-                            {
+                            let shown = (room * reveal).max(1.0);
+                            if let Some(a) = inkbar::chips(
+                                ui,
+                                theme,
+                                ink.style,
+                                shown,
+                                inkbar::Surface::Document,
+                            ) {
                                 *ink.action = Some(a);
                             }
-                            sep(ui);
-                            // Done is pinned after the scroll area: always
-                            // visible even mid-scroll.
-                            if inkbar::done_button(ui, theme) {
-                                *ink.action = Some(InkBarAction::Done);
+                            if reveal >= 0.999 {
+                                sep(ui);
+                                // Done is pinned after the scroll area:
+                                // always visible even mid-scroll.
+                                if inkbar::done_button(ui, theme) {
+                                    *ink.action = Some(InkBarAction::Done);
+                                }
                             }
                         }
                     });
                 });
         });
+    area.response.rect
+}
 
-    // -- Right ledge: the page dial alone, on the corner --
-    let right_anchor = Pos2::new(canvas.right() - margin, canvas.bottom() - margin);
-    let nav = egui::Area::new(egui::Id::unique("butterpdf-ledge-nav"))
+/// The ink ledge on phones: a tall column — Done on top, the palette
+/// scrolling underneath, the pen at the bottom under the thumb.
+fn ink_ledge_column(
+    ctx: &egui::Context,
+    canvas: Rect,
+    theme: &Theme,
+    margin: f32,
+    view: &LedgeView,
+    ink: &mut LedgeInk<'_>,
+    hctx: &mut ToolbarCtx<'_>,
+) -> Rect {
+    let anchor = Pos2::new(canvas.left() + margin, canvas.bottom() - margin);
+    let t = motion::slide_in(ctx, "ledge-ink", 0.0);
+    let reveal = motion::reveal(ctx, "ink-palette", view.palette_open);
+    // Room for the chips: the canvas height minus the pen, Done, padding.
+    let room = (canvas.height() - 2.0 * margin - 150.0).clamp(56.0, 360.0);
+    let shown = (room * reveal).max(1.0);
+    let area = egui::Area::new(egui::Id::unique("butterpdf-ledge-ink"))
         .order(egui::Order::Foreground)
-        .pivot(Align2::RIGHT_BOTTOM)
-        .fixed_pos(right_anchor)
+        .pivot(Align2::LEFT_BOTTOM)
+        .fixed_pos(anchor + egui::vec2(0.0, (1.0 - t) * 70.0))
         .show(ctx, |ui| {
+            ui.set_opacity(t.clamp(0.0, 1.0));
             egui::Frame::new()
                 .fill(theme.bar_bg)
                 .stroke(Stroke::new(1.0, theme.hairline))
                 .corner_radius(22)
-                .inner_margin(Margin::symmetric(10, 8))
+                .inner_margin(Margin::symmetric(8, 10))
                 .shadow(Theme::panel_shadow())
                 .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        dial_rect = page_dial(ui, theme, st, &view, &mut hctx);
+                    ui.vertical_centered(|ui| {
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        if reveal > 0.01 {
+                            if reveal >= 0.999 && inkbar::done_button(ui, theme) {
+                                *ink.action = Some(InkBarAction::Done);
+                            }
+                            if let Some(a) = inkbar::chips_column(
+                                ui,
+                                theme,
+                                ink.style,
+                                shown,
+                                inkbar::Surface::Document,
+                            ) {
+                                *ink.action = Some(a);
+                            }
+                            ui.separator();
+                        }
+                        if inkbar::pen_button(
+                            ui,
+                            theme,
+                            view.ink_on,
+                            view.palette_open,
+                            view.ink_color,
+                        ) {
+                            (hctx.on_action)(ToolbarAction::PenButton);
+                        }
                     });
                 });
         });
-
-    floating.push(left.response.rect);
-    floating.push(nav.response.rect);
-    if st.keypad_open {
-        let nav_top = nav.response.rect.top();
-        let pad = keypad(ctx, theme, st, &view, dial_rect, nav_top, &mut hctx);
-        floating.push(pad);
-    }
-    floating
+    area.response.rect
 }
 
 /// The page indicator: current page in semibold, count in muted grey.
@@ -699,11 +791,13 @@ fn keypad(
     const KEY: egui::Vec2 = egui::vec2(76.0, 56.0);
     let valid = st.target(view.pages).is_some();
 
+    let t = motion::slide_in(ctx, "keypad", 0.0);
     let area = egui::Area::new(egui::Id::unique("butterpdf-keypad"))
         .order(egui::Order::Foreground)
         .pivot(Align2::CENTER_BOTTOM)
-        .fixed_pos(Pos2::new(dial.center().x, ledge_top - 10.0))
+        .fixed_pos(Pos2::new(dial.center().x, ledge_top - 10.0 + (1.0 - t) * 30.0))
         .show(ctx, |ui| {
+            ui.set_opacity(t.clamp(0.0, 1.0));
             egui::Frame::new()
                 .fill(theme.bar_bg)
                 .stroke(Stroke::new(1.0, theme.hairline))

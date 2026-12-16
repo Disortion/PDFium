@@ -1094,10 +1094,13 @@ impl App {
 
             if !self.status_message.is_empty() {
                 let mut dismissed = false;
+                let drop_t = crate::ui::motion::slide_in(&ctx, "banner", 0.0);
+                let banner_y = TOP_STRIP_HEIGHT + 20.0 - (1.0 - drop_t) * 40.0;
                 let banner = egui::Area::new(egui::Id::unique("status-banner"))
                     .order(egui::Order::Foreground)
-                    .anchor(egui::Align2::CENTER_TOP, [0.0, TOP_STRIP_HEIGHT + 20.0])
+                    .anchor(egui::Align2::CENTER_TOP, [0.0, banner_y])
                     .show(&ctx, |ui| {
+                        ui.set_opacity(drop_t.clamp(0.0, 1.0));
                         egui::Frame::new()
                             .fill(self.theme.panel_bg)
                             .stroke(egui::Stroke::new(1.5, self.theme.danger))
@@ -1724,6 +1727,7 @@ fn print_current(app: &mut App) {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.tick(ui);
+        crate::ui::splash::paint(ui.ctx(), &self.theme);
         // Repaint continuously only while something is actually moving
         // (zoom easing, page-turn easing, inertia, a stroke, rendering or
         // loading); otherwise the screen sleeps between events, which on a

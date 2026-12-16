@@ -15,6 +15,7 @@
 use egui::{vec2, Align2, Pos2, Sense, Vec2};
 
 use crate::ui::icons::{self, Icon};
+use crate::ui::motion;
 use crate::ui::theme::{Theme, TOUCH_TARGET};
 
 /// Keyboard state: visible, and which alphabet is up. Arabic by default —
@@ -86,11 +87,13 @@ pub fn show(
         .max(screen.left() + 8.0);
     let anchor = Pos2::new(x, screen.bottom() - 88.0);
 
+    let t = motion::slide_in(ctx, "osk", 0.0);
     let area = egui::Area::new(egui::Id::unique("butterpdf-osk"))
         .order(egui::Order::Foreground)
         .pivot(Align2::LEFT_BOTTOM)
-        .fixed_pos(anchor)
+        .fixed_pos(anchor + vec2(0.0, (1.0 - t) * 40.0))
         .show(ctx, |ui| {
+            ui.set_opacity(t.clamp(0.0, 1.0));
             egui::Frame::new()
                 .fill(theme.bar_bg)
                 .stroke(egui::Stroke::new(1.0, theme.hairline))

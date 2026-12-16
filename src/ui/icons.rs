@@ -88,7 +88,7 @@ pub fn button(
     button_rounded(ui, icon, color, fill, size, enabled, 6.0)
 }
 
-/// Fully round variant of [`button`] for the floating ledges.
+/// Rounded-square variant of [`button`] for the floating ledges.
 pub fn pill_button(
     ui: &mut Ui,
     icon: Icon,
@@ -97,7 +97,7 @@ pub fn pill_button(
     size: f32,
     enabled: bool,
 ) -> Response {
-    button_rounded(ui, icon, color, fill, size, enabled, size / 2.0)
+    button_rounded(ui, icon, color, fill, size, enabled, size * 0.3)
 }
 
 fn button_rounded(

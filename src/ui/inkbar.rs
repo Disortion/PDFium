@@ -106,66 +106,101 @@ pub fn chips(
         .show(ui, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.add_space(4.0);
-                let tools = match surface {
-                    Surface::Document => vec![
-                        Tool::Pen,
-                        Tool::Marker,
-                        Tool::Highlighter,
-                        Tool::SnapHighlighter,
-                    ],
-                    Surface::Board => vec![Tool::Pen, Tool::Marker, Tool::Highlighter],
-                };
-                let mut list = tools;
-                list.extend([
-                    Tool::Line,
-                    Tool::Arrow,
-                    Tool::Rectangle,
-                    Tool::Circle,
-                    Tool::Triangle,
-                    Tool::Diamond,
-                    Tool::Star,
-                    Tool::Heart,
-                    Tool::Cloud,
-                    Tool::Eraser,
-                ]);
-                for t in list {
-                    if icon_chip(ui, theme, tool_icon(t), t.label(), style.tool == t) {
-                        style.select(t);
-                    }
-                }
-                ui.separator();
-                // Connect: shapes snap onto each other's anchor dots.
-                if icon_chip(
-                    ui,
-                    theme,
-                    Icon::Snap,
-                    "Connect: snap shapes and lines together at their dots",
-                    style.snap,
-                ) {
-                    style.snap = !style.snap;
-                }
-                ui.separator();
-                if style.tool != Tool::Eraser {
-                    for c in PALETTE {
-                        if swatch(ui, theme, c, style.color == c) {
-                            style.color = c;
-                        }
-                    }
-                    ui.separator();
-                }
-                for i in 0..3 {
-                    if size_chip(ui, theme, style, i) {
-                        style.size = i;
-                    }
-                }
-                ui.separator();
-                if icon_chip(ui, theme, Icon::Clear, "Clear", false) {
-                    action = Some(InkBarAction::Clear);
-                }
+                chip_body(ui, theme, style, surface, &mut action);
                 ui.add_space(4.0);
             });
         });
     action
+}
+
+/// The same palette stacked top to bottom, scrolling vertically inside
+/// `max_h` — the phone layout, where a tall thin bar beats a wide one.
+pub fn chips_column(
+    ui: &mut Ui,
+    theme: &Theme,
+    style: &mut InkStyle,
+    max_h: f32,
+    surface: Surface,
+) -> Option<InkBarAction> {
+    let mut action = None;
+    egui::ScrollArea::vertical()
+        .id_salt("ink-chips-column")
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .max_height(max_h)
+        .show(ui, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.add_space(4.0);
+                chip_body(ui, theme, style, surface, &mut action);
+                ui.add_space(4.0);
+            });
+        });
+    action
+}
+
+/// Every chip, in order, in whatever layout `ui` is (row or column).
+fn chip_body(
+    ui: &mut Ui,
+    theme: &Theme,
+    style: &mut InkStyle,
+    surface: Surface,
+    action: &mut Option<InkBarAction>,
+) {
+    let tools = match surface {
+        Surface::Document => vec![
+            Tool::Pen,
+            Tool::Marker,
+            Tool::Highlighter,
+            Tool::SnapHighlighter,
+        ],
+        Surface::Board => vec![Tool::Pen, Tool::Marker, Tool::Highlighter],
+    };
+    let mut list = tools;
+    list.extend([
+        Tool::Line,
+        Tool::Arrow,
+        Tool::Rectangle,
+        Tool::Circle,
+        Tool::Triangle,
+        Tool::Diamond,
+        Tool::Star,
+        Tool::Heart,
+        Tool::Cloud,
+        Tool::Eraser,
+    ]);
+    for t in list {
+        if icon_chip(ui, theme, tool_icon(t), t.label(), style.tool == t) {
+            style.select(t);
+        }
+    }
+    ui.separator();
+    // Connect: shapes snap onto each other's anchor dots.
+    if icon_chip(
+        ui,
+        theme,
+        Icon::Snap,
+        "Connect: snap shapes and lines together at their dots",
+        style.snap,
+    ) {
+        style.snap = !style.snap;
+    }
+    ui.separator();
+    if style.tool != Tool::Eraser {
+        for c in PALETTE {
+            if swatch(ui, theme, c, style.color == c) {
+                style.color = c;
+            }
+        }
+        ui.separator();
+    }
+    for i in 0..3 {
+        if size_chip(ui, theme, style, i) {
+            style.size = i;
+        }
+    }
+    ui.separator();
+    if icon_chip(ui, theme, Icon::Clear, "Clear", false) {
+        *action = Some(InkBarAction::Clear);
+    }
 }
 
 /// The "Done" button that closes the palette and starts drawing.
