@@ -209,9 +209,9 @@ impl Whiteboard {
         &mut self.boards[self.active]
     }
 
-    /// "A of 3" — the ledge label.
+    /// "2 / 3" — the current whiteboard and how many there are.
     pub fn board_label(&self) -> String {
-        format!("{} of {}", self.board().name, self.boards.len())
+        format!("{} / {}", self.active + 1, self.boards.len())
     }
 
     // ----- view -----
@@ -553,202 +553,176 @@ impl Whiteboard {
         }
     }
 
-    /// The floating ledges over the board: ink docks left (pen +
-    /// palette, same chips as a document minus the snap highlighter),
-    /// board navigation docks right — arrows to travel between boards,
-    /// the board's colour, trash and `+`. Returns the chrome rects the
-    /// canvas must refuse to ink under.
+    /// The floating chrome over the board.
+    ///
+    /// Wide screens: ink docks left (pen + palette, same chips as a
+    /// document minus the snap highlighter) and board navigation docks
+    /// right. Phones (canvas under 480 px): ONE ledge anchored bottom
+    /// left, so the two can never overlap. While the ink palette is
+    /// open the ledge has two rows (boards on top, ink below); when the
+    /// ink bar closes, the board controls fold down to the pen plus the
+    /// compact `‹ 1 / 3 ›` dial. Returns the chrome rects the canvas
+    /// must refuse to ink under.
     pub fn show_ledge(&mut self, ctx: &egui::Context, canvas: Rect, theme: &Theme) -> Vec<Rect> {
-        let margin = if canvas.width() < 480.0 { 8.0 } else { 16.0 };
+        let mobile = canvas.width() < 480.0;
+        let margin = if mobile { 8.0 } else { 16.0 };
+        let btn = if mobile { 44.0 } else { LEDGE_BUTTON };
         let mut floating = Vec::new();
+        // The rect the colour row hangs above (and that a press must not
+        // count as "outside" for).
+        let anchor_rect: Rect;
 
-        // -- Left ledge: the pen and its palette --
-        let left_anchor = Pos2::new(canvas.left() + margin, canvas.bottom() - margin);
-        let left = egui::Area::new(egui::Id::unique("butterpdf-board-ledge-ink"))
-            .order(egui::Order::Foreground)
-            .pivot(egui::Align2::LEFT_BOTTOM)
-            .fixed_pos(left_anchor)
-            .show(ctx, |ui| {
-                egui::Frame::new()
-                    .fill(theme.bar_bg)
-                    .stroke(egui::Stroke::new(1.0, theme.hairline))
-                    .corner_radius(14)
-                    .inner_margin(egui::Margin::symmetric(8, 6))
-                    .shadow(Theme::panel_shadow())
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
-                            if inkbar::pen_button(
-                                ui,
-                                theme,
-                                self.style.drawing_enabled(),
-                                self.style.palette_open(),
-                                self.style.color,
-                            ) {
-                                self.style.pen_button();
-                            }
-                            if self.style.palette_open() {
-                                ui.separator();
-                                let room =
-                                    (canvas.width() - 2.0 * margin - NAV_LEDGE - 16.0 - 200.0)
+        if mobile {
+            if !self.style.palette_open() {
+                self.color_open = false;
+            }
+            let anchor = Pos2::new(canvas.left() + margin, canvas.bottom() - margin);
+            let max_w = (canvas.width() - 2.0 * margin - 18.0).max(120.0);
+            let unit = egui::Area::new(egui::Id::unique("butterpdf-board-ledge"))
+                .order(egui::Order::Foreground)
+                .pivot(egui::Align2::LEFT_BOTTOM)
+                .fixed_pos(anchor)
+                .show(ctx, |ui| {
+                    egui::Frame::new()
+                        .fill(theme.bar_bg)
+                        .stroke(egui::Stroke::new(1.0, theme.hairline))
+                        .corner_radius(14)
+                        .inner_margin(egui::Margin::symmetric(8, 6))
+                        .shadow(Theme::panel_shadow())
+                        .show(ui, |ui| {
+                            ui.set_max_width(max_w);
+                            ui.vertical(|ui| {
+                                let open = self.style.palette_open();
+                                if open {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 4.0;
+                                        self.nav_row(ui, theme, btn, 76.0, true);
+                                    });
+                                    ui.add_space(4.0);
+                                }
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                    if inkbar::pen_button(
+                                        ui,
+                                        theme,
+                                        self.style.drawing_enabled(),
+                                        open,
+                                        self.style.color,
+                                    ) {
+                                        self.style.pen_button();
+                                    }
+                                    ui.separator();
+                                    if open {
+                                        let room = (max_w - 200.0).max(56.0);
+                                        if let Some(a) = inkbar::chips(
+                                            ui,
+                                            theme,
+                                            &mut self.style,
+                                            room,
+                                            Surface::Board,
+                                        ) {
+                                            if a == InkBarAction::Clear {
+                                                self.clear_ink();
+                                            }
+                                        }
+                                        ui.separator();
+                                        if inkbar::done_button(ui, theme) {
+                                            self.style.done();
+                                        }
+                                    } else {
+                                        self.nav_row(ui, theme, btn, 76.0, false);
+                                    }
+                                });
+                            });
+                        });
+                });
+            anchor_rect = unit.response.rect;
+            floating.push(anchor_rect);
+        } else {
+            // -- Left ledge: the pen and its palette --
+            let left_anchor = Pos2::new(canvas.left() + margin, canvas.bottom() - margin);
+            let left = egui::Area::new(egui::Id::unique("butterpdf-board-ledge-ink"))
+                .order(egui::Order::Foreground)
+                .pivot(egui::Align2::LEFT_BOTTOM)
+                .fixed_pos(left_anchor)
+                .show(ctx, |ui| {
+                    egui::Frame::new()
+                        .fill(theme.bar_bg)
+                        .stroke(egui::Stroke::new(1.0, theme.hairline))
+                        .corner_radius(14)
+                        .inner_margin(egui::Margin::symmetric(8, 6))
+                        .shadow(Theme::panel_shadow())
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                if inkbar::pen_button(
+                                    ui,
+                                    theme,
+                                    self.style.drawing_enabled(),
+                                    self.style.palette_open(),
+                                    self.style.color,
+                                ) {
+                                    self.style.pen_button();
+                                }
+                                if self.style.palette_open() {
+                                    ui.separator();
+                                    let room = (canvas.width()
+                                        - 2.0 * margin
+                                        - NAV_LEDGE
+                                        - 16.0
+                                        - 200.0)
                                         .max(56.0);
-                                if let Some(a) =
-                                    inkbar::chips(ui, theme, &mut self.style, room, Surface::Board)
-                                {
-                                    // Clear is one undoable step on this board.
-                                    if a == InkBarAction::Clear {
-                                        self.clear_ink();
+                                    if let Some(a) = inkbar::chips(
+                                        ui,
+                                        theme,
+                                        &mut self.style,
+                                        room,
+                                        Surface::Board,
+                                    ) {
+                                        // Clear is one undoable step on this board.
+                                        if a == InkBarAction::Clear {
+                                            self.clear_ink();
+                                        }
+                                    }
+                                    ui.separator();
+                                    if inkbar::done_button(ui, theme) {
+                                        self.style.done();
                                     }
                                 }
-                                ui.separator();
-                                if inkbar::done_button(ui, theme) {
-                                    self.style.done();
-                                }
-                            }
+                            });
                         });
-                    });
-            });
+                });
 
-        // -- Right ledge: travel between boards, recolour, add --
-        let right_anchor = Pos2::new(canvas.right() - margin, canvas.bottom() - margin);
-        let nav = egui::Area::new(egui::Id::unique("butterpdf-board-ledge-nav"))
-            .order(egui::Order::Foreground)
-            .pivot(egui::Align2::RIGHT_BOTTOM)
-            .fixed_pos(right_anchor)
-            .show(ctx, |ui| {
-                egui::Frame::new()
-                    .fill(theme.bar_bg)
-                    .stroke(egui::Stroke::new(1.0, theme.hairline))
-                    .corner_radius(14)
-                    .inner_margin(egui::Margin::symmetric(8, 6))
-                    .shadow(Theme::panel_shadow())
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
-                            let at_first = self.active == 0;
-                            let at_last = self.active + 1 >= self.boards.len();
-                            if icons::button(
-                                ui,
-                                Icon::Prev,
-                                theme.bar_text,
-                                Color32::TRANSPARENT,
-                                LEDGE_BUTTON,
-                                !at_first,
-                            )
-                            .on_hover_text("Previous whiteboard")
-                            .clicked()
-                            {
-                                self.prev_board();
-                            }
-                            // The board dial: name in semibold, count muted.
-                            let (rect, resp) = ui.allocate_exact_size(
-                                egui::vec2(96.0, LEDGE_BUTTON),
-                                Sense::click(),
-                            );
-                            let painter = ui.painter();
-                            painter.rect_filled(rect, 12, theme.dial_bg);
-                            let label_galley = painter.layout_no_wrap(
-                                self.board().name.clone(),
-                                egui::FontId::new(22.0, uifont::semibold()),
-                                theme.bar_text,
-                            );
-                            let of_galley = painter.layout_no_wrap(
-                                format!("of {}", self.boards.len()),
-                                egui::FontId::proportional(13.0),
-                                theme.bar_text_muted,
-                            );
-                            let gap = 8.0;
-                            let total_w = label_galley.size().x + gap + of_galley.size().x;
-                            let x0 = rect.center().x - total_w / 2.0;
-                            let mid = rect.center().y;
-                            painter.galley(
-                                Pos2::new(x0, mid - label_galley.size().y / 2.0),
-                                label_galley,
-                                Color32::WHITE,
-                            );
-                            painter.galley(
-                                Pos2::new(
-                                    x0 + total_w - of_galley.size().x,
-                                    mid + 2.0 - of_galley.size().y / 2.0,
-                                ),
-                                of_galley,
-                                Color32::WHITE,
-                            );
-                            let _ = resp.on_hover_text("Whiteboards — travel with the arrows");
-                            if icons::button(
-                                ui,
-                                Icon::Next,
-                                theme.bar_text,
-                                Color32::TRANSPARENT,
-                                LEDGE_BUTTON,
-                                !at_last,
-                            )
-                            .on_hover_text("Next whiteboard")
-                            .clicked()
-                            {
-                                self.next_board();
-                            }
-                            ui.separator();
-                            // Board colour: the chip opens a swatch row
-                            // above the ledge (below the ledge it would
-                            // collide with the ink palette on a phone).
-                            let fill = if self.color_open {
-                                theme.accent.gamma_multiply(0.35)
-                            } else {
-                                Color32::TRANSPARENT
-                            };
-                            if icons::button(
-                                ui,
-                                Icon::Palette,
-                                theme.bar_text,
-                                fill,
-                                LEDGE_BUTTON,
-                                true,
-                            )
-                            .on_hover_text("Board colour")
-                            .clicked()
-                            {
-                                self.color_open = !self.color_open;
-                            }
-                            ui.separator();
-                            if icons::button(
-                                ui,
-                                Icon::Clear,
-                                theme.bar_text,
-                                Color32::TRANSPARENT,
-                                LEDGE_BUTTON,
-                                self.boards.len() > 1,
-                            )
-                            .on_hover_text("Delete this whiteboard")
-                            .clicked()
-                            {
-                                self.delete_board();
-                            }
-                            if icons::button(
-                                ui,
-                                Icon::Plus,
-                                theme.bar_text,
-                                Color32::TRANSPARENT,
-                                LEDGE_BUTTON,
-                                true,
-                            )
-                            .on_hover_text("New whiteboard")
-                            .clicked()
-                            {
-                                self.add_board();
-                            }
+            // -- Right ledge: travel between boards, recolour, add --
+            let right_anchor = Pos2::new(canvas.right() - margin, canvas.bottom() - margin);
+            let nav = egui::Area::new(egui::Id::unique("butterpdf-board-ledge-nav"))
+                .order(egui::Order::Foreground)
+                .pivot(egui::Align2::RIGHT_BOTTOM)
+                .fixed_pos(right_anchor)
+                .show(ctx, |ui| {
+                    egui::Frame::new()
+                        .fill(theme.bar_bg)
+                        .stroke(egui::Stroke::new(1.0, theme.hairline))
+                        .corner_radius(14)
+                        .inner_margin(egui::Margin::symmetric(8, 6))
+                        .shadow(Theme::panel_shadow())
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                self.nav_row(ui, theme, btn, 96.0, true);
+                            });
                         });
-                    });
-            });
+                });
+            floating.push(left.response.rect);
+            floating.push(nav.response.rect);
+            anchor_rect = nav.response.rect;
+        }
 
-        floating.push(left.response.rect);
-        floating.push(nav.response.rect);
-
-        // The colour row, floating above the navigation ledge while the
-        // palette chip has it open (and a press anywhere else closes it,
-        // like the page keypad).
+        // The colour row, floating above the ledge while the palette
+        // chip has it open (and a press anywhere else closes it, like
+        // the page keypad).
         if self.color_open {
-            let nav_rect = nav.response.rect;
+            let nav_rect = anchor_rect;
             let anchor = Pos2::new(nav_rect.center().x, nav_rect.top() - 10.0);
             let colors = egui::Area::new(egui::Id::unique("butterpdf-board-colors"))
                 .order(egui::Order::Foreground)
@@ -804,6 +778,112 @@ impl Whiteboard {
         }
         self.floating_rects = floating.clone();
         floating
+    }
+
+    /// One row of board controls: previous, the `N / total` dial, next
+    /// and, when `full`, the colour chip, delete and `+`.
+    fn nav_row(&mut self, ui: &mut egui::Ui, theme: &Theme, btn: f32, dial_w: f32, full: bool) {
+        let at_first = self.active == 0;
+        let at_last = self.active + 1 >= self.boards.len();
+        if icons::button(
+            ui,
+            Icon::Prev,
+            theme.bar_text,
+            Color32::TRANSPARENT,
+            btn,
+            !at_first,
+        )
+        .on_hover_text("Previous whiteboard")
+        .clicked()
+        {
+            self.prev_board();
+        }
+        // The dial: current whiteboard in semibold, "/ last" muted.
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(dial_w, btn), Sense::click());
+        let painter = ui.painter();
+        painter.rect_filled(rect, 12, theme.dial_bg);
+        let label_galley = painter.layout_no_wrap(
+            (self.active + 1).to_string(),
+            egui::FontId::new(20.0, uifont::semibold()),
+            theme.bar_text,
+        );
+        let of_galley = painter.layout_no_wrap(
+            format!("/ {}", self.boards.len()),
+            egui::FontId::proportional(13.0),
+            theme.bar_text_muted,
+        );
+        let gap = 5.0;
+        let total_w = label_galley.size().x + gap + of_galley.size().x;
+        let x0 = rect.center().x - total_w / 2.0;
+        let mid = rect.center().y;
+        painter.galley(
+            Pos2::new(x0, mid - label_galley.size().y / 2.0),
+            label_galley.clone(),
+            Color32::WHITE,
+        );
+        painter.galley(
+            Pos2::new(
+                x0 + label_galley.size().x + gap,
+                mid + 2.0 - of_galley.size().y / 2.0,
+            ),
+            of_galley,
+            Color32::WHITE,
+        );
+        let _ = resp.on_hover_text("Whiteboards — travel with the arrows");
+        if icons::button(
+            ui,
+            Icon::Next,
+            theme.bar_text,
+            Color32::TRANSPARENT,
+            btn,
+            !at_last,
+        )
+        .on_hover_text("Next whiteboard")
+        .clicked()
+        {
+            self.next_board();
+        }
+        if !full {
+            return;
+        }
+        // Board colour: the chip opens a swatch row above the ledge.
+        let fill = if self.color_open {
+            theme.accent.gamma_multiply(0.35)
+        } else {
+            Color32::TRANSPARENT
+        };
+        if icons::button(ui, Icon::Palette, theme.bar_text, fill, btn, true)
+            .on_hover_text("Board colour")
+            .clicked()
+        {
+            self.color_open = !self.color_open;
+        }
+        if icons::button(
+            ui,
+            Icon::Clear,
+            theme.bar_text,
+            Color32::TRANSPARENT,
+            btn,
+            self.boards.len() > 1,
+        )
+        .on_hover_text("Delete this whiteboard")
+        .clicked()
+        {
+            self.delete_board();
+        }
+        if icons::button(
+            ui,
+            Icon::Plus,
+            theme.bar_text,
+            Color32::TRANSPARENT,
+            btn,
+            true,
+        )
+        .on_hover_text("New whiteboard")
+        .clicked()
+        {
+            self.add_board();
+        }
     }
 
     // ----- persistence -----
@@ -994,10 +1074,10 @@ mod tests {
     #[test]
     fn adding_boards_travels_and_names_them_in_order() {
         let mut wb = Whiteboard::new();
-        assert_eq!(wb.board_label(), "A of 1");
+        assert_eq!(wb.board_label(), "1 / 1");
         wb.add_board();
         wb.add_board();
-        assert_eq!(wb.board_label(), "C of 3");
+        assert_eq!(wb.board_label(), "3 / 3");
         wb.prev_board();
         assert_eq!(wb.board().name, "B");
         wb.next_board();
@@ -1017,12 +1097,12 @@ mod tests {
         wb.add_board();
         wb.add_board(); // A B C, on C
         wb.delete_board();
-        assert_eq!(wb.board_label(), "B of 2");
+        assert_eq!(wb.board_label(), "2 / 2");
         wb.delete_board();
-        assert_eq!(wb.board_label(), "A of 1");
+        assert_eq!(wb.board_label(), "1 / 1");
         // The last board is never deleted.
         wb.delete_board();
-        assert_eq!(wb.board_label(), "A of 1");
+        assert_eq!(wb.board_label(), "1 / 1");
     }
 
     #[test]
@@ -1103,7 +1183,7 @@ mod tests {
         std::fs::write(dir.path().join("whiteboards.json"), b"{not json").unwrap();
         let wb = Whiteboard::load(dir.path());
         assert_eq!(wb.boards.len(), 1);
-        assert_eq!(wb.board_label(), "A of 1");
+        assert_eq!(wb.board_label(), "1 / 1");
     }
 
     #[test]

@@ -200,6 +200,41 @@ pub fn start_dir() -> PathBuf {
     }
 }
 
+/// Where the "All PDFs" scan starts: all of shared storage on Android, the
+/// user's home folder elsewhere.
+pub fn scan_roots() -> Vec<PathBuf> {
+    #[cfg(target_os = "android")]
+    {
+        vec![PathBuf::from(ANDROID_ROOT)]
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        directories::UserDirs::new()
+            .map(|d| vec![d.home_dir().to_path_buf()])
+            .unwrap_or_default()
+    }
+}
+
+/// Folders the "All PDFs" scan never enters (app-private or huge).
+pub fn scan_skip() -> Vec<PathBuf> {
+    #[cfg(target_os = "android")]
+    {
+        let root = PathBuf::from(ANDROID_ROOT);
+        vec![root.join("Android")]
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let mut v = Vec::new();
+        if let Some(d) = directories::UserDirs::new() {
+            let home = d.home_dir().to_path_buf();
+            for n in ["AppData", "Library", "node_modules", ".cargo", "target", "snap"] {
+                v.push(home.join(n));
+            }
+        }
+        v
+    }
+}
+
 /// Quick-jump locations shown above the file list.
 pub fn shortcuts() -> Vec<(String, PathBuf)> {
     #[cfg(target_os = "android")]

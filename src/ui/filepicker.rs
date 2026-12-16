@@ -7,9 +7,10 @@
 //! handling lives in [`crate::storage`].
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::mpsc::{channel, Receiver};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use egui::{vec2, Align2, FontId, RichText, Sense, Stroke, Ui};
+use egui::{vec2, FontId, RichText, Sense, Stroke, Ui};
 
 use crate::storage;
 use crate::ui::icons::{self, Icon};
@@ -21,6 +22,134 @@ pub struct Entry {
     pub name: String,
     pub path: PathBuf,
     pub is_dir: bool,
+    /// File size in bytes (0 for folders).
+    pub size: u64,
+    pub modified: Option<SystemTime>,
+}
+
+/// How the list is ordered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SortKey {
+    /// A to Z.
+    #[default]
+    NameAsc,
+    /// Z to A.
+    NameDesc,
+    /// Newest first.
+    Date,
+    /// Largest first.
+    Size,
+}
+
+/// What the picker shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Mode {
+    /// Every PDF on the device, in one flat list.
+    #[default]
+    AllPdfs,
+    /// The classic folder browser.
+    Folders,
+}
+
+fn is_pdf(path: &Path) -> bool {
+    path.extension()
+        .and_then(|x| x.to_str())
+        .is_some_and(|x| x.eq_ignore_ascii_case("pdf"))
+}
+
+/// Order `v` by `key`. With `dirs_first`, folders stay above files.
+pub fn sort_entries(v: &mut [Entry], key: SortKey, dirs_first: bool) {
+    v.sort_by(|a, b| {
+        let by_name = a.name.to_lowercase().cmp(&b.name.to_lowercase());
+        let ord = match key {
+            SortKey::NameAsc => by_name,
+            SortKey::NameDesc => by_name.reverse(),
+            SortKey::Date => b.modified.cmp(&a.modified).then(by_name),
+            SortKey::Size => b.size.cmp(&a.size).then(by_name),
+        };
+        if dirs_first {
+            b.is_dir.cmp(&a.is_dir).then(ord)
+        } else {
+            ord
+        }
+    });
+}
+
+/// Hard stop for the device-wide scan, so a huge disk cannot stall the list.
+const SCAN_LIMIT: usize = 5000;
+const SCAN_DEPTH: usize = 8;
+
+/// Every `.pdf` under `root` (hidden folders and symlinks skipped).
+/// `skip` names folders that are never worth entering.
+pub fn scan_pdfs(root: &Path, skip: &[PathBuf]) -> Vec<Entry> {
+    let mut out = Vec::new();
+    let mut stack = vec![(root.to_path_buf(), 0usize)];
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                continue;
+            }
+            let Ok(ft) = e.file_type() else { continue };
+            let path = e.path();
+            if ft.is_dir() {
+                if depth < SCAN_DEPTH && !skip.contains(&path) {
+                    stack.push((path, depth + 1));
+                }
+            } else if ft.is_file() && is_pdf(&path) {
+                let meta = e.metadata().ok();
+                out.push(Entry {
+                    name,
+                    path,
+                    is_dir: false,
+                    size: meta.as_ref().map_or(0, |m| m.len()),
+                    modified: meta.and_then(|m| m.modified().ok()),
+                });
+                if out.len() >= SCAN_LIMIT {
+                    return out;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `1.4 MB`, `820 KB`, `12 B`.
+pub fn fmt_size(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    let b = bytes as f64;
+    if b >= KB * KB * KB {
+        format!("{:.1} GB", b / (KB * KB * KB))
+    } else if b >= KB * KB {
+        format!("{:.1} MB", b / (KB * KB))
+    } else if b >= KB {
+        format!("{:.0} KB", b / KB)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+/// `2026-12-16` (UTC), or an empty string when the time is unknown.
+pub fn fmt_date(t: Option<SystemTime>) -> String {
+    let Some(secs) = t
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64)
+    else {
+        return String::new();
+    };
+    // Days since 1970-01-01 to a civil date (Howard Hinnant's algorithm).
+    let z = secs.div_euclid(86_400) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{y:04}-{m:02}-{d:02}")
 }
 
 /// Folders and PDFs directly inside `dir` (hidden entries skipped),
@@ -35,12 +164,15 @@ pub fn list_dir(dir: &Path) -> std::io::Result<Vec<Entry>> {
         }
         let path = e.path();
         let is_dir = path.is_dir();
-        let is_pdf = path
-            .extension()
-            .and_then(|x| x.to_str())
-            .is_some_and(|x| x.eq_ignore_ascii_case("pdf"));
-        if is_dir || is_pdf {
-            out.push(Entry { name, path, is_dir });
+        if is_dir || is_pdf(&path) {
+            let meta = e.metadata().ok();
+            out.push(Entry {
+                name,
+                path,
+                is_dir,
+                size: if is_dir { 0 } else { meta.as_ref().map_or(0, |m| m.len()) },
+                modified: meta.and_then(|m| m.modified().ok()),
+            });
         }
     }
     out.sort_by(|a, b| {
@@ -60,6 +192,12 @@ pub struct FilePicker {
     has_access: bool,
     last_check: f64,
     shortcuts: Vec<(String, PathBuf)>,
+    mode: Mode,
+    sort: SortKey,
+    /// Every PDF found by the device-wide scan.
+    all: Vec<Entry>,
+    scan_rx: Option<Receiver<Vec<Entry>>>,
+    scan_done: bool,
 }
 
 impl FilePicker {
@@ -79,12 +217,41 @@ impl FilePicker {
             storage::start_dir()
         };
         self.go(dir);
+        self.mode = Mode::AllPdfs;
+        self.start_scan();
+    }
+
+    /// Look for every PDF on the device in the background.
+    fn start_scan(&mut self) {
+        self.all.clear();
+        self.scan_done = false;
+        let roots = storage::scan_roots();
+        let skip = storage::scan_skip();
+        let (tx, rx) = channel();
+        self.scan_rx = Some(rx);
+        std::thread::spawn(move || {
+            let mut found = Vec::new();
+            for root in roots {
+                found.extend(scan_pdfs(&root, &skip));
+                if found.len() >= SCAN_LIMIT {
+                    break;
+                }
+            }
+            let _ = tx.send(found);
+        });
+    }
+
+    fn resort(&mut self) {
+        let key = self.sort;
+        sort_entries(&mut self.all, key, false);
+        sort_entries(&mut self.entries, key, true);
     }
 
     fn go(&mut self, dir: PathBuf) {
         match list_dir(&dir) {
             Ok(entries) => {
                 self.entries = entries;
+                sort_entries(&mut self.entries, self.sort, true);
                 self.error = None;
             }
             Err(e) => {
@@ -100,6 +267,20 @@ impl FilePicker {
         let mut picked: Option<PathBuf> = None;
         let mut nav: Option<PathBuf> = None;
         let mut close = false;
+        let mut new_mode: Option<Mode> = None;
+        let mut new_sort: Option<SortKey> = None;
+
+        // Collect the background scan when it lands.
+        if let Some(rx) = &self.scan_rx {
+            if let Ok(found) = rx.try_recv() {
+                self.all = found;
+                self.scan_done = true;
+                self.scan_rx = None;
+                self.resort();
+            } else {
+                ui.ctx().request_repaint_after(Duration::from_millis(120));
+            }
+        }
 
         // After the user flips the Settings toggle and returns, notice it.
         if !self.has_access {
@@ -109,20 +290,26 @@ impl FilePicker {
                 if storage::has_access() {
                     self.has_access = true;
                     nav = Some(self.cwd.clone());
+                    self.start_scan();
                 }
             }
             ui.ctx().request_repaint_after(Duration::from_millis(700));
         }
 
         let text_col = ui.visuals().text_color();
+        let all_mode = self.mode == Mode::AllPdfs;
 
-        // Header: up · folder name · close.
+        // Header: up · title · close.
         egui::Frame::new()
             .fill(theme.bar_bg)
             .inner_margin(egui::Margin::same(8))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    let parent = self.cwd.parent().map(Path::to_path_buf);
+                    let parent = if all_mode {
+                        None
+                    } else {
+                        self.cwd.parent().map(Path::to_path_buf)
+                    };
                     if icons::button(
                         ui,
                         Icon::Up,
@@ -135,56 +322,98 @@ impl FilePicker {
                     {
                         nav = parent;
                     }
-                    let title = self
-                        .cwd
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| self.cwd.display().to_string());
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(title)
-                                .color(theme.bar_text)
-                                .size(18.0)
-                                .strong(),
-                        )
-                        .truncate(),
+                    let title = if all_mode {
+                        "All PDFs".to_owned()
+                    } else {
+                        self.cwd
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| self.cwd.display().to_string())
+                    };
+                    // Leave room for the close button on the right.
+                    let w = (ui.available_width() - TOUCH_TARGET * 0.8 - 12.0).max(40.0);
+                    ui.allocate_ui_with_layout(
+                        vec2(w, TOUCH_TARGET * 0.8),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(title)
+                                        .color(theme.bar_text)
+                                        .size(18.0)
+                                        .strong(),
+                                )
+                                .truncate(),
+                            );
+                        },
                     );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if icons::button(
-                            ui,
-                            Icon::Close,
-                            theme.bar_text,
-                            egui::Color32::TRANSPARENT,
-                            TOUCH_TARGET * 0.8,
-                            true,
-                        )
-                        .clicked()
-                        {
-                            close = true;
-                        }
-                    });
+                    if icons::button(
+                        ui,
+                        Icon::Close,
+                        theme.bar_text,
+                        egui::Color32::TRANSPARENT,
+                        TOUCH_TARGET * 0.8,
+                        true,
+                    )
+                    .clicked()
+                    {
+                        close = true;
+                    }
                 });
             });
 
         ui.add_space(6.0);
+
+        // View: every PDF, or browse folders.
         ui.horizontal_wrapped(|ui| {
             ui.add_space(8.0);
-            for (name, path) in &self.shortcuts {
-                let b = egui::Button::new(RichText::new(name).size(14.0))
+            for (m, label) in [(Mode::AllPdfs, "All PDFs"), (Mode::Folders, "Folders")] {
+                let b = egui::Button::new(RichText::new(label).size(14.0))
+                    .selected(self.mode == m)
                     .min_size(vec2(0.0, TOUCH_TARGET * 0.8));
                 if ui.add(b).clicked() {
-                    nav = Some(path.clone());
+                    new_mode = Some(m);
                 }
             }
         });
-        ui.add(
-            egui::Label::new(
-                RichText::new(self.cwd.display().to_string())
-                    .color(theme.bar_text_muted)
-                    .size(12.0),
-            )
-            .truncate(),
-        );
+        // Sort: A–Z, Z–A, date, size.
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(8.0);
+            for (k, label) in [
+                (SortKey::NameAsc, "A\u{2013}Z"),
+                (SortKey::NameDesc, "Z\u{2013}A"),
+                (SortKey::Date, "Date"),
+                (SortKey::Size, "Size"),
+            ] {
+                let b = egui::Button::new(RichText::new(label).size(14.0))
+                    .selected(self.sort == k)
+                    .min_size(vec2(0.0, TOUCH_TARGET * 0.8));
+                if ui.add(b).clicked() {
+                    new_sort = Some(k);
+                }
+            }
+        });
+
+        if !all_mode {
+            ui.horizontal_wrapped(|ui| {
+                ui.add_space(8.0);
+                for (name, path) in &self.shortcuts {
+                    let b = egui::Button::new(RichText::new(name).size(14.0))
+                        .min_size(vec2(0.0, TOUCH_TARGET * 0.8));
+                    if ui.add(b).clicked() {
+                        nav = Some(path.clone());
+                    }
+                }
+            });
+            ui.add(
+                egui::Label::new(
+                    RichText::new(self.cwd.display().to_string())
+                        .color(theme.bar_text_muted)
+                        .size(12.0),
+                )
+                .truncate(),
+            );
+        }
         ui.add_space(4.0);
 
         if !self.has_access {
@@ -207,18 +436,47 @@ impl FilePicker {
                 });
         }
 
-        if let Some(err) = &self.error {
+        if all_mode {
+            if !self.scan_done {
+                ui.label(RichText::new("Looking for PDFs\u{2026}").color(theme.bar_text_muted));
+            } else if self.all.is_empty() {
+                ui.label(RichText::new("No PDFs found on this device.").color(theme.bar_text_muted));
+            } else {
+                ui.label(
+                    RichText::new(format!("{} PDFs", self.all.len()))
+                        .color(theme.bar_text_muted)
+                        .size(12.0),
+                );
+            }
+        } else if let Some(err) = &self.error {
             ui.colored_label(egui::Color32::RED, err);
         } else if self.entries.is_empty() {
             ui.label(RichText::new("No folders or PDFs here.").color(theme.bar_text_muted));
         }
 
+        let list = if all_mode { &self.all } else { &self.entries };
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                for e in &self.entries {
+                for e in list {
                     let icon = if e.is_dir { Icon::Folder } else { Icon::File };
-                    if row(ui, theme, text_col, icon, &e.name) {
+                    let detail = if e.is_dir {
+                        String::new()
+                    } else {
+                        let mut parts = Vec::new();
+                        if all_mode {
+                            if let Some(dir) = e.path.parent().and_then(|p| p.file_name()) {
+                                parts.push(dir.to_string_lossy().into_owned());
+                            }
+                        }
+                        parts.push(fmt_size(e.size));
+                        let d = fmt_date(e.modified);
+                        if !d.is_empty() {
+                            parts.push(d);
+                        }
+                        parts.join(" \u{b7} ")
+                    };
+                    if row(ui, theme, text_col, icon, &e.name, &detail) {
                         if e.is_dir {
                             nav = Some(e.path.clone());
                         } else {
@@ -228,7 +486,18 @@ impl FilePicker {
                 }
             });
 
+        if let Some(m) = new_mode {
+            self.mode = m;
+        }
+        if let Some(k) = new_sort {
+            self.sort = k;
+            self.resort();
+        }
         if let Some(dir) = nav {
+            // Opening a folder (or the access poll) means browsing folders.
+            if !(all_mode && dir == self.cwd) {
+                self.mode = Mode::Folders;
+            }
             self.go(dir);
         }
         if close || picked.is_some() {
@@ -238,9 +507,21 @@ impl FilePicker {
     }
 }
 
-/// A full-width, touch-sized list row. Returns `true` when tapped.
-fn row(ui: &mut Ui, theme: &Theme, col: egui::Color32, icon: Icon, label: &str) -> bool {
-    let h = TOUCH_TARGET * 1.1;
+/// A full-width, touch-sized list row: a name (one line, ellipsised) and
+/// an optional muted detail line. Returns `true` when tapped.
+fn row(
+    ui: &mut Ui,
+    theme: &Theme,
+    col: egui::Color32,
+    icon: Icon,
+    label: &str,
+    detail: &str,
+) -> bool {
+    let h = if detail.is_empty() {
+        TOUCH_TARGET * 1.1
+    } else {
+        TOUCH_TARGET * 1.35
+    };
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
     if ui.is_rect_visible(rect) {
         let p = ui.painter_at(rect);
@@ -248,13 +529,31 @@ fn row(ui: &mut Ui, theme: &Theme, col: egui::Color32, icon: Icon, label: &str) 
             p.rect_filled(rect, 0.0, theme.hairline.gamma_multiply(0.5));
         }
         icons::paint(ui, icon, rect.left_center() + vec2(26.0, 0.0), 9.0, col);
-        p.text(
-            rect.left_center() + vec2(52.0, 0.0),
-            Align2::LEFT_CENTER,
-            label,
-            FontId::proportional(16.0),
-            col,
-        );
+        let text_w = (rect.width() - 52.0 - 12.0).max(20.0);
+        let one_line = |text: &str, size: f32, color: egui::Color32| {
+            let mut job = egui::text::LayoutJob::simple_singleline(
+                text.to_owned(),
+                FontId::proportional(size),
+                color,
+            );
+            job.wrap.max_width = text_w;
+            job.wrap.max_rows = 1;
+            job.wrap.break_anywhere = true;
+            p.layout_job(job)
+        };
+        let name = one_line(label, 16.0, col);
+        if detail.is_empty() {
+            let pos = rect.left_center() + vec2(52.0, -name.size().y / 2.0);
+            p.galley(pos, name, col);
+        } else {
+            let sub = one_line(detail, 12.0, theme.bar_text_muted);
+            let total = name.size().y + 2.0 + sub.size().y;
+            let top = rect.center().y - total / 2.0;
+            let x = rect.left() + 52.0;
+            let sub_y = top + name.size().y + 2.0;
+            p.galley(egui::pos2(x, top), name, col);
+            p.galley(egui::pos2(x, sub_y), sub, theme.bar_text_muted);
+        }
         p.line_segment(
             [rect.left_bottom(), rect.right_bottom()],
             Stroke::new(1.0, theme.hairline),
@@ -298,5 +597,53 @@ mod tests {
     #[test]
     fn unreadable_dir_is_an_error() {
         assert!(list_dir(Path::new("/definitely/not/here")).is_err());
+    }
+
+    fn entry(name: &str, size: u64, secs: u64) -> Entry {
+        Entry {
+            name: name.to_owned(),
+            path: PathBuf::from(name),
+            is_dir: false,
+            size,
+            modified: Some(UNIX_EPOCH + Duration::from_secs(secs)),
+        }
+    }
+
+    #[test]
+    fn sorts_by_name_date_and_size() {
+        let mut v = vec![entry("b.pdf", 5, 30), entry("A.pdf", 50, 10), entry("c.pdf", 1, 20)];
+        sort_entries(&mut v, SortKey::NameAsc, false);
+        assert_eq!(v.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["A.pdf", "b.pdf", "c.pdf"]);
+        sort_entries(&mut v, SortKey::NameDesc, false);
+        assert_eq!(v[0].name, "c.pdf");
+        sort_entries(&mut v, SortKey::Date, false);
+        assert_eq!(v[0].name, "b.pdf");
+        sort_entries(&mut v, SortKey::Size, false);
+        assert_eq!(v[0].name, "A.pdf");
+    }
+
+    #[test]
+    fn scan_finds_nested_pdfs_and_skips_hidden() {
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path();
+        std::fs::create_dir_all(d.join("a/b")).unwrap();
+        std::fs::create_dir_all(d.join(".hid")).unwrap();
+        std::fs::write(d.join("top.pdf"), b"%PDF").unwrap();
+        std::fs::write(d.join("a/b/deep.PDF"), b"%PDF").unwrap();
+        std::fs::write(d.join(".hid/no.pdf"), b"%PDF").unwrap();
+        std::fs::write(d.join("a/x.txt"), b"x").unwrap();
+        let mut names: Vec<_> = scan_pdfs(d, &[]).into_iter().map(|e| e.name).collect();
+        names.sort();
+        assert_eq!(names, ["deep.PDF", "top.pdf"]);
+    }
+
+    #[test]
+    fn formats_size_and_date() {
+        assert_eq!(fmt_size(12), "12 B");
+        assert_eq!(fmt_size(2048), "2 KB");
+        assert_eq!(fmt_size(3 * 1024 * 1024), "3.0 MB");
+        assert_eq!(fmt_date(Some(UNIX_EPOCH)), "1970-01-01");
+        assert_eq!(fmt_date(Some(UNIX_EPOCH + Duration::from_secs(1_765_843_200))), "2025-12-16");
+        assert_eq!(fmt_date(None), "");
     }
 }

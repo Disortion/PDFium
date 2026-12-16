@@ -179,6 +179,95 @@ pub fn show_top(
     let show_title = width > 520.0;
 
     ui.set_min_height(TOP_STRIP_HEIGHT);
+
+    // Phones: ten buttons never fit side by side, so the strip becomes a
+    // sideways-scrolling row (drag it) with the most-used controls first
+    // and nothing drawn on top of anything else.
+    if width < 520.0 {
+        let mut act = |a: ToolbarAction| (ctx.on_action)(a);
+        egui::ScrollArea::horizontal()
+            .id_salt("butterpdf-top-strip")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    icon_button(ui, theme, Icon::Open, "Open a PDF", btn, true, || {
+                        act(ToolbarAction::Open);
+                    });
+                    let board_fill = if board_on {
+                        theme.accent.gamma_multiply(0.35)
+                    } else {
+                        Color32::TRANSPARENT
+                    };
+                    if icons::button(ui, Icon::Board, theme.bar_text, board_fill, btn, true)
+                        .on_hover_text("Whiteboard")
+                        .clicked()
+                    {
+                        act(ToolbarAction::BoardToggle);
+                    }
+                    icon_button(ui, theme, Icon::Undo, "Undo", btn, can_undo, || {
+                        act(ToolbarAction::Undo);
+                    });
+                    icon_button(ui, theme, Icon::Redo, "Redo", btn, can_redo, || {
+                        act(ToolbarAction::Redo);
+                    });
+                    icon_button(ui, theme, Icon::ZoomOut, "Zoom out", btn, can_zoom, || {
+                        act(ToolbarAction::ZoomOut);
+                    });
+                    let pct = format!("{:.0}%", zoom * 100.0);
+                    let pct_galley = ui.painter().layout_no_wrap(
+                        pct.clone(),
+                        egui::FontId::proportional(13.0),
+                        theme.bar_text,
+                    );
+                    let pct_button =
+                        egui::Button::new(RichText::new(pct).size(13.0).color(theme.bar_text))
+                            .fill(Color32::TRANSPARENT)
+                            .corner_radius(8)
+                            .min_size(egui::vec2(pct_galley.size().x + 12.0, btn));
+                    if ui
+                        .add_enabled(can_zoom, pct_button)
+                        .on_hover_text("Actual size (100%)")
+                        .clicked()
+                    {
+                        act(ToolbarAction::ActualSize);
+                    }
+                    icon_button(ui, theme, Icon::ZoomIn, "Zoom in", btn, can_zoom, || {
+                        act(ToolbarAction::ZoomIn);
+                    });
+                    icon_button(ui, theme, Icon::FitWidth, "Fit width", btn, has_doc, || {
+                        act(ToolbarAction::FitWidth);
+                    });
+                    icon_button(ui, theme, Icon::FitPage, "Fit page", btn, has_doc, || {
+                        act(ToolbarAction::FitPage);
+                    });
+                    let (icon, tip) = if search_open {
+                        (Icon::Close, "Close find")
+                    } else {
+                        (Icon::Search, "Find in document")
+                    };
+                    let fill = if search_open {
+                        theme.accent.gamma_multiply(0.35)
+                    } else {
+                        Color32::TRANSPARENT
+                    };
+                    if icons::button(ui, icon, theme.bar_text, fill, btn, has_doc)
+                        .on_hover_text(tip)
+                        .clicked()
+                    {
+                        act(ToolbarAction::SearchToggle(!search_open));
+                    }
+                    icon_button(ui, theme, Icon::Print, "Print", btn, has_doc, || {
+                        act(ToolbarAction::Print);
+                    });
+                    icon_button(ui, theme, Icon::Settings, "Settings", btn, true, || {
+                        act(ToolbarAction::Settings);
+                    });
+                });
+            });
+        return;
+    }
+
     ui.horizontal_centered(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         let mut act = |a: ToolbarAction| (ctx.on_action)(a);
@@ -539,11 +628,11 @@ fn page_dial(
         number_color,
     );
     let of_galley = painter.layout_no_wrap(
-        format!("of {}", view.pages),
+        format!("/ {}", view.pages),
         egui::FontId::new(13.0, egui::FontFamily::Proportional),
         theme.bar_text_muted,
     );
-    let gap = 8.0;
+    let gap = 5.0;
     let total_w = number_galley.size().x + gap + of_galley.size().x;
     let x0 = rect.center().x - total_w / 2.0;
     let mid = rect.center().y;

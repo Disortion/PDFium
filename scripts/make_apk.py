@@ -17,7 +17,7 @@ Usage:
   python3 scripts/make_apk.py                # release arm64
   python3 scripts/make_apk.py --debug        # debug build + debug keystore
   python3 scripts/make_apk.py --target x86_64  # for the emulator
-  python3 scripts/make_apk.py --version 6.3.0  # tag-driven release build
+  python3 scripts/make_apk.py --version 7.0.0  # tag-driven release build
 """
 from __future__ import annotations
 
