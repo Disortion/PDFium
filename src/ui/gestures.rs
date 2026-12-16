@@ -809,7 +809,11 @@ mod tests {
                 0.1,
             ));
             all.extend(g.on_event(
-                &touch(2, egui::TouchPhase::Move, (200.0 + 1.2 * t, 100.0 + 8.0 * t)),
+                &touch(
+                    2,
+                    egui::TouchPhase::Move,
+                    (200.0 + 1.2 * t, 100.0 + 8.0 * t),
+                ),
                 0.1,
             ));
             all.extend(g.on_frame(None, 0.1 + 0.016 * t as f64));
