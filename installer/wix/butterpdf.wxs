@@ -19,7 +19,7 @@
   Variables passed with -d are referenced with the $(var.Name) preprocessor
   syntax — MSBuild-style $(Name) does not resolve under the wix CLI.
 
-  UpgradeCode is carried over from the pre-rename PDFium MSI so upgrades
+  UpgradeCode is carried over from the pre-rename product's MSI so upgrades
   replace the old install in place.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
@@ -71,9 +71,16 @@
                   Advertise="yes"
                   Icon="AppIcon.exe" />
       </Component>
+      <!-- One file per component: WiX only auto-generates component GUIDs
+           (Guid="*") for single-file components whose keypath is unversioned
+           (butterpdf.exe carries no VERSIONINFO win32 resource). Bundling
+           LICENSE.txt and LICENSE.mupdf.txt into one component failed the
+           v6.0.0 tag build with WIX0367. -->
       <Component Id="ButterPDFLicense" Guid="*">
         <File Id="ButterPDFLicenseFile" Source="$(var.BinDir)\LICENSE.txt" KeyPath="yes" />
-        <File Id="ButterPDFMupdfLicenseFile" Source="$(var.BinDir)\LICENSE.mupdf.txt" />
+      </Component>
+      <Component Id="ButterPDFMupdfLicense" Guid="*">
+        <File Id="ButterPDFMupdfLicenseFile" Source="$(var.BinDir)\LICENSE.mupdf.txt" KeyPath="yes" />
       </Component>
       <Component Id="ButterPDFPdfAssociation" Guid="*">
         <RegistryValue Root="HKCU"

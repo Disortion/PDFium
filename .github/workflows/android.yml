@@ -16,6 +16,13 @@ on:
   pull_request:
     branches: [main]
 
+# Cancel a superseded in-progress run for the same branch/PR — pushes move
+# fast and the cross builds below are not cheap. Tag builds are exempt: they
+# publish release artifacts and must run to completion.
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 env:
   CARGO_TERM_COLOR: always
 

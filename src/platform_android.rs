@@ -51,7 +51,7 @@ fn android_main(app: android_activity::AndroidApp) {
     // to stderr, which never reaches logcat, so a Rust panic looks like a
     // silent SIGABRT ("app keeps crashing" with nothing in the log). Route
     // panics through the logger so the message + location land in logcat
-    // under the PDFium tag (and in the CI smoke dump) before the abort.
+    // under the ButterPDF tag (and in the CI smoke dump) before the abort.
     std::panic::set_hook(Box::new(|info| {
         let msg = info
             .payload()

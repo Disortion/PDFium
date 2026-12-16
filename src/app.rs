@@ -717,8 +717,8 @@ impl App {
                     .doc
                     .as_ref()
                     .map(|d| d.display_name())
-                    .unwrap_or_else(|| "PDFium".to_owned()),
-                None => "PDFium".to_owned(),
+                    .unwrap_or_else(|| "ButterPDF".to_owned()),
+                None => "ButterPDF".to_owned(),
             };
             {
                 let mut on_action = |a: ToolbarAction| pending.push(a);

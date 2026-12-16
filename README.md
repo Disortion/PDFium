@@ -81,7 +81,7 @@ binary, one app to read everything.
   top strip. Drawing stays live while the palette is open — taps on the
   floating chrome are filtered out, never inked under the buttons.
   Stroke and shape edits are saved in a companion `.butterpdf.json` file
-  after an exit confirmation (drawings saved by earlier PDFium-era
+  after an exit confirmation (drawings saved by earlier pre-rename
   releases still load). StarBoard pens just work (Windows pointer
   events).
 - **Four themes** — light (Paper) by default, with dark, sepia, and
@@ -120,7 +120,7 @@ Every Windows bundle is **one self-contained `butterpdf.exe`** (the MuPDF
 engine is compiled in) plus license texts; the installer registers ButterPDF
 in Windows' PDF "Open with" list without changing the default app. The APK
 is the same: one `libbutterpdf.so` carrying app and engine. Settings and
-layouts from a previous PDFium-era install (theme, recents, saved
+layouts from a previous pre-rename install (theme, recents, saved
 annotations) carry over.
 
 ## Build from source

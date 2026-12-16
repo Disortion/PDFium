@@ -131,7 +131,7 @@ fn open(source: &Source) -> Result<mupdf::Document, mupdf::Error> {
 /// Render one tile of the currently open document.
 /// `page_w/page_h`: full page size in px at the tile's ladder scale.
 ///
-/// This is the mupdf equivalent of pdfium's offset-render config: the page
+/// This is the offset-render config rebuilt on MuPDF: the page
 /// is run through a draw device under a scale matrix, into a pixmap whose
 /// bounding box *is* the tile — MuPDF clips everything outside the pixmap
 /// box, so only the tile's pixels are rasterized. The pixmap's samples come
@@ -172,14 +172,14 @@ pub fn render_tile(
     let cs = Colorspace::device_rgb();
     let rect = IRect { x0, y0, x1, y1 };
     let mut pix = Pixmap::new_with_rect(&cs, rect, false).map_err(|e| format!("pixmap: {e}"))?;
-    // pdfium-render painted onto a white background; match that so PDFs
+    // The old renderer painted onto a white background; match that so PDFs
     // without an explicit background fill still read as paper.
     pix.clear_with(0xff).map_err(|e| format!("clear: {e}"))?;
 
     {
         let dev = Device::from_pixmap(&pix).map_err(|e| format!("device: {e}"))?;
-        // fz_run_page = contents + annotations + widgets (pdfium's
-        // render_annotations(true)).
+        // fz_run_page = contents + annotations + widgets (the old
+        // engine's render_annotations(true) equivalent).
         page.run(&dev, &ctm).map_err(|e| format!("render: {e}"))?;
         // Dropping the device closes it, flushing every queued draw.
     }

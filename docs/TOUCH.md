@@ -1,11 +1,11 @@
 # Touch & StarBoard guide
 
-PDFium is tuned for interactive whiteboards and other large touch surfaces,
-with StarBoard boards as the reference hardware.
+ButterPDF is tuned for interactive whiteboards and other large touch
+surfaces, with StarBoard boards as the reference hardware.
 
 ## Why it feels right on a whiteboard
 
-| Problem on IWBs | What PDFium does |
+| Problem on IWBs | What ButterPDF does |
 | --- | --- |
 | IR touch frames jitter | Per-contact **one-euro filtering** — smooth lines with low lag (adaptive dt). |
 | Palm lands while writing | **Palm rejection**: a second *wide* contact during a stroke is ignored. |
@@ -34,8 +34,9 @@ Ink and eraser widths are compensated for the current zoom, so their selected
 size remains consistent on screen when starting a stroke or erasing. Existing
 strokes remain attached to the page and scale with it.
 Closing with unsaved annotations offers Save, Discard, or Cancel. Save writes
-the annotation data to a `.pdfium.json` companion file next to the PDF (or
-app-private storage for PDFs shared into Android).
+the annotation data to a `.butterpdf.json` companion file next to the PDF (or
+app-private storage for PDFs shared into Android); sidecars written by
+pre-rename versions (`.pdfium.json`) still load.
 
 Zoom *snaps* to ~1.25× steps a moment after you release the pinch, so the
 page re-rasterizes once (crisp) instead of continuously (blurry then

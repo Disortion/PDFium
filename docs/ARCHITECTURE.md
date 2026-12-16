@@ -75,7 +75,8 @@ resolves fallback fonts from `/system/fonts`.) See
    returns them through a channel. Each tile job opens its own pixmap
    whose bounding box *is* the tile: MuPDF's draw device clips everything
    outside the box, so a tile rasterizes exactly its own pixels (the
-equivalent of pdfium's origin-offset render config).
+   offset-crop trick that replaced the old engine's origin-offset
+   render config).
 4. The viewer uploads finished tiles as egui textures, keeps the previous
    texture alive for one frame (no flash), and ages stale ones out of the
    LRU by a memory budget (bytes), not a count.

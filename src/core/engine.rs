@@ -1,11 +1,11 @@
 //! The PDF engine: MuPDF, statically compiled into the binary.
 //!
-//! With pdfium the app dlopened a shared library beside the executable;
-//! with MuPDF the engine (and its third-party stack: FreeType, HarfBuzz,
-//! OpenJPEG, ...) is built from source into the program itself by
-//! `mupdf-sys` at `cargo build` time. There is nothing to find, load or
-//! ship at runtime — the viewer is a single executable, still without any
-//! admin rights.
+//! The previous engine was dlopened as a shared library beside the
+//! executable; with MuPDF the engine (and its third-party stack:
+//! FreeType, HarfBuzz, OpenJPEG, ...) is built from source into the
+//! program itself by `mupdf-sys` at `cargo build` time. There is nothing
+//! to find, load or ship at runtime — the viewer is a single executable,
+//! still without any admin rights.
 //!
 //! MuPDF threading model (a good fit for this app's worker pools):
 //!

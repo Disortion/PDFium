@@ -27,12 +27,14 @@ SIZES = [16, 24, 32, 48, 64, 128, 256]
 
 # icon.svg palette. The SVG gradients are approximated with flat fills, the
 # same simplification render_pil makes.
-_DOC_FILL = (244, 247, 252)   # url(#doc) approximated flat
-_DOC_EDGE = (203, 213, 225)   # #cbd5e1
-_BLUE = (37, 99, 235)         # #2563eb, the UI accent
-_BLUE_DARK = (29, 78, 216)    # #1d4ed8, url(#edge) end
-_GREY = (148, 163, 184)       # #94a3b8
-_WHITE = (255, 255, 255)
+_DOC_FILL = (251, 244, 223)   # url(#doc) approximated flat (cream paper)
+_DOC_EDGE = (217, 196, 143)   # #d9c48f
+_GOLD = (240, 180, 41)        # #f0b429, url(#butter) approximated flat
+_GREY = (217, 203, 159)       # #d9cb9f, the secondary text line
+_FOLD = (242, 201, 76)        # #f2c94c, the butter-yellow dog-ear
+_BUTTER_TOP = (253, 224, 71)   # #fde047, top face of the butter pat
+_BUTTER_LEFT = (246, 196, 69)  # #f6c445, front-left face
+_BUTTER_RIGHT = (227, 166, 46) # #e3a62e, front-right face (darkest)
 
 
 def _load_svg_string() -> str:
@@ -60,33 +62,36 @@ def render_pil(size: int) -> bytes:
                             radius=r * s, fill=fill, outline=outline,
                             width=max(1, int(width * s)))
 
-    # document
-    rr(24, 8, 208, 240, 28, fill=(244, 247, 252, 255), outline=(203, 213, 225, 255), width=4)
-    # fold
+    # document (cream paper, warm outline)
+    rr(24, 8, 208, 240, 28, fill=_DOC_FILL + (255,), outline=_DOC_EDGE + (255,), width=4)
+    # butter-yellow dog-ear fold
     d.polygon([(232 * s, 60 * s), (172 * s, 8 * s), (172 * s, 60 * s)],
-              fill=(203, 213, 225, 255))
-    blue, grey = (37, 99, 235, 255), (148, 163, 184, 255)
+              fill=_FOLD + (255,))
+    gold, grey = _GOLD + (255,), _GREY + (255,)
     # text lines (RTL-weighted: long run on the right)
-    rr(150, 88, 58, 14, 7, fill=blue)
+    rr(150, 88, 58, 14, 7, fill=gold)
     rr(96, 88, 44, 14, 7, fill=grey)
-    rr(124, 120, 84, 14, 7, fill=blue)
+    rr(124, 120, 84, 14, 7, fill=gold)
     rr(72, 120, 40, 14, 7, fill=grey)
-    rr(150, 152, 58, 14, 7, fill=blue)
+    rr(150, 152, 58, 14, 7, fill=gold)
     rr(96, 152, 44, 14, 7, fill=grey)
-    rr(136, 184, 72, 14, 7, fill=blue)
+    rr(136, 184, 72, 14, 7, fill=gold)
     rr(88, 184, 36, 14, 7, fill=grey)
-    # magnifier
-    cx, cy = 196 * s, 196 * s
-    r = 34 * s
-    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(255, 255, 255, 255),
-              outline=(29, 78, 216, 255), width=max(2, int(12 * s)))
-    # handle
-    hx, hy = (196 + 24) * s, (196 + 38) * s
-    d.rounded_rectangle([hx, hy, hx + 20 * s, hy + 52 * s], radius=10 * s,
-                        fill=(29, 78, 216, 255))
-    # arabic swoosh inside lens
-    d.arc([cx - 18 * s, cy - 18 * s, cx + 18 * s, cy + 18 * s], 200, 80,
-          fill=(37, 99, 235, 255), width=max(2, int(7 * s)))
+    # pat of butter (isometric slab). The silhouette goes down first in
+    # the darkest tone so the anti-aliased seams between the faces never
+    # show the paper through.
+    d.polygon([(p[0] * s, p[1] * s) for p in
+               ((152, 180), (232, 180), (232, 208), (192, 234), (152, 208))],
+              fill=_BUTTER_RIGHT + (255,))
+    d.polygon([(p[0] * s, p[1] * s) for p in
+               ((152, 180), (192, 206), (192, 234), (152, 208))],
+              fill=_BUTTER_LEFT + (255,))
+    d.polygon([(p[0] * s, p[1] * s) for p in
+               ((192, 206), (232, 180), (232, 208), (192, 234))],
+              fill=_BUTTER_RIGHT + (255,))
+    d.polygon([(p[0] * s, p[1] * s) for p in
+               ((192, 154), (232, 180), (192, 206), (152, 180))],
+              fill=_BUTTER_TOP + (255,))
 
     from io import BytesIO
 
@@ -193,19 +198,6 @@ def render_pure(size: int) -> bytes:
 
             paint(bbox, edge)
 
-    def circle(cx, cy, r, fill=None, outline=None, width=12):
-        cx, cy, rad = cx * s, cy * s, r * s
-        half = max(2.0, width * s) / 2.0 if outline is not None else 0.0
-        pad = 2.0 + half
-        bbox = (cx - rad - pad, cy - rad - pad, cx + rad + pad, cy + rad + pad)
-        if fill is not None:
-            paint(bbox, lambda px, py: (fill, smooth(math.hypot(px - cx, py - cy) - rad)))
-        if outline is not None:
-            def ring(px, py):
-                return outline, smooth(abs(math.hypot(px - cx, py - cy) - rad) - half)
-
-            paint(bbox, ring)
-
     def polygon(pts, fill):
         P = [(a * s, b * s) for a, b in pts]
         n = len(P)
@@ -230,64 +222,27 @@ def render_pure(size: int) -> bytes:
         ys = [p[1] for p in P]
         paint((min(xs) - 2.0, min(ys) - 2.0, max(xs) + 2.0, max(ys) + 2.0), fn)
 
-    def arc_band(cx, cy, r, start_deg, sweep_deg, fill, width):
-        """Thick arc (the Arabic swoosh inside the lens), PIL angle convention."""
-        cx, cy, rad = cx * s, cy * s, r * s
-        half = max(2.0, width * s) / 2.0
-        pad = 2.0 + half
-        bbox = (cx - rad - pad, cy - rad - pad, cx + rad + pad, cy + rad + pad)
-
-        def fn(px, py):
-            dx, dy = px - cx, py - cy
-            dist = math.hypot(dx, dy)
-            band = abs(dist - rad) - half
-            theta = math.degrees(math.atan2(dy, dx))  # 0° at 3 o'clock, clockwise
-            rel = (theta - start_deg) % 360.0
-            if rel <= sweep_deg:
-                over = -1e30  # inside the angular range: no constraint
-            else:
-                over = math.radians(min(rel - sweep_deg, 360.0 - rel)) * dist
-            return fill, smooth(max(band, over))
-
-        paint(bbox, fn)
-
-    def handle(cx, cy, fill):
-        """Magnifier handle: SVG's 20x52 r=10 rect at local (24,38), rotated
-        -45° about its corner. Each pixel is inverse-rotated to test it."""
-        pvx, pvy = (cx + 24.0) * s, (cy + 38.0) * s
-        c45 = math.cos(math.pi / 4.0)
-        s45 = math.sin(math.pi / 4.0)
-        hhx, hhy, rad = 10.0 * s, 26.0 * s, 10.0 * s
-        reach = math.hypot(20.0, 52.0) * s + 2.0
-        bbox = (pvx - reach, pvy - reach, pvx + reach, pvy + reach)
-
-        def fn(px, py):
-            dx, dy = px - pvx, py - pvy
-            lx = c45 * dx - s45 * dy  # inverse of rotate(-45°)
-            ly = s45 * dx + c45 * dy
-            return fill, smooth(sd_round(lx, ly, hhx, hhy, hhx, hhy, rad))
-
-        paint(bbox, fn)
-
     # --- document (fill + 4px outline, like the SVG rect) ---
     rr(24, 8, 208, 240, 28, fill=_DOC_FILL, outline=_DOC_EDGE, width=4)
-    # --- dog-ear fold ---
-    polygon([(232, 60), (172, 8), (172, 60)], _DOC_EDGE)
+    # --- butter-yellow dog-ear fold ---
+    polygon(((232, 60), (172, 8), (172, 60)), _FOLD)
     # --- text lines (RTL-weighted: heavy/colored runs on the right) ---
-    rr(150, 88, 58, 14, 7, fill=_BLUE)
+    rr(150, 88, 58, 14, 7, fill=_GOLD)
     rr(96, 88, 44, 14, 7, fill=_GREY)
-    rr(124, 120, 84, 14, 7, fill=_BLUE)
+    rr(124, 120, 84, 14, 7, fill=_GOLD)
     rr(72, 120, 40, 14, 7, fill=_GREY)
-    rr(150, 152, 58, 14, 7, fill=_BLUE)
+    rr(150, 152, 58, 14, 7, fill=_GOLD)
     rr(96, 152, 44, 14, 7, fill=_GREY)
-    rr(136, 184, 72, 14, 7, fill=_BLUE)
+    rr(136, 184, 72, 14, 7, fill=_GOLD)
     rr(88, 184, 36, 14, 7, fill=_GREY)
-    # --- magnifier (white lens + dark-blue ring) ---
-    circle(196, 196, 34, fill=_WHITE, outline=_BLUE_DARK, width=12)
-    # --- handle (rotated 45°, down-right; canvas-clipped like the viewBox) ---
-    handle(196, 196, _BLUE_DARK)
-    # --- arabic swoosh inside the lens ---
-    arc_band(196, 196, 18, 200, 240, _BLUE, 7)
+    # --- pat of butter (isometric slab): the silhouette goes down first
+    # in the darkest tone so the anti-aliased seams between the faces
+    # never show the paper through, then the three faces on top ---
+    polygon(((152, 180), (232, 180), (232, 208), (192, 234), (152, 208)),
+            _BUTTER_RIGHT)
+    polygon(((152, 180), (192, 206), (192, 234), (152, 208)), _BUTTER_LEFT)
+    polygon(((192, 206), (232, 180), (232, 208), (192, 234)), _BUTTER_RIGHT)
+    polygon(((192, 154), (232, 180), (192, 206), (152, 180)), _BUTTER_TOP)
 
     # --- encode (un-premultiply the floats into straight RGBA bytes) ---
     out = bytearray(w * h * 4)

@@ -5,14 +5,29 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # The nightly release build smoke (see the release-smoke job below) lives
+  # here so a release-profile regression is caught within a day, not only at
+  # tag time. workflow_dispatch lets anyone run it on demand before tagging.
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+# Rapid pushes shouldn't keep burning a 20-minute cold build that is already
+# superseded by the next commit: cancel it. The nightly smoke (schedule,
+# below) queues instead of cancelling, so a scheduled run can never kill a
+# push/PR build. (Tag builds live in release.yml / android.yml and are never
+# cancelled — see those files.)
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: "-D warnings"
 
 jobs:
-  fmt-clippy:
-    name: Format & lint (ubuntu)
+  lint-and-test:
+    name: Lint + test (ubuntu)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -24,25 +39,8 @@ jobs:
       # mupdf-sys compiles MuPDF (and its third-party stack) from source,
       # so linting needs the same host toolchain as a build: bindgen's
       # libclang, a C/C++ toolchain, and fontconfig for the system-fonts
-      # fallback (font-kit).
-      - name: Install mupdf build tooling
-        run: sudo apt-get update --fix-missing && sudo apt-get -y install libfontconfig1-dev libclang-dev clang
-
-      - name: rustfmt
-        run: cargo fmt --all -- --check
-      # Lint without linking; the MuPDF C library still compiles (clippy
-      # builds dependency build scripts), covered by the tooling above.
-      - name: clippy
-        run: cargo clippy --all-targets --no-deps -- -D warnings
-
-  test-linux:
-    name: Test (ubuntu)
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-
+      # fallback (font-kit). One job = one apt install and one MuPDF build:
+      # the build-script output clippy produces is reused by build/test.
       - name: Install mupdf build tooling
         run: sudo apt-get update --fix-missing && sudo apt-get -y install libfontconfig1-dev libclang-dev clang
 
@@ -52,6 +50,12 @@ jobs:
       - name: Fetch assets (fonts, icons, test fixture)
         run: python3 scripts/fetch_assets.py --fixture
 
+      - name: rustfmt
+        run: cargo fmt --all -- --check
+      # Lint without linking; the MuPDF C library still compiles (clippy
+      # builds dependency build scripts), covered by the tooling above.
+      - name: clippy
+        run: cargo clippy --all-targets --no-deps -- -D warnings
       - name: Build
         run: cargo build --workspace
       - name: Test
@@ -80,6 +84,15 @@ jobs:
 
   release-smoke:
     name: Release build smoke (windows)
+    # The full release profile (fat LTO, panic=abort, symbols stripped) is the
+    # most expensive thing this repo can compile — ~20 min cold on the MSVC
+    # runner, roughly twice the wall time of every other CI job combined.
+    # Running it on every push dominated the pipeline, so it runs on the
+    # nightly schedule above and on demand instead. Nothing is lost: pushes
+    # still get fmt + clippy + Linux tests + Windows tests + Android checks,
+    # and every tag build (release.yml) compiles this exact profile again
+    # before any artifacts are published.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4

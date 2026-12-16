@@ -194,7 +194,7 @@ impl FilePicker {
                 .inner_margin(egui::Margin::same(10))
                 .show(ui, |ui| {
                     ui.label(
-                        "To browse your files, allow PDFium to access storage. \
+                        "To browse your files, allow ButterPDF to access storage. \
                          Turn the switch on in the Settings page that opens, \
                          then come back.",
                     );

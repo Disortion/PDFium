@@ -10,7 +10,7 @@
 ; Build (see .github/workflows/release.yml), from installer/windows:
 ;   ISCC.exe /DBUTTERPDF_VERSION=1.0.0 /DBUTTERPDF_VERSION_TAG=v1.0.0 butterpdf.iss
 ;
-; AppId is carried over from the pre-rename PDFium installers so an
+; AppId is carried over from the pre-rename product's installers so an
 ; upgrade-in-place works for existing machines.
 
 #ifndef BUTTERPDF_VERSION

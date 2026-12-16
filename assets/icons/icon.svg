@@ -1,33 +1,34 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
-  <!-- PDFium app icon: rounded document with a stylized open-book spine and an "arb" dot
-       hinting at RTL/Arabic support. Palette matches the Edge-inspired UI accent (#2563eb). -->
+  <!-- ButterPDF app icon: a cream document with a butter-yellow fold and
+       RTL-weighted text lines (heavy on the right — the Arabic/IWB
+       identity), with a pat of butter sitting on the page. -->
   <defs>
     <linearGradient id="doc" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#f8fafc"/>
-      <stop offset="1" stop-color="#e2e8f0"/>
+      <stop offset="0" stop-color="#fffdf0"/>
+      <stop offset="1" stop-color="#f6ead0"/>
     </linearGradient>
-    <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#3b82f6"/>
-      <stop offset="1" stop-color="#1d4ed8"/>
+    <linearGradient id="butter" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f7ce3e"/>
+      <stop offset="1" stop-color="#e8a00e"/>
     </linearGradient>
   </defs>
-  <rect x="24" y="8" width="208" height="240" rx="28" fill="url(#doc)" stroke="#cbd5e1" stroke-width="4"/>
+  <rect x="24" y="8" width="208" height="240" rx="28" fill="url(#doc)" stroke="#d9c48f" stroke-width="4"/>
   <!-- fold -->
-  <path d="M232 60 L172 8 v52 z" fill="#cbd5e1" opacity="0.85"/>
+  <path d="M232 60 L172 8 v52 z" fill="#f2c94c"/>
   <!-- text lines, mirrored to suggest an RTL page: heavy on the right -->
-  <rect x="150" y="88"  width="58" height="14" rx="7" fill="url(#edge)"/>
-  <rect x="96"  y="88"  width="44" height="14" rx="7" fill="#94a3b8"/>
-  <rect x="124" y="120" width="84" height="14" rx="7" fill="url(#edge)"/>
-  <rect x="72"  y="120" width="40" height="14" rx="7" fill="#94a3b8"/>
-  <rect x="150" y="152" width="58" height="14" rx="7" fill="url(#edge)"/>
-  <rect x="96"  y="152" width="44" height="14" rx="7" fill="#94a3b8"/>
-  <rect x="136" y="184" width="72" height="14" rx="7" fill="url(#edge)"/>
-  <rect x="88"  y="184" width="36" height="14" rx="7" fill="#94a3b8"/>
-  <!-- magnifier = viewer -->
-  <g transform="translate(196,196)">
-    <circle r="34" fill="#ffffff" stroke="url(#edge)" stroke-width="12"/>
-    <rect x="24" y="38" width="20" height="52" rx="10" transform="rotate(-45 24 38)" fill="#1d4ed8"/>
-    <path d="M-18 6 q10 -16 20 0 q6 10 12 2" stroke="#2563eb" stroke-width="7" fill="none" stroke-linecap="round"/>
+  <rect x="150" y="88"  width="58" height="14" rx="7" fill="url(#butter)"/>
+  <rect x="96"  y="88"  width="44" height="14" rx="7" fill="#d9cb9f"/>
+  <rect x="124" y="120" width="84" height="14" rx="7" fill="url(#butter)"/>
+  <rect x="72"  y="120" width="40" height="14" rx="7" fill="#d9cb9f"/>
+  <rect x="150" y="152" width="58" height="14" rx="7" fill="url(#butter)"/>
+  <rect x="96"  y="152" width="44" height="14" rx="7" fill="#d9cb9f"/>
+  <rect x="136" y="184" width="72" height="14" rx="7" fill="url(#butter)"/>
+  <rect x="88"  y="184" width="36" height="14" rx="7" fill="#d9cb9f"/>
+  <!-- pat of butter: isometric slab, top face catches the light -->
+  <g stroke="#e3a62e" stroke-width="1" stroke-linejoin="round">
+    <polygon points="152,180 192,206 192,234 152,208" fill="#f6c445"/>
+    <polygon points="192,206 232,180 232,208 192,234" fill="#e3a62e"/>
+    <polygon points="192,154 232,180 192,206 152,180" fill="#fde047"/>
   </g>
 </svg>
