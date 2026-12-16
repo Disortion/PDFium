@@ -59,7 +59,7 @@ pub fn pen_button(
             "Pen: choose a tool, colour and size",
         )
     };
-    icons::button(ui, Icon::Pen, color, fill, LEDGE_BUTTON, true)
+    icons::pill_button(ui, Icon::Pen, color, fill, LEDGE_BUTTON, true)
         .on_hover_text(tip)
         .clicked()
 }
@@ -173,7 +173,7 @@ pub fn chips(
 /// always visible even when the chips are scrolled sideways.
 pub fn done_button(ui: &mut Ui, theme: &Theme) -> bool {
     let size = TOUCH_TARGET * 0.9;
-    let r = icons::button(ui, Icon::Done, theme.on_accent, theme.accent, size, true);
+    let r = icons::pill_button(ui, Icon::Done, theme.on_accent, theme.accent, size, true);
     r.on_hover_text("Done — close the palette and draw")
         .clicked()
 }

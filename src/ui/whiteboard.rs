@@ -577,7 +577,7 @@ impl Whiteboard {
                 self.color_open = false;
             }
             let anchor = Pos2::new(canvas.left() + margin, canvas.bottom() - margin);
-            let max_w = (canvas.width() - 2.0 * margin - 18.0).max(120.0);
+            let max_w = (canvas.width() - 2.0 * margin - 22.0).max(120.0);
             let unit = egui::Area::new(egui::Id::unique("butterpdf-board-ledge"))
                 .order(egui::Order::Foreground)
                 .pivot(egui::Align2::LEFT_BOTTOM)
@@ -586,8 +586,8 @@ impl Whiteboard {
                     egui::Frame::new()
                         .fill(theme.bar_bg)
                         .stroke(egui::Stroke::new(1.0, theme.hairline))
-                        .corner_radius(14)
-                        .inner_margin(egui::Margin::symmetric(8, 6))
+                        .corner_radius(22)
+                        .inner_margin(egui::Margin::symmetric(10, 8))
                         .shadow(Theme::panel_shadow())
                         .show(ui, |ui| {
                             ui.set_max_width(max_w);
@@ -598,7 +598,9 @@ impl Whiteboard {
                                         ui.spacing_mut().item_spacing.x = 4.0;
                                         self.nav_row(ui, theme, btn, 76.0, true);
                                     });
-                                    ui.add_space(4.0);
+                                    ui.add_space(2.0);
+                                    ui.separator();
+                                    ui.add_space(2.0);
                                 }
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 4.0;
@@ -649,8 +651,8 @@ impl Whiteboard {
                     egui::Frame::new()
                         .fill(theme.bar_bg)
                         .stroke(egui::Stroke::new(1.0, theme.hairline))
-                        .corner_radius(14)
-                        .inner_margin(egui::Margin::symmetric(8, 6))
+                        .corner_radius(22)
+                        .inner_margin(egui::Margin::symmetric(10, 8))
                         .shadow(Theme::panel_shadow())
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
@@ -700,8 +702,8 @@ impl Whiteboard {
                     egui::Frame::new()
                         .fill(theme.bar_bg)
                         .stroke(egui::Stroke::new(1.0, theme.hairline))
-                        .corner_radius(14)
-                        .inner_margin(egui::Margin::symmetric(8, 6))
+                        .corner_radius(22)
+                        .inner_margin(egui::Margin::symmetric(10, 8))
                         .shadow(Theme::panel_shadow())
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
@@ -729,8 +731,8 @@ impl Whiteboard {
                     egui::Frame::new()
                         .fill(theme.bar_bg)
                         .stroke(egui::Stroke::new(1.0, theme.hairline))
-                        .corner_radius(14)
-                        .inner_margin(egui::Margin::symmetric(8, 6))
+                        .corner_radius(22)
+                        .inner_margin(egui::Margin::symmetric(10, 8))
                         .shadow(Theme::panel_shadow())
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
@@ -782,7 +784,7 @@ impl Whiteboard {
     fn nav_row(&mut self, ui: &mut egui::Ui, theme: &Theme, btn: f32, dial_w: f32, full: bool) {
         let at_first = self.active == 0;
         let at_last = self.active + 1 >= self.boards.len();
-        if icons::button(
+        if icons::pill_button(
             ui,
             Icon::Prev,
             theme.bar_text,
@@ -798,7 +800,7 @@ impl Whiteboard {
         // The dial: current whiteboard in semibold, "/ last" muted.
         let (rect, resp) = ui.allocate_exact_size(egui::vec2(dial_w, btn), Sense::click());
         let painter = ui.painter();
-        painter.rect_filled(rect, 12, theme.dial_bg);
+        painter.rect_filled(rect, btn / 2.0, theme.dial_bg);
         let label_galley = painter.layout_no_wrap(
             (self.active + 1).to_string(),
             egui::FontId::new(20.0, uifont::semibold()),
@@ -827,7 +829,7 @@ impl Whiteboard {
             Color32::WHITE,
         );
         let _ = resp.on_hover_text("Whiteboards — travel with the arrows");
-        if icons::button(
+        if icons::pill_button(
             ui,
             Icon::Next,
             theme.bar_text,
@@ -849,13 +851,13 @@ impl Whiteboard {
         } else {
             Color32::TRANSPARENT
         };
-        if icons::button(ui, Icon::Palette, theme.bar_text, fill, btn, true)
+        if icons::pill_button(ui, Icon::Palette, theme.bar_text, fill, btn, true)
             .on_hover_text("Board colour")
             .clicked()
         {
             self.color_open = !self.color_open;
         }
-        if icons::button(
+        if icons::pill_button(
             ui,
             Icon::Clear,
             theme.bar_text,
@@ -868,7 +870,7 @@ impl Whiteboard {
         {
             self.delete_board();
         }
-        if icons::button(
+        if icons::pill_button(
             ui,
             Icon::Plus,
             theme.bar_text,

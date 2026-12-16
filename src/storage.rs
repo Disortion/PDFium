@@ -220,7 +220,7 @@ pub fn scan_skip() -> Vec<PathBuf> {
     #[cfg(target_os = "android")]
     {
         let root = PathBuf::from(ANDROID_ROOT);
-        vec![root.join("Android")]
+        vec![root.join("Android/data"), root.join("Android/obb")]
     }
     #[cfg(not(target_os = "android"))]
     {

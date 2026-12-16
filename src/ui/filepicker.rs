@@ -76,7 +76,7 @@ pub fn sort_entries(v: &mut [Entry], key: SortKey, dirs_first: bool) {
 }
 
 /// Hard stop for the device-wide scan, so a huge disk cannot stall the list.
-const SCAN_LIMIT: usize = 5000;
+const SCAN_LIMIT: usize = 20_000;
 const SCAN_DEPTH: usize = 8;
 
 /// Every `.pdf` under `root` (hidden folders and symlinks skipped).

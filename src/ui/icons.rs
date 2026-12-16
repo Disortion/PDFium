@@ -85,6 +85,30 @@ pub fn button(
     size: f32,
     enabled: bool,
 ) -> Response {
+    button_rounded(ui, icon, color, fill, size, enabled, 6.0)
+}
+
+/// Fully round variant of [`button`] for the floating ledges.
+pub fn pill_button(
+    ui: &mut Ui,
+    icon: Icon,
+    color: Color32,
+    fill: Color32,
+    size: f32,
+    enabled: bool,
+) -> Response {
+    button_rounded(ui, icon, color, fill, size, enabled, size / 2.0)
+}
+
+fn button_rounded(
+    ui: &mut Ui,
+    icon: Icon,
+    color: Color32,
+    fill: Color32,
+    size: f32,
+    enabled: bool,
+    radius: f32,
+) -> Response {
     let sense = if enabled {
         Sense::click()
     } else {
@@ -100,7 +124,7 @@ pub fn button(
         } else {
             fill
         };
-        p.rect_filled(rect, 6.0, bg);
+        p.rect_filled(rect, radius, bg);
         let c = if enabled {
             color
         } else {

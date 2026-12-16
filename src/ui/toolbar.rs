@@ -492,8 +492,8 @@ pub fn show_ledge(
             egui::Frame::new()
                 .fill(theme.bar_bg)
                 .stroke(Stroke::new(1.0, theme.hairline))
-                .corner_radius(14)
-                .inner_margin(Margin::symmetric(8, 6))
+                .corner_radius(22)
+                .inner_margin(Margin::symmetric(10, 8))
                 .shadow(Theme::panel_shadow())
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
@@ -550,8 +550,8 @@ pub fn show_ledge(
             egui::Frame::new()
                 .fill(theme.bar_bg)
                 .stroke(Stroke::new(1.0, theme.hairline))
-                .corner_radius(14)
-                .inner_margin(Margin::symmetric(8, 6))
+                .corner_radius(22)
+                .inner_margin(Margin::symmetric(10, 8))
                 .shadow(Theme::panel_shadow())
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
