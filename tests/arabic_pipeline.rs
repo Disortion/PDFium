@@ -4,7 +4,7 @@
 //! The engine is compiled into the test binary (mupdf crate); nothing is
 //! loaded at runtime, so this needs no setup beyond the fixture PDF.
 
-use pdfora::search::{extract_page_text, find_in_page, hit_boxes};
+use butterpdf::search::{extract_page_text, find_in_page, hit_boxes};
 
 fn fixture() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/arabic.pdf")
@@ -12,12 +12,12 @@ fn fixture() -> std::path::PathBuf {
 
 #[test]
 fn arabic_extraction_and_search() {
-    let doc = pdfora::core::document::engine_open(&fixture()).expect("fixture opens");
+    let doc = butterpdf::core::document::engine_open(&fixture()).expect("fixture opens");
     let page = doc.load_page(0).expect("page 0");
     let pt = extract_page_text(&page, 0);
 
     assert!(
-        pt.text.contains("Pdfora"),
+        pt.text.contains("ButterPDF"),
         "latin text extracted; got {:#?}",
         pt.text
     );
@@ -53,7 +53,7 @@ fn arabic_extraction_and_search() {
 
 #[test]
 fn render_produces_non_blank_bitmap() {
-    let doc = pdfora::core::document::engine_open(&fixture()).expect("fixture opens");
+    let doc = butterpdf::core::document::engine_open(&fixture()).expect("fixture opens");
     let page = doc.load_page(0).expect("page 0");
     let bounds = page.bounds().expect("bounds");
 

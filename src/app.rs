@@ -1,4 +1,4 @@
-//! Pdfora — application shell (Rust, egui).
+//! ButterPDF — application shell (Rust, egui).
 //!
 //! Everything here is platform-agnostic. The desktop entry point lives in
 //! `src/main.rs`; the Android entry point (`android_main`) lives in
@@ -35,7 +35,7 @@ pub fn native_options() -> eframe::NativeOptions {
                 width: ICON_SIZE,
                 height: ICON_SIZE,
             })
-            .with_app_id("pdfora"),
+            .with_app_id("butterpdf"),
         ..Default::default()
     }
 }
@@ -140,7 +140,8 @@ impl Settings {
                 return Some(dir.join("settings.json"));
             }
         }
-        directories::ProjectDirs::from("", "", "Pdfora").map(|d| d.data_dir().join("settings.json"))
+        directories::ProjectDirs::from("", "", "ButterPDF")
+            .map(|d| d.data_dir().join("settings.json"))
     }
     fn legacy_path() -> Option<std::path::PathBuf> {
         // Settings written before the rename (the "PDFium" data dir);

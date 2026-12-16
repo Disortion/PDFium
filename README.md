@@ -1,4 +1,4 @@
-# Pdfora
+# ButterPDF
 
 **One executable. Every PDF. Built on MuPDF.**
 
@@ -27,12 +27,12 @@ the **page dial docks bottom-right**, compact and arrow-free: tap it for
 the keypad, or use PgUp/PgDn to turn pages. All toolbar icons are Lucide,
 stroked as vector polylines so they render identically on every platform.
 
-## Why Pdfora
+## Why ButterPDF
 
 Classroom and meeting-room machines are locked down: no admin, shared
 accounts, sometimes aging hardware. Most PDF viewers are either
 heavyweight (Edge/Adobe with services and updaters) or awkward with touch.
-Pdfora is a **single small executable that carries its own engine** — it
+ButterPDF is a **single small executable that carries its own engine** — it
 opens instantly, renders smoothly on integrated whiteboard GPUs, supports
 multi-touch and pen annotation natively, and displays Arabic documents —
 including search inside them — correctly. No DLLs beside the exe, no
@@ -80,7 +80,7 @@ binary, one app to read everything.
   together at their dots), with undo / redo (Ctrl+Z / Ctrl+Y) in the
   top strip. Drawing stays live while the palette is open — taps on the
   floating chrome are filtered out, never inked under the buttons.
-  Stroke and shape edits are saved in a companion `.pdfora.json` file
+  Stroke and shape edits are saved in a companion `.butterpdf.json` file
   after an exit confirmation (drawings saved by earlier PDFium-era
   releases still load). StarBoard pens just work (Windows pointer
   events).
@@ -107,19 +107,19 @@ on-screen Arabic/Latin keyboard.
 ## Install
 
 Grab the latest artifacts from
-[Releases](https://github.com/Disortion/pdfora/releases):
+[Releases](https://github.com/Disortion/butterpdf/releases):
 
 | File | What it is |
 | --- | --- |
-| `Pdfora-Setup-vX.Y.Z.exe` | **Recommended (Windows).** Inno Setup installer — per-user, no admin prompt. |
-| `Pdfora-X.Y.Z-x64.msi` | Silent/scriptable per-user MSI for IT-managed rollouts (`msiexec /i ...` — no UI by design). |
-| `Pdfora-X.Y.Z-win-x64-portable.zip` | Unzip anywhere (USB stick included) and run `pdfora.exe`. |
-| `Pdfora-X.Y.Z-android-aarch64-release.apk` | Android arm64 phone/tablet/IWB-panel build. Register for `application/pdf` intents — "Open with → Pdfora" from Drive, Chrome, file managers. |
+| `ButterPDF-Setup-vX.Y.Z.exe` | **Recommended (Windows).** Inno Setup installer — per-user, no admin prompt. |
+| `ButterPDF-X.Y.Z-x64.msi` | Silent/scriptable per-user MSI for IT-managed rollouts (`msiexec /i ...` — no UI by design). |
+| `ButterPDF-X.Y.Z-win-x64-portable.zip` | Unzip anywhere (USB stick included) and run `butterpdf.exe`. |
+| `ButterPDF-X.Y.Z-android-aarch64-release.apk` | Android arm64 phone/tablet/IWB-panel build. Register for `application/pdf` intents — "Open with → ButterPDF" from Drive, Chrome, file managers. |
 
-Every Windows bundle is **one self-contained `pdfora.exe`** (the MuPDF
-engine is compiled in) plus license texts; the installer registers Pdfora
+Every Windows bundle is **one self-contained `butterpdf.exe`** (the MuPDF
+engine is compiled in) plus license texts; the installer registers ButterPDF
 in Windows' PDF "Open with" list without changing the default app. The APK
-is the same: one `libpdfora.so` carrying app and engine. Settings and
+is the same: one `libbutterpdf.so` carrying app and engine. Settings and
 layouts from a previous PDFium-era install (theme, recents, saved
 annotations) carry over.
 
@@ -176,14 +176,14 @@ Touch/StarBoard guide: [docs/TOUCH.md](docs/TOUCH.md)
 
 ### Building for Android
 
-Same crate, no Java: the app is one `cdylib` (`libpdfora.so`) driven by the
+Same crate, no Java: the app is one `cdylib` (`libbutterpdf.so`) driven by the
 framework's `NativeActivity`, with MuPDF compiled in. With the Android
 SDK + NDK installed:
 
 ```bash
 rustup target add aarch64-linux-android
 python3 scripts/fetch_assets.py
-python3 scripts/make_apk.py     # -> dist/Pdfora-*-android-aarch64-release.apk
+python3 scripts/make_apk.py     # -> dist/ButterPDF-*-android-aarch64-release.apk
 ```
 
 The cross build needs the NDK's clang on the cross-toolchain path (see
@@ -235,6 +235,6 @@ right-to-left reading.
   lcms2, libjpeg, jbig2dec) under their own permissive licenses.
 - [Noto Sans Arabic](https://github.com/notofonts/arabic) — SIL OFL 1.1.
 - UI by [egui](https://github.com/emilk/egui) (Apache-2.0/MIT).
-- Pdfora was previously released as *PDFium* (Apache-2.0, powered by the
+- ButterPDF was previously released as *PDFium* (Apache-2.0, powered by the
   PDFium engine loaded at runtime); v6.0.0 renamed the project and moved
   to MuPDF, relicensing accordingly.

@@ -39,7 +39,7 @@ struct StoredPoint {
 }
 
 fn annotation_path(pdf: &std::path::Path) -> PathBuf {
-    pdf.with_extension("pdfora.json")
+    pdf.with_extension("butterpdf.json")
 }
 
 /// Pre-rename sidecar (PDFium era): read once as a fallback so a rename of
@@ -131,11 +131,11 @@ pub fn save_annotations(pdf: &std::path::Path, strokes: &[InkStroke]) -> std::io
             .collect(),
     };
     let sidecar = annotation_path(pdf);
-    let temporary = sidecar.with_extension("pdfora.json.tmp");
+    let temporary = sidecar.with_extension("butterpdf.json.tmp");
     let bytes = serde_json::to_vec(&file).map_err(std::io::Error::other)?;
     std::fs::write(&temporary, bytes)?;
     if sidecar.exists() {
-        let backup = sidecar.with_extension("pdfora.json.bak");
+        let backup = sidecar.with_extension("butterpdf.json.bak");
         if backup.exists() {
             std::fs::remove_file(&backup)?;
         }
@@ -290,7 +290,7 @@ mod fingerprint_tests {
 
     #[test]
     fn same_content_same_fingerprint_even_after_a_move() {
-        let dir = std::env::temp_dir().join(format!("pdfora-fp-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("butterpdf-fp-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let a = dir.join("a.pdf");
         let b = dir.join("renamed.pdf");

@@ -1,4 +1,4 @@
-//! Pdfora — desktop entry point.
+//! ButterPDF — desktop entry point.
 //!
 //! Android's entry point is `android_main` in `src/platform_android.rs`;
 //! this file is not compiled into the Android build (see Cargo.toml
@@ -11,13 +11,13 @@
 // terminal of its own ever appears.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-use pdfora::app;
+use butterpdf::app;
 
 fn main() -> eframe::Result {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
         .format_timestamp_millis()
         .init();
-    // Every file argument opens in its own tab: `pdfora a.pdf b.pdf` starts
+    // Every file argument opens in its own tab: `butterpdf a.pdf b.pdf` starts
     // a session with both documents (a single argument behaves exactly as
     // it always did).
     let start_files: Vec<std::path::PathBuf> = std::env::args_os()
@@ -25,7 +25,7 @@ fn main() -> eframe::Result {
         .map(std::path::PathBuf::from)
         .collect();
     eframe::run_native(
-        "Pdfora",
+        "ButterPDF",
         app::native_options(),
         Box::new(move |cc| Ok(Box::new(app::bootstrap(start_files, cc)))),
     )

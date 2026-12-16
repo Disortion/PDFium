@@ -67,18 +67,18 @@ fn main() {
         res.set_icon("assets/icons/icon.ico");
         res.set_version_info(winresource::VersionInfo::FILEVERSION, file_version);
         res.set_version_info(winresource::VersionInfo::PRODUCTVERSION, file_version);
-        res.set("FileDescription", "Pdfora — lightweight PDF viewer");
-        res.set("ProductName", "Pdfora");
+        res.set("FileDescription", "ButterPDF — lightweight PDF viewer");
+        res.set("ProductName", "ButterPDF");
         res.set("FileVersion", &version);
         res.set("ProductVersion", &version);
         res.set(
             "LegalCopyright",
-            "Copyright (c) 2026 Pdfora contributors. AGPL-3.0.",
+            "Copyright (c) 2026 ButterPDF contributors. AGPL-3.0.",
         );
         if let Err(err) = res.compile() {
             // Resource embedding is cosmetic; a missing toolchain (windres)
             // must not break the build.
-            eprintln!("pdfora build.rs: resource embedding skipped ({err})");
+            eprintln!("butterpdf build.rs: resource embedding skipped ({err})");
         }
     }
 }

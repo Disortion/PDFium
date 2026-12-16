@@ -1517,7 +1517,7 @@ fn tile_texture(
         .collect();
     let img = egui::ColorImage::new([t.width as usize, t.height as usize], pixels);
     let name = format!(
-        "pdfora-tile-p{}-x{}-y{}-s{}",
+        "butterpdf-tile-p{}-x{}-y{}-s{}",
         t.key.page, t.key.tx, t.key.ty, t.key.scale_step
     );
     let handle = ctx.load_texture(name, img, egui::TextureOptions::LINEAR);

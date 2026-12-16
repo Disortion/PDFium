@@ -1,20 +1,20 @@
 [package]
-name = "pdfora"
+name = "butterpdf"
 version = "6.0.0"
 edition = "2021"
 rust-version = "1.82"
-description = "Pdfora — a fast, lightweight, MuPDF-powered PDF viewer with an Edge-inspired interface, built for touch screens (StarBoard and other Windows IWBs), with full RTL/Arabic support"
+description = "ButterPDF — a fast, lightweight, MuPDF-powered PDF viewer with an Edge-inspired interface, built for touch screens (StarBoard and other Windows IWBs), with full RTL/Arabic support"
 license = "AGPL-3.0"
-repository = "https://github.com/Disortion/pdfora"
+repository = "https://github.com/Disortion/butterpdf"
 keywords = ["pdf", "viewer", "mupdf", "arabic", "touch"]
 categories = ["gui", "viewer"]
-default-run = "pdfora"
+default-run = "butterpdf"
 build = "build.rs"
 
 [lib]
-name = "pdfora"
+name = "butterpdf"
 path = "src/lib.rs"
-# cdylib: the Android build packs `libpdfora.so` into the APK and the
+# cdylib: the Android build packs `libbutterpdf.so` into the APK and the
 # framework dlsym's android_main out of it. rlib: desktop bins + integration
 # tests link the lib statically as usual.
 crate-type = ["cdylib", "rlib"]
@@ -30,7 +30,7 @@ desktop-bin = []
 fixture-pdfs = []
 
 [[bin]]
-name = "pdfora"
+name = "butterpdf"
 path = "src/main.rs"
 required-features = ["desktop-bin"]
 

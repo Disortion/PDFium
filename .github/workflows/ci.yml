@@ -95,5 +95,5 @@ jobs:
       - name: Verify the binary landed
         shell: pwsh
         run: |
-          if (-not (Test-Path "target/release/pdfora.exe")) { throw "pdfora.exe missing" }
+          if (-not (Test-Path "target/release/butterpdf.exe")) { throw "butterpdf.exe missing" }
           "release smoke ok — single self-contained exe (MuPDF linked in)"

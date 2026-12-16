@@ -31,7 +31,7 @@ def index_path(name: str) -> str:
 
 def latest(name: str):
     url = "https://index.crates.io/" + index_path(name)
-    req = urllib.request.Request(url, headers={"User-Agent": "pdfora-build-check/1.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "butterpdf-build-check/1.0"})
     with urllib.request.urlopen(req, timeout=20) as resp:
         lines = resp.read().decode("utf-8").strip().splitlines()
     best = None

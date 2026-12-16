@@ -48,7 +48,7 @@ impl RenderPool {
             let source = source.clone();
             let wanted_tiles = Arc::clone(&wanted_tiles);
             std::thread::Builder::new()
-                .name("pdfora-tile".into())
+                .name("butterpdf-tile".into())
                 .spawn(move || worker_loop(source, rx, tx, wanted_tiles))
                 .expect("spawn render worker");
         }

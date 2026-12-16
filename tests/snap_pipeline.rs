@@ -9,10 +9,10 @@
 
 use egui::{Event, Pos2, Rect, Vec2};
 
-use pdfora::core::document::Document;
-use pdfora::ui::gestures::{Gesture, GestureEngine};
-use pdfora::ui::ink::Tool;
-use pdfora::ui::viewer::Viewer;
+use butterpdf::core::document::Document;
+use butterpdf::ui::gestures::{Gesture, GestureEngine};
+use butterpdf::ui::ink::Tool;
+use butterpdf::ui::viewer::Viewer;
 
 fn fixture() -> std::path::PathBuf {
     let p = std::path::Path::new("tests/fixtures/arabic.pdf").to_path_buf();
@@ -155,13 +155,13 @@ fn snap_strokes_survive_save_load_roundtrip_on_real_file() {
     assert!(!ink.is_empty() && ink.iter().all(|s| !s.rects.is_empty()));
 
     // Write + read back exactly what the app writes beside the PDF.
-    let tmp = std::env::temp_dir().join("pdfora-snap-roundtrip.pdf");
+    let tmp = std::env::temp_dir().join("butterpdf-snap-roundtrip.pdf");
     std::fs::copy(fixture(), &tmp).unwrap();
-    pdfora::storage::save_annotations(&tmp, &ink).unwrap();
-    let back = pdfora::storage::load_annotations(&tmp).unwrap();
+    butterpdf::storage::save_annotations(&tmp, &ink).unwrap();
+    let back = butterpdf::storage::load_annotations(&tmp).unwrap();
     assert_eq!(back.len(), ink.len());
     assert!(back.iter().all(|s| !s.rects.is_empty()));
-    let _ = std::fs::remove_file(tmp.with_extension("pdfora.json"));
+    let _ = std::fs::remove_file(tmp.with_extension("butterpdf.json"));
     let _ = std::fs::remove_file(tmp);
 }
 

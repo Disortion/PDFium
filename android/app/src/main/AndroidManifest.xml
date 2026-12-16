@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Pdfora for Android — manifest.
+  ButterPDF for Android — manifest.
 
-  The whole app is one native shared library (libpdfora.so); there is
+  The whole app is one native shared library (libbutterpdf.so); there is
   no Java/Kotlin code in this APK. The framework's android.app.NativeActivity
   dlsym's ANativeActivity_onCreate (provided by the android-activity crate)
   which calls our #[no_mangle] fn android_main (src/platform_android.rs).
@@ -15,7 +15,7 @@
   native — no Java/Kotlin classes reference this package.
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="io.github.disortion.pdfora">
+    package="io.github.disortion.butterpdf">
 
     <!-- Storage, for the in-app file browser (src/ui/filepicker.rs).
          Android 11+: "All files access" (MANAGE_EXTERNAL_STORAGE), granted
@@ -35,7 +35,7 @@
         android:hasCode="false"
         android:allowBackup="true"
         android:requestLegacyExternalStorage="true"
-        android:label="Pdfora"
+        android:label="ButterPDF"
         android:icon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
 
@@ -48,14 +48,14 @@
         <activity
             android:name="android.app.NativeActivity"
             android:exported="true"
-            android:label="Pdfora"
+            android:label="ButterPDF"
             android:launchMode="standard"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|density|fontScale">
 
             <!-- Tell NativeActivity which .so to load. -->
             <meta-data
                 android:name="android.app.lib_name"
-                android:value="pdfora" />
+                android:value="butterpdf" />
 
             <!-- Launcher entry. -->
             <intent-filter>

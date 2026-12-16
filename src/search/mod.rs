@@ -316,7 +316,7 @@ mod tests {
         // the word in *visual* order: مرحبا stored as ابحرم (reversed). The
         // find bar must still hit it, report it RTL, and box all five
         // letters.
-        let p = pt("ابحرم\r\nPdfora", &[]);
+        let p = pt("ابحرم\r\nButterPDF", &[]);
         let hits = find_in_page(&p, "مرحبا");
         assert_eq!(hits.len(), 1, "{hits:?}");
         assert!(hits[0].rtl);

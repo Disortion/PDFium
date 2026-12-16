@@ -1,7 +1,7 @@
-# Pdfora on Android
+# ButterPDF on Android
 
-Pdfora ships as one native Rust library on every platform, including
-Android: the same `pdfora` crate, the same egui interface, the same
+ButterPDF ships as one native Rust library on every platform, including
+Android: the same `butterpdf` crate, the same egui interface, the same
 RTL/Arabic search. There is **no Java or Kotlin code in the APK** — the
 entry point is the framework's `android.app.NativeActivity`, which the
 `android-activity` crate bridges into our `android_main`.
@@ -15,7 +15,7 @@ on-device as "App not installed as package appears to be invalid").
 
 ```
 APK (lib/arm64-v8a/)
-└── libpdfora.so   ← the whole app (cdylib of the pdfora crate) with the
+└── libbutterpdf.so   ← the whole app (cdylib of the butterpdf crate) with the
                      MuPDF engine statically linked into it
 ```
 
@@ -26,7 +26,7 @@ APK (lib/arm64-v8a/)
    calls our `#[unsafe(no_mangle)] fn android_main(app: AndroidApp)`
    (`src/platform_android.rs`).
 3. `android_main`:
-   - routes logging to logcat (`android_logger`, tag `Pdfora`);
+   - routes logging to logcat (`android_logger`, tag `ButterPDF`);
    - if the app was launched from a file manager / share sheet, streams the
      PDF from its URI through the Java `ContentResolver` into persistent
      app-private storage, then opens it like a normal file;
@@ -39,7 +39,7 @@ APK (lib/arm64-v8a/)
    toolbar, sidebar, tiles, gestures, ink, BiDi search.
 
 The PDF engine needs no runtime loading on Android: MuPDF is compiled into
-`libpdfora.so` (via `mupdf-sys`), and the crate installs an Android font
+`libbutterpdf.so` (via `mupdf-sys`), and the crate installs an Android font
 loader that resolves fallback fonts from `/system/fonts`.
 
 ## Building
@@ -60,7 +60,7 @@ export CC_aarch64_linux_android=$NDKBIN/aarch64-linux-android23-clang
 export CXX_aarch64_linux_android=$NDKBIN/aarch64-linux-android23-clang++
 export AR_aarch64_linux_android=$NDKBIN/llvm-ar
 export BINDGEN_EXTRA_CLANG_ARGS=--sysroot=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot
-python3 scripts/make_apk.py                     # -> dist/Pdfora-*.apk
+python3 scripts/make_apk.py                     # -> dist/ButterPDF-*.apk
 ```
 
 `scripts/make_apk.py` runs the whole pipeline with stock SDK tools — no
@@ -79,12 +79,12 @@ including the cross-compilation environment above, wired up as job env.
 ## Installing on a device
 
 ```bash
-adb install dist/Pdfora-1.0.0-android-aarch64-release.apk
+adb install dist/ButterPDF-1.0.0-android-aarch64-release.apk
 ```
 
 Or open the APK on the device directly (allow "install unknown apps" for
 your file manager once). The app registers for `application/pdf` VIEW and
-SEND intents, so "Open with → Pdfora" works from Drive, Chrome downloads,
+SEND intents, so "Open with → ButterPDF" works from Drive, Chrome downloads,
 and file managers.
 
 ## Design notes & constraints
@@ -103,11 +103,11 @@ and file managers.
   does not. This is the one known input limitation.
 - **Engine provenance.** MuPDF is compiled from source by `mupdf-sys`
   during the cross build (NDK clang via the `cc` crate) and linked into
-  `libpdfora.so`. The cdylib's LOAD segments are forced to 16 KB alignment
+  `libbutterpdf.so`. The cdylib's LOAD segments are forced to 16 KB alignment
   (`.cargo/config.toml`) so the APK passes `zipalign -f 4096` and runs on
   Android 15+. Nothing is dlopened at runtime, so the app stays updatable
   without root.
-- **Storage.** PDFs opened via "Open with → Pdfora" arrive as `content://`
+- **Storage.** PDFs opened via "Open with → ButterPDF" arrive as `content://`
   URIs and are streamed into persistent app-private storage (no permission).
   The in-app browser (toolbar → Open) lists real folders, which needs
   storage access: *All files access* on Android 11+, the *Storage*

@@ -2083,7 +2083,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "pdfora"
+name = "butterpdf"
 version = "6.0.0"
 dependencies = [
  "android-activity",

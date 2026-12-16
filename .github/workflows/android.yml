@@ -156,8 +156,8 @@ jobs:
           ls -la dist/
           APK=$(ls dist/*.apk)
           test -n "$APK" || { echo "no APK produced"; exit 1; }
-          # The one native library: libpdfora.so (MuPDF statically linked in).
-          unzip -l "$APK" | grep -E "libpdfora.so" || {
+          # The one native library: libbutterpdf.so (MuPDF statically linked in).
+          unzip -l "$APK" | grep -E "libbutterpdf.so" || {
             echo "native library missing from APK"; exit 1; }
           test "$(unzip -l "$APK" | grep -cE 'lib/arm64-v8a/[^/]+\.so')" -eq 1 \
             || { echo "expected exactly 1 native lib in lib/arm64-v8a"; exit 1; }
@@ -195,7 +195,7 @@ jobs:
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: pdfora-android-${{ github.ref_name }}
+          name: butterpdf-android-${{ github.ref_name }}
           path: dist/*.apk
           if-no-files-found: error
 
@@ -290,15 +290,15 @@ jobs:
           script: |
             adb logcat -c
             adb install -r dist/*.apk
-            adb shell pm path io.github.disortion.pdfora
-            adb shell am start -n io.github.disortion.pdfora/android.app.NativeActivity
+            adb shell pm path io.github.disortion.butterpdf
+            adb shell am start -n io.github.disortion.butterpdf/android.app.NativeActivity
             sleep 10
-            adb shell pidof io.github.disortion.pdfora > /tmp/pdfora.pid || true
-            adb logcat -d -s Pdfora:* AndroidRuntime:* DEBUG:* libc:* > /tmp/pdfora.logcat || true
-            adb logcat -d -b crash > /tmp/pdfora.crash || true
-            echo "===== logcat: Pdfora / AndroidRuntime / DEBUG / libc ====="
-            cat /tmp/pdfora.logcat
+            adb shell pidof io.github.disortion.butterpdf > /tmp/butterpdf.pid || true
+            adb logcat -d -s ButterPDF:* AndroidRuntime:* DEBUG:* libc:* > /tmp/butterpdf.logcat || true
+            adb logcat -d -b crash > /tmp/butterpdf.crash || true
+            echo "===== logcat: ButterPDF / AndroidRuntime / DEBUG / libc ====="
+            cat /tmp/butterpdf.logcat
             echo "===== logcat: crash buffer ====="
-            cat /tmp/pdfora.crash
-            test -s /tmp/pdfora.pid
-            echo "installed and running (pid $(cat /tmp/pdfora.pid))"
+            cat /tmp/butterpdf.crash
+            test -s /tmp/butterpdf.pid
+            echo "installed and running (pid $(cat /tmp/butterpdf.pid))"

@@ -1,12 +1,12 @@
-//! Pdfora — Android entry point.
+//! ButterPDF — Android entry point.
 //!
-//! One crate, every platform: the app core lives in `pdfora::app`;
+//! One crate, every platform: the app core lives in `butterpdf::app`;
 //! here we only do what Android requires. The APK uses the framework's
 //! `android.app.NativeActivity` (no Java code in the APK at all — see
 //! docs/ANDROID.md), so the entry contract is:
 //!
-//! * the crate is built as a `cdylib` named `libpdfora.so`
-//!   (meta-data `android.app.lib_name` = `pdfora` in the manifest);
+//! * the crate is built as a `cdylib` named `libbutterpdf.so`
+//!   (meta-data `android.app.lib_name` = `butterpdf` in the manifest);
 //! * the framework dlsym's `ANativeActivity_onCreate` (provided by the
 //!   `android-activity` crate), which spawns the main-loop thread that
 //!   calls our `#[unsafe(no_mangle)] fn android_main(app: AndroidApp)`.
@@ -17,7 +17,7 @@
 //!   lets a native app read content:// URIs through a Java
 //!   `ContentResolver`, so we use a handful of JNI calls to stream the PDF
 //!   into persistent app-private storage;
-//! * the MuPDF engine is compiled into `libpdfora.so` itself — nothing is
+//! * the MuPDF engine is compiled into `libbutterpdf.so` itself — nothing is
 //!   dlopened, no extractNativeLibs gymnastics, no root, no admin.
 use std::io::Write;
 use std::path::PathBuf;
@@ -30,7 +30,7 @@ use jni::{jni_sig, jni_str};
 use crate::app;
 
 /// Package id from the manifest; used for the Settings deep-link URI.
-const PACKAGE: &str = "io.github.disortion.pdfora";
+const PACKAGE: &str = "io.github.disortion.butterpdf";
 
 /// Active activities, newest last, so UI code can make JNI calls on demand.
 /// NativeActivity creates another instance for each external PDF open.
@@ -42,10 +42,10 @@ static APP: OnceLock<Mutex<Vec<android_activity::AndroidApp>>> = OnceLock::new()
 fn android_main(app: android_activity::AndroidApp) {
     android_logger::init_once(
         android_logger::Config::default()
-            .with_tag("Pdfora")
+            .with_tag("ButterPDF")
             .with_max_level(log::LevelFilter::Info),
     );
-    log::info!("android_main: Pdfora {} starting", crate::VERSION);
+    log::info!("android_main: ButterPDF {} starting", crate::VERSION);
 
     // The release profile uses panic = "abort": the default hook prints
     // to stderr, which never reaches logcat, so a Rust panic looks like a
@@ -93,7 +93,7 @@ fn android_main(app: android_activity::AndroidApp) {
     options.android_app = Some(app);
     let start_files = start_file.into_iter().collect::<Vec<PathBuf>>();
     if let Err(err) = eframe::run_native(
-        "Pdfora",
+        "ButterPDF",
         options,
         Box::new(move |cc| {
             let mut a = app::bootstrap(start_files, cc);

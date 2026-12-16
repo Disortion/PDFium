@@ -18,7 +18,7 @@ OUT = os.path.join(os.path.dirname(HERE), "tests", "fixtures", "arabic.pdf")
 FONT = os.path.join(os.path.dirname(HERE), "assets", "fonts", "NotoSansArabic-Regular.ttf")
 
 AR_TEXT = "مرحبا"
-EN_TEXT = "Pdfora"
+EN_TEXT = "ButterPDF"
 
 
 def main() -> int:

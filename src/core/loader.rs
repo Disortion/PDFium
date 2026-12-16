@@ -45,7 +45,7 @@ pub type OpenMessage = (u64, OpenEvent);
 pub fn spawn(path: PathBuf, generation: u64) -> flume::Receiver<OpenMessage> {
     let (tx, rx) = flume::unbounded();
     let spawned = std::thread::Builder::new()
-        .name("pdfora-open".into())
+        .name("butterpdf-open".into())
         .spawn({
             let tx = tx.clone();
             move || run(path, generation, &tx)

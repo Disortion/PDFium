@@ -5,7 +5,7 @@ Pipeline (each step uses a stock SDK command; no AndroidX, no Java sources):
   1. aapt2 compile/link — resources + manifest, with the versionCode/
      versionName derived from Cargo.toml.
   2. cargo build --release --target aarch64-linux-android --no-default-features
-     (produces target/aarch64-linux-android/release/libpdfora.so — MuPDF
+     (produces target/aarch64-linux-android/release/libbutterpdf.so — MuPDF
      and everything else compiled in; it is the only native library).
   3. zip: unaligned APK -> zipalign -f 4096 (16 KB pages, Android 15+)
   4. apksigner sign (release keystore from ANDROID_KEYSTORE or a generated
@@ -45,7 +45,7 @@ TARGET_SDK = 35
 ABI = {"aarch64": "arm64-v8a", "x86_64": "x86_64"}
 
 # The one native library the APK ships: our cdylib with MuPDF linked in.
-CDYLIB = "libpdfora.so"
+CDYLIB = "libbutterpdf.so"
 
 
 
@@ -123,10 +123,10 @@ def main() -> int:
     major, minor, patch, vstr = cargo_version()
     vcode = version_code(major, minor, patch)
     label = "debug" if args.debug else "release"
-    out = args.out or os.path.join(ROOT, "dist", f"Pdfora-{vstr}-android-{args.target}-{label}.apk")
+    out = args.out or os.path.join(ROOT, "dist", f"ButterPDF-{vstr}-android-{args.target}-{label}.apk")
     os.makedirs(os.path.dirname(out), exist_ok=True)
 
-    print(f"building Pdfora {vstr} (versionCode {vcode}) for {rust_target} [{profile}]")
+    print(f"building ButterPDF {vstr} (versionCode {vcode}) for {rust_target} [{profile}]")
 
     # 1. cargo build --------------------------------------------------
     cmd = ["cargo", "build", f"--target={rust_target}", "--no-default-features"]
@@ -185,7 +185,7 @@ def main() -> int:
         ], check=True)
 
         # 3. add the native library ------------------------------------
-        # libpdfora.so carries the whole app *and* the MuPDF engine —
+        # libbutterpdf.so carries the whole app *and* the MuPDF engine —
         # nothing else is packed or dlopened.
         jni_dir = os.path.join(link_out, "lib", ABI[args.target])
         os.makedirs(jni_dir, exist_ok=True)

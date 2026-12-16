@@ -1,6 +1,6 @@
 # Architecture
 
-Pdfora (the app) is a thin, fast shell around MuPDF (the engine — Artifex'
+ButterPDF (the app) is a thin, fast shell around MuPDF (the engine — Artifex'
 PDF stack, also the engine behind many embeddable viewers). Everything heavy
 happens inside the engine or on worker threads; the UI thread never blocks
 on rendering.
@@ -57,7 +57,7 @@ these; see the README for the local quick start.
 ## Android
 
 The same crate is built as a `cdylib`; the APK contains only
-`libpdfora.so` — the app *and* the MuPDF engine statically linked — and
+`libbutterpdf.so` — the app *and* the MuPDF engine statically linked — and
 zero Java code. Entry is the framework's `NativeActivity` →
 `android-activity` crate → our `android_main`, which streams any
 launch-intent PDF through `ContentResolver` into persistent private

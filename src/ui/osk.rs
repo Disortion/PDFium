@@ -86,7 +86,7 @@ pub fn show(
         .max(screen.left() + 8.0);
     let anchor = Pos2::new(x, screen.bottom() - 88.0);
 
-    let area = egui::Area::new(egui::Id::unique("pdfora-osk"))
+    let area = egui::Area::new(egui::Id::unique("butterpdf-osk"))
         .order(egui::Order::Foreground)
         .pivot(Align2::LEFT_BOTTOM)
         .fixed_pos(anchor)
