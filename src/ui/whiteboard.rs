@@ -584,7 +584,7 @@ impl Whiteboard {
                 canvas.bottom() - margin + (1.0 - t) * 70.0,
             );
             // Chip column height: what is left above the pen and Done.
-            let room = (canvas.height() - 2.0 * margin - 120.0).clamp(56.0, 360.0);
+            let room = (canvas.height() - 2.0 * margin - 180.0).max(56.0);
             let shown = (room * reveal).max(1.0);
             let unit = egui::Area::new(egui::Id::unique("butterpdf-board-ledge"))
                 .order(egui::Order::Foreground)

@@ -102,6 +102,7 @@ pub fn chips(
     egui::ScrollArea::horizontal()
         .id_salt("ink-chips")
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .auto_shrink([false, true])
         .max_width(max_w)
         .show(ui, |ui| {
             ui.horizontal_centered(|ui| {

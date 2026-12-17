@@ -461,7 +461,7 @@ fn sep(ui: &mut egui::Ui) {
 /// at a glance across the board. The right ledge is the page dial only,
 /// tucked into the corner.
 ///
-/// Returns the screen rects of the ledges (and the keypad/OSK when
+/// Returns the screen rects of the ledges (and the keypad when
 /// open) so the viewer can refuse to start strokes on them: drawing
 /// stays live with the palette open — you tap a chip with one hand and
 /// keep annotating with the other; only presses ON the floating chrome
@@ -616,7 +616,7 @@ fn ink_ledge_column(
     let t = motion::slide_in(ctx, "ledge-ink", 0.0);
     let reveal = motion::reveal(ctx, "ink-palette", view.palette_open);
     // Room for the chips: the canvas height minus the pen, Done, padding.
-    let room = (canvas.height() - 2.0 * margin - 150.0).clamp(56.0, 360.0);
+    let room = (canvas.height() - 2.0 * margin - 150.0).max(56.0);
     let shown = (room * reveal).max(1.0);
     let area = egui::Area::new(egui::Id::unique("butterpdf-ledge-ink"))
         .order(egui::Order::Foreground)
