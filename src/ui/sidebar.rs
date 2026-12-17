@@ -8,7 +8,6 @@ use egui::{pos2, vec2, Align2, Color32, FontId, Rect, RichText, Sense};
 
 use crate::search::SearchHit;
 use crate::ui::icons::{self, Icon};
-use crate::ui::osk::OskState;
 use crate::ui::theme::Theme;
 
 #[derive(Default)]
@@ -18,16 +17,12 @@ pub struct SidebarState {
     pub hits: Vec<SearchHit>,
     pub searching: bool,
     pub selected: Option<usize>,
-    /// The on-screen keyboard for boards and tablets (see `osk.rs`).
-    pub osk: OskState,
 }
 
 /// Events the sidebar produces.
 pub enum SidebarEvent {
     QueryChanged(String),
     HitSelected(usize),
-    /// The keyboard button beside the find field was tapped.
-    OskToggle,
     /// The close button at the top of the find panel was tapped.
     Close,
 }
@@ -41,7 +36,7 @@ pub fn show(ui: &mut egui::Ui, theme: &Theme, st: &mut SidebarState) -> Option<S
         .show(ui, |ui| {
             // -- The find field: input, clear, keyboard, close --
             let hint = if st.query.is_empty() {
-                if crate::text::has_rtl(&st.last_query) || (st.osk.open && st.osk.arabic) {
+                if crate::text::has_rtl(&st.last_query) {
                     "ابحث…"
                 } else {
                     "Search…"
@@ -51,10 +46,10 @@ pub fn show(ui: &mut egui::Ui, theme: &Theme, st: &mut SidebarState) -> Option<S
             };
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                // Room for the keyboard and close buttons, and for "clear"
-                // once there is something to clear.
+                // Room for the close button, and for "clear" once there is
+                // something to clear.
                 let clear = !st.query.is_empty();
-                let reserve = if clear { 146.0 } else { 96.0 };
+                let reserve = if clear { 96.0 } else { 46.0 };
                 let field_w = (ui.available_width() - reserve).max(80.0);
                 let resp = ui.add_sized(
                     [field_w, 44.0],
@@ -80,20 +75,6 @@ pub fn show(ui: &mut egui::Ui, theme: &Theme, st: &mut SidebarState) -> Option<S
                         st.query.clear();
                         event = Some(SidebarEvent::QueryChanged(String::new()));
                     }
-                }
-                // The phone keyboard never delivers Arabic to this app (only
-                // Latin key presses reach it), so the field carries its own
-                // keys: Arabic, Latin and digits. Accent-filled while up.
-                let (kb_color, kb_fill) = if st.osk.open {
-                    (theme.on_accent, theme.accent)
-                } else {
-                    (theme.bar_text_muted, Color32::TRANSPARENT)
-                };
-                if icons::button(ui, Icon::Keyboard, kb_color, kb_fill, 44.0, true)
-                    .on_hover_text("Keyboard: Arabic / Latin / digits")
-                    .clicked()
-                {
-                    event = Some(SidebarEvent::OskToggle);
                 }
                 if icons::button(
                     ui,
@@ -139,11 +120,6 @@ pub fn show(ui: &mut egui::Ui, theme: &Theme, st: &mut SidebarState) -> Option<S
                         .size(13.0)
                         .color(theme.bar_text_muted),
                 );
-            }
-
-            // Keep the last rows clear of the keyboard while it is up.
-            if st.osk.open {
-                ui.add_space(280.0);
             }
         });
 

@@ -14,7 +14,6 @@ use egui::{vec2, FontId, RichText, Sense, Stroke, Ui};
 
 use crate::storage;
 use crate::ui::icons::{self, Icon};
-use crate::ui::osk::{self, OskState};
 use crate::ui::theme::{Theme, TOUCH_TARGET};
 
 /// One visible row: a sub-folder or a `.pdf` file.
@@ -250,8 +249,6 @@ pub struct FilePicker {
     dir: SortDir,
     /// The search box: filters by name, Arabic or Latin.
     query: String,
-    /// The on-screen keyboard (Arabic never arrives from the phone keyboard).
-    osk: OskState,
     /// Every PDF found by the device-wide scan.
     all: Vec<Entry>,
     scan_rx: Option<Receiver<Vec<Entry>>>,
@@ -277,7 +274,6 @@ impl FilePicker {
         self.go(dir);
         self.mode = Mode::AllPdfs;
         self.query.clear();
-        self.osk.open = false;
         self.start_scan();
     }
 
@@ -424,11 +420,7 @@ impl FilePicker {
 
         // The search box: name filter, with a clear button and the keyboard.
         let hint = if self.query.is_empty() {
-            if self.osk.open && self.osk.arabic {
-                "ابحث…"
-            } else {
-                "Search PDFs…"
-            }
+            "Search PDFs…"
         } else {
             ""
         };
@@ -436,7 +428,7 @@ impl FilePicker {
             ui.add_space(8.0);
             ui.spacing_mut().item_spacing.x = 6.0;
             let clear = !self.query.is_empty();
-            let reserve = if clear { 130.0 } else { 80.0 };
+            let reserve = if clear { 70.0 } else { 20.0 };
             let field_w = (ui.available_width() - reserve).max(80.0);
             ui.add_sized(
                 [field_w, 44.0],
@@ -457,19 +449,6 @@ impl FilePicker {
                 .clicked()
             {
                 self.query.clear();
-            }
-            // Arabic from the phone keyboard never reaches this app, so the
-            // box carries its own keys: Arabic, Latin and digits.
-            let (kb_color, kb_fill) = if self.osk.open {
-                (theme.on_accent, theme.accent)
-            } else {
-                (theme.bar_text_muted, egui::Color32::TRANSPARENT)
-            };
-            if icons::button(ui, Icon::Keyboard, kb_color, kb_fill, 44.0, true)
-                .on_hover_text("Keyboard: Arabic / Latin / digits")
-                .clicked()
-            {
-                self.osk.open = !self.osk.open;
             }
         });
 
@@ -584,7 +563,6 @@ impl FilePicker {
 
         // The list fills the whole width: one column on a phone, a grid of
         // cards as the screen gets wider.
-        let osk_open = self.osk.open;
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -622,20 +600,7 @@ impl FilePicker {
                         }
                     });
                 }
-                // Keep the last rows clear of the keyboard while it is up.
-                if osk_open {
-                    ui.add_space(280.0);
-                }
             });
-
-        // The keyboard floats over the bottom of the screen.
-        if self.osk.open {
-            let half = ui.ctx().input(|i| i.content_rect().width()) * 0.5 + 1.0;
-            let (ev, _) = osk::show(ui.ctx(), theme, &mut self.osk, &mut self.query, half);
-            if let Some(osk::OskEvent::Close) = ev {
-                self.osk.open = false;
-            }
-        }
 
         if let Some(m) = new_mode {
             self.mode = m;
@@ -658,7 +623,6 @@ impl FilePicker {
         }
         if close || picked.is_some() {
             self.open = false;
-            self.osk.open = false;
         }
         picked
     }

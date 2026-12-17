@@ -16,7 +16,6 @@
 //!   navigation docks right).
 //! * [`settings`] — the settings page: theme cards and render switches.
 //! * [`tabs`] — the document-tab strip (shown with 2+ open PDFs).
-//! * [`osk`] — on-screen Arabic/Latin keyboard for the find field.
 //! * [`sidebar`] — thumbnails + search results panel.
 //! * [`gestures`] — StarBoard/touch handling: pan, pinch, two-finger,
 //!   pen-with-barrel, palm rejection.
@@ -31,7 +30,6 @@ pub mod ink;
 pub mod inkbar;
 pub mod lucide;
 pub mod motion;
-pub mod osk;
 pub mod settings;
 pub mod shapes;
 pub mod sidebar;
