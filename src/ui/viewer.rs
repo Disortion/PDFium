@@ -767,13 +767,10 @@ impl Viewer {
             // within 0.5 of scroll_top, keeping the app repainting forever
             // and the wheel dead while it eases toward an unreachable spot.
             let clamped_target = target.min(
-                (self.layout.content_height
-                    - self.canvas_h.max(1.0) / self.zoom_display
-                    + 24.0)
+                (self.layout.content_height - self.canvas_h.max(1.0) / self.zoom_display + 24.0)
                     .max(0.0),
             );
-            if (self.scroll_top - clamped_target).abs() < 0.5 || self.scroll_top == clamped_target
-            {
+            if (self.scroll_top - clamped_target).abs() < 0.5 || self.scroll_top == clamped_target {
                 self.scroll_top = clamped_target;
                 self.scroll_target = None;
             }
@@ -782,7 +779,7 @@ impl Viewer {
             // Frame-rate independent friction: 0.92/frame at 60 fps is about
             // e^(-5/s); apply the same decay per second of dt so a fling
             // travels the same distance on a 30 Hz board and a 144 Hz phone.
-            let dt = ui.input(|i| i.stable_dt).at_most(0.1) as f32;
+            let dt = ui.input(|i| i.stable_dt).min(0.1);
             self.velocity *= (-5.0 * dt).exp();
             self.clamp_scroll();
         } else {
