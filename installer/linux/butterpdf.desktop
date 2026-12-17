@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=ButterPDF
+GenericName=PDF Viewer
+Comment=Read and annotate PDFs - fast, touch-friendly, Arabic-ready
+Exec=butterpdf %f
+Icon=butterpdf
+Terminal=false
+MimeType=application/pdf;
+Categories=Office;Viewer;
+StartupWMClass=butterpdf

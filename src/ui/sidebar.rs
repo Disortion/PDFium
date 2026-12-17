@@ -13,6 +13,8 @@ use crate::ui::theme::Theme;
 #[derive(Default)]
 pub struct SidebarState {
     pub query: String,
+    /// The find field has been focused at least once since the panel opened.
+    pub was_focused: bool,
     pub last_query: String,
     pub hits: Vec<SearchHit>,
     pub searching: bool,
@@ -51,12 +53,20 @@ pub fn show(ui: &mut egui::Ui, theme: &Theme, st: &mut SidebarState) -> Option<S
                 let clear = !st.query.is_empty();
                 let reserve = if clear { 96.0 } else { 46.0 };
                 let field_w = (ui.available_width() - reserve).max(80.0);
-                let resp = ui.add_sized(
-                    [field_w, 44.0],
-                    egui::TextEdit::singleline(&mut st.query)
-                        .hint_text(hint)
-                        .font(FontId::proportional(15.0)),
-                );
+                let mut edit = egui::TextEdit::singleline(&mut st.query)
+                    .hint_text(hint)
+                    .font(FontId::proportional(15.0));
+                // Focus the field the frame after the panel opens, so
+                // typing (Arabic included) starts without a click.
+                if !st.was_focused {
+                    let id = ui.auto_id_with("find-field");
+                    edit = edit.id(id);
+                    if !ui.memory(|m| m.has_focus(id)) {
+                        ui.memory_mut(|m| m.request_focus(id));
+                    }
+                    st.was_focused = true;
+                }
+                let resp = ui.add_sized([field_w, 44.0], edit);
                 if resp.changed() {
                     event = Some(SidebarEvent::QueryChanged(st.query.clone()));
                 }

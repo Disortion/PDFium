@@ -1381,9 +1381,14 @@ impl App {
                 // same direction as the arrows.
                 self.board.prev_board();
             } else if let Some(v) = self.tabs.get_mut(self.active) {
-                let p = v.viewer.current_page(600.0);
+                // Use the real viewport height, not a hardcoded 600: on a
+                // tall board the dominant page was measured as if the view
+                // were 600 px, so PageUp could skip a page or land on the
+                // page already filling the screen.
+                let h = v.viewer.canvas_height().max(1.0);
+                let p = v.viewer.current_page(h);
                 if p > 0 {
-                    v.viewer.scroll_to_page(p - 1, 600.0);
+                    v.viewer.scroll_to_page(p - 1, h);
                 }
             }
         }
@@ -1391,9 +1396,10 @@ impl App {
             if self.board_mode {
                 self.board.next_board();
             } else if let Some(t) = self.tabs.get_mut(self.active) {
-                let p = t.viewer.current_page(600.0);
+                let h = t.viewer.canvas_height().max(1.0);
+                let p = t.viewer.current_page(h);
                 if p + 1 < t.viewer.page_count() {
-                    t.viewer.scroll_to_page(p + 1, 600.0);
+                    t.viewer.scroll_to_page(p + 1, h);
                 }
             }
         }

@@ -111,3 +111,51 @@ jobs:
             dist/ButterPDF-*-win-x64-portable.zip
             dist/ButterPDF-*-x64.msi
             dist/ButterPDF-Setup-*.exe
+
+  linux:
+    name: Linux (portable tar.gz)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install native build deps (MuPDF toolchain + fontconfig)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang libclang-dev libfontconfig1-dev
+
+      - name: Fetch assets (fonts, icons)
+        run: python3 scripts/fetch_assets.py
+
+      - name: Release build
+        run: cargo build --release --workspace
+
+      - name: Compose dist layout + portable tar.gz
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          echo "packaging version $v"
+          mkdir -p dist/portable
+          cp target/release/butterpdf dist/portable/
+          cp LICENSE dist/portable/LICENSE.txt
+          cp LICENSE.mupdf.txt dist/portable/
+          cp README.md dist/portable/
+          cp installer/linux/butterpdf.desktop dist/portable/
+          if [ -f assets/fonts/OFL.txt ]; then
+            cp assets/fonts/OFL.txt dist/portable/LICENSE.noto.txt
+          fi
+          tar -czf "dist/ButterPDF-$v-linux-x64-portable.tar.gz" -C dist/portable .
+          ls -la dist
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: butterpdf-linux-${{ github.ref_name }}
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Attach Linux build to the release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/ButterPDF-*-linux-x64-portable.tar.gz

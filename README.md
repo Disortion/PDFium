@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="License: AGPL-3.0">
 </p>
 
-A fast, lightweight PDF viewer for **Windows and Android** — an Edge-inspired
+A fast, lightweight PDF viewer for **Windows, Linux and Android** — an Edge-inspired
 reading UI written in Rust, tuned for interactive whiteboards (StarBoard and
 friends) and full Arabic/RTL documents. **No administrator rights needed to
 install or run**, and nothing to install beside it: the MuPDF engine is
@@ -144,9 +144,10 @@ Grab the latest artifacts from
 | `ButterPDF-Setup-vX.Y.Z.exe` | **Recommended (Windows).** Inno Setup installer — per-user, no admin prompt. |
 | `ButterPDF-X.Y.Z-x64.msi` | Silent/scriptable per-user MSI for IT-managed rollouts (`msiexec /i ...` — no UI by design). |
 | `ButterPDF-X.Y.Z-win-x64-portable.zip` | Unzip anywhere (USB stick included) and run `butterpdf.exe`. |
+| `ButterPDF-X.Y.Z-linux-x64-portable.tar.gz` | **Linux.** `tar -xzf` anywhere and run `./butterpdf` — same binary on X11 and Wayland, engine compiled in. To add ButterPDF to your app menu and the PDF "Open with" list, copy `butterpdf.desktop` to `~/.local/share/applications/` (no root needed). |
 | `ButterPDF-X.Y.Z-android-aarch64-release.apk` | Android arm64 phone/tablet/IWB-panel build. Register for `application/pdf` intents — "Open with → ButterPDF" from Drive, Chrome, file managers. |
 
-Every Windows bundle is **one self-contained `butterpdf.exe`** (the MuPDF
+Every Windows bundle is **one self-contained `butterpdf.exe`** (and the Linux tar.gz one self-contained `butterpdf` binary) (the MuPDF
 engine is compiled in) plus license texts; the installer registers ButterPDF
 in Windows' PDF "Open with" list without changing the default app. The APK
 is the same: one `libbutterpdf.so` carrying app and engine. Settings and

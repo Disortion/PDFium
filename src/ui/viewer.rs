@@ -545,6 +545,12 @@ impl Viewer {
         self.doc.as_ref().map(|d| d.page_count()).unwrap_or(0)
     }
 
+    /// The canvas height of the last painted frame (logical px). The app's
+    /// page keys need it before the viewer paints this frame.
+    pub fn canvas_height(&self) -> f32 {
+        self.canvas_h
+    }
+
     // --- Test hooks (integration test: tests/snap_pipeline.rs) ---
 
     /// Drive the row-fetch pump from outside the paint loop (test only).
@@ -755,13 +761,29 @@ impl Viewer {
         // Inertia + eased target scroll.
         if let Some(target) = self.scroll_target {
             self.scroll_top += (target - self.scroll_top) * 0.22;
-            if (target - self.scroll_top).abs() < 0.5 {
-                self.scroll_top = target;
+            self.clamp_scroll();
+            // The ease must finish against the *clamped* position: a target
+            // beyond the last page (or above 0) would otherwise never come
+            // within 0.5 of scroll_top, keeping the app repainting forever
+            // and the wheel dead while it eases toward an unreachable spot.
+            let clamped_target = target.min(
+                (self.layout.content_height
+                    - self.canvas_h.max(1.0) / self.zoom_display
+                    + 24.0)
+                    .max(0.0),
+            );
+            if (self.scroll_top - clamped_target).abs() < 0.5 || self.scroll_top == clamped_target
+            {
+                self.scroll_top = clamped_target;
                 self.scroll_target = None;
             }
         } else if self.velocity.abs() > 0.4 {
             self.scroll_top += self.velocity;
-            self.velocity *= 0.92; // friction
+            // Frame-rate independent friction: 0.92/frame at 60 fps is about
+            // e^(-5/s); apply the same decay per second of dt so a fling
+            // travels the same distance on a 30 Hz board and a 144 Hz phone.
+            let dt = ui.input(|i| i.stable_dt).at_most(0.1) as f32;
+            self.velocity *= (-5.0 * dt).exp();
             self.clamp_scroll();
         } else {
             self.velocity = 0.0;

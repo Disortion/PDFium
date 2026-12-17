@@ -249,6 +249,8 @@ pub struct FilePicker {
     dir: SortDir,
     /// The search box: filters by name, Arabic or Latin.
     query: String,
+    /// The search field has been focused once since the picker opened.
+    field_focused: bool,
     /// Every PDF found by the device-wide scan.
     all: Vec<Entry>,
     scan_rx: Option<Receiver<Vec<Entry>>>,
@@ -264,6 +266,7 @@ impl FilePicker {
     /// start folder if `start` is not a directory).
     pub fn open(&mut self, start: PathBuf) {
         self.open = true;
+        self.field_focused = false;
         self.has_access = storage::has_access();
         self.shortcuts = storage::shortcuts();
         let dir = if start.is_dir() {
@@ -430,12 +433,18 @@ impl FilePicker {
             let clear = !self.query.is_empty();
             let reserve = if clear { 70.0 } else { 20.0 };
             let field_w = (ui.available_width() - reserve).max(80.0);
-            ui.add_sized(
-                [field_w, 44.0],
-                egui::TextEdit::singleline(&mut self.query)
-                    .hint_text(hint)
-                    .font(FontId::proportional(15.0)),
-            );
+            let mut edit = egui::TextEdit::singleline(&mut self.query)
+                .hint_text(hint)
+                .font(FontId::proportional(15.0));
+            if !self.field_focused {
+                let id = ui.auto_id_with("picker-search-field");
+                edit = edit.id(id);
+                if !ui.memory(|m| m.has_focus(id)) {
+                    ui.memory_mut(|m| m.request_focus(id));
+                }
+                self.field_focused = true;
+            }
+            ui.add_sized([field_w, 44.0], edit);
             if clear
                 && icons::button(
                     ui,

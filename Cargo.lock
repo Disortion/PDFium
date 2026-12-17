@@ -262,7 +262,7 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
 name = "butterpdf"
-version = "7.5.0"
+version = "7.6.0"
 dependencies = [
  "android-activity",
  "android_logger",
@@ -610,8 +610,7 @@ dependencies = [
 [[package]]
 name = "ecolor"
 version = "0.38.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ad0cd7b06ea90f9f9dc0170e86e3965fbef8361954f934dd1eefb0d966e75da5"
+source = "git+https://github.com/Disortion/butterpdf.git?branch=egui-0.38.1-rtl#6c6ebaee719957cbc316eb71a89166864865bd9a"
 dependencies = [
  "bytemuck",
  "emath",
@@ -658,8 +657,7 @@ dependencies = [
 [[package]]
 name = "egui"
 version = "0.38.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "45edb9465240e7d8b3837bacfeb690bce8bf9d8a63a02de7e6c1f8ae7285db26"
+source = "git+https://github.com/Disortion/butterpdf.git?branch=egui-0.38.1-rtl#6c6ebaee719957cbc316eb71a89166864865bd9a"
 dependencies = [
  "accesskit",
  "ahash",
@@ -743,8 +741,7 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 [[package]]
 name = "emath"
 version = "0.38.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "81529a8267210f2d5956e1b248113915992b98046a2815a1e3e9989bf30e2c75"
+source = "git+https://github.com/Disortion/butterpdf.git?branch=egui-0.38.1-rtl#6c6ebaee719957cbc316eb71a89166864865bd9a"
 dependencies = [
  "bytemuck",
  "serde",
@@ -797,8 +794,7 @@ dependencies = [
 [[package]]
 name = "epaint"
 version = "0.38.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e3c896059bf64a121101c8f6c2f45d067f95a8856e197f31a1b362c3e7380ba"
+source = "git+https://github.com/Disortion/butterpdf.git?branch=egui-0.38.1-rtl#6c6ebaee719957cbc316eb71a89166864865bd9a"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -815,6 +811,7 @@ dependencies = [
  "serde",
  "skrifa",
  "smallvec",
+ "unicode-bidi",
  "unicode-general-category",
  "unicode-properties",
  "unicode-segmentation",
@@ -824,8 +821,7 @@ dependencies = [
 [[package]]
 name = "epaint_default_fonts"
 version = "0.38.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce0a6abdf4287d0cf22a9f1e0e7397e1a8cf7ac7210c5161e82db904e7fdafe4"
+source = "git+https://github.com/Disortion/butterpdf.git?branch=egui-0.38.1-rtl#6c6ebaee719957cbc316eb71a89166864865bd9a"
 
 [[package]]
 name = "equivalent"
