@@ -77,15 +77,21 @@ pub fn show(
     let screen = ctx.input(|i| i.content_rect());
     // Keys size from the widest row (12 Arabic keys), clamped so the
     // keyboard fits a phone and never grows past finger size.
-    let gap = 6.0;
+    let gap = if screen.width() < 600.0 { 4.0 } else { 6.0 };
     let avail = (screen.width() - 24.0).max(120.0);
-    let key = ((avail - 11.0 * gap) / 12.0).clamp(24.0, TOUCH_TARGET);
+    let key = ((avail - 11.0 * gap) / 12.0).clamp(18.0, TOUCH_TARGET);
     let row_w = 12.0 * key + 11.0 * gap;
     let est_w = row_w + 24.0;
     let x = (left + 8.0)
         .min(screen.right() - est_w)
         .max(screen.left() + 8.0);
-    let anchor = Pos2::new(x, screen.bottom() - 88.0);
+    // Phones (sidebar fills the width): no ledges below, so sit low.
+    let bottom_gap = if left > screen.width() * 0.5 {
+        12.0
+    } else {
+        88.0
+    };
+    let anchor = Pos2::new(x, screen.bottom() - bottom_gap);
 
     let t = motion::slide_in(ctx, "osk", 0.0);
     let area = egui::Area::new(egui::Id::unique("butterpdf-osk"))

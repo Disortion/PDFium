@@ -921,6 +921,7 @@ impl App {
                         let Some(tab) = self.tabs.get_mut(self.active) else {
                             return;
                         };
+                        tab.sidebar.searching = tab.find_rx.is_some();
                         let page = tab.viewer.current_page(600.0);
                         let pages = tab.viewer.page_count();
                         let meta = tab.viewer.doc.as_ref().map(|d| d.meta.clone());
@@ -950,11 +951,22 @@ impl App {
                             if let Some(h) = hit {
                                 self.select_hit(self.active, &h);
                             }
+                            // On a phone the panel hides the page: get out
+                            // of the way so the match is actually visible.
+                            if screen_w < 600.0 {
+                                self.apply_action(ToolbarAction::SearchToggle(false));
+                            }
                         }
                         SidebarEvent::PageSelected(p) => {
                             if let Some(t) = self.tabs.get_mut(self.active) {
                                 t.viewer.scroll_to_page(p, 600.0);
                             }
+                            if screen_w < 600.0 {
+                                self.apply_action(ToolbarAction::SearchToggle(false));
+                            }
+                        }
+                        SidebarEvent::Close => {
+                            self.apply_action(ToolbarAction::SearchToggle(false));
                         }
                         SidebarEvent::OskToggle => {
                             if let Some(t) = self.tabs.get_mut(self.active) {

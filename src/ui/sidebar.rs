@@ -31,6 +31,8 @@ pub enum SidebarEvent {
     PageSelected(usize),
     /// The keyboard button beside the find field was tapped.
     OskToggle,
+    /// The close button at the top of the find panel was tapped.
+    Close,
 }
 
 /// Draw the sidebar inside the given panel body.
@@ -43,12 +45,15 @@ pub fn show(
     doc_meta: Option<&crate::core::document::DocMeta>,
 ) -> Option<SidebarEvent> {
     let mut event = None;
+    // Phones: lead with the find field. The document's title and author
+    // make way, since the keyboard already takes half the screen.
+    let narrow = ui.available_width() < 400.0;
 
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
             // -- Document head: title and quiet meta lines, no boxed card --
-            if let Some(meta) = doc_meta {
+            if let Some(meta) = doc_meta.filter(|_| !narrow) {
                 let title = meta
                     .title
                     .as_deref()
@@ -83,12 +88,29 @@ pub fn show(
             }
 
             // -- Find field --
-            ui.label(
-                RichText::new("Find in document")
-                    .size(12.0)
-                    .strong()
-                    .color(theme.bar_text_muted),
-            );
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Find in document")
+                        .size(12.0)
+                        .strong()
+                        .color(theme.bar_text_muted),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if icons::button(
+                        ui,
+                        Icon::Close,
+                        theme.bar_text_muted,
+                        Color32::TRANSPARENT,
+                        36.0,
+                        true,
+                    )
+                    .on_hover_text("Close find")
+                    .clicked()
+                    {
+                        event = Some(SidebarEvent::Close);
+                    }
+                });
+            });
             ui.add_space(6.0);
             let hint = if st.query.is_empty() {
                 if crate::text::has_rtl(&st.last_query) || (st.osk.open && st.osk.arabic) {
@@ -101,7 +123,11 @@ pub fn show(
             };
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                let field_w = (ui.available_width() - 50.0).max(80.0);
+                // Room for the keyboard button, and for "clear" once there
+                // is something to clear.
+                let clear = !st.query.is_empty();
+                let reserve = if clear { 100.0 } else { 50.0 };
+                let field_w = (ui.available_width() - reserve).max(80.0);
                 let resp = ui.add_sized(
                     [field_w, 44.0],
                     egui::TextEdit::singleline(&mut st.query)
@@ -110,6 +136,22 @@ pub fn show(
                 );
                 if resp.changed() {
                     event = Some(SidebarEvent::QueryChanged(st.query.clone()));
+                }
+                if clear {
+                    let cleared = icons::button(
+                        ui,
+                        Icon::Close,
+                        theme.bar_text_muted,
+                        Color32::TRANSPARENT,
+                        44.0,
+                        true,
+                    )
+                    .on_hover_text("Clear")
+                    .clicked();
+                    if cleared {
+                        st.query.clear();
+                        event = Some(SidebarEvent::QueryChanged(String::new()));
+                    }
                 }
                 // egui never summons the OS touch keyboard, so the find
                 // field carries its own: Arabic (default), Latin, digits —
@@ -142,6 +184,13 @@ pub fn show(
                         event = Some(SidebarEvent::HitSelected(i));
                     }
                 }
+            } else if st.searching {
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new("Searching…")
+                        .size(13.0)
+                        .color(theme.bar_text_muted),
+                );
             } else if !st.last_query.is_empty() {
                 ui.add_space(8.0);
                 ui.label(
@@ -169,6 +218,11 @@ pub fn show(
                         }
                     }
                 });
+            }
+
+            // Keep the last rows clear of the keyboard while it is up.
+            if st.osk.open {
+                ui.add_space(280.0);
             }
         });
 
