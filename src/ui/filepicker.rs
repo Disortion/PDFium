@@ -601,8 +601,7 @@ impl FilePicker {
                             } else {
                                 let mut parts = Vec::new();
                                 if all_mode {
-                                    if let Some(dir) = e.path.parent().and_then(|p| p.file_name())
-                                    {
+                                    if let Some(dir) = e.path.parent().and_then(|p| p.file_name()) {
                                         parts.push(dir.to_string_lossy().into_owned());
                                     }
                                 }
