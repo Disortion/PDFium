@@ -1,0 +1,504 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ButterPDF — One executable. Every PDF.</title>
+<meta name="description" content="A fast, lightweight PDF viewer for Windows, Linux and Android. Built on MuPDF, Edge-inspired UI, full Arabic/RTL support, touch-first whiteboard and ink.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;600;700&family=Noto+Sans+Arabic:wght@400;600&display=swap" rel="stylesheet">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect x='14' y='8' width='72' height='84' rx='10' fill='%23F6E7A9' stroke='%23C13A2B' stroke-width='6'/%3E%3Crect x='44' y='40' width='34' height='22' rx='6' fill='%23C13A2B'/%3E%3C/svg%3E">
+<style>
+:root{
+  --bar:#FAF9F7; --canvas:#EBE9E4; --paper:#FFFFFF; --ink:#21201C; --muted:#8A8378;
+  --accent:#C13A2B; --accent-h:#A72F22; --hairline:#E3DFD7; --panel:#F6F4EF;
+  --amber:#F5B83D; --radius:12px; --shadow:0 4px 14px rgba(20,18,14,.09);
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{font-family:'Noto Sans',system-ui,-apple-system,sans-serif;background:var(--canvas);color:var(--ink);line-height:1.6;overflow-x:hidden}
+.ar{font-family:'Noto Sans Arabic','Noto Sans',sans-serif;direction:rtl}
+.ic{width:1.25em;height:1.25em;flex:none;vertical-align:-.25em}
+.wrap{max-width:1100px;margin:0 auto;padding:0 22px}
+/* ---------- header ---------- */
+header{position:fixed;inset:0 0 auto 0;z-index:50;background:color-mix(in srgb,var(--bar) 88%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--hairline);transition:box-shadow .3s}
+header.scrolled{box-shadow:var(--shadow)}
+.nav{display:flex;align-items:center;gap:14px;height:60px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:1.1rem;color:var(--ink);text-decoration:none}
+.brand .logo{width:30px;height:30px;flex:none}
+.navlinks{display:flex;gap:4px;margin-left:auto}
+.navlinks a{color:var(--muted);text-decoration:none;font-size:.92rem;padding:8px 12px;border-radius:6px;transition:.2s}
+.navlinks a:hover{color:var(--ink);background:rgba(33,32,28,.06)}
+.star-btn{display:flex;align-items:center;gap:8px;background:var(--ink);color:#fff;text-decoration:none;padding:8px 14px;border-radius:6px;font-size:.9rem;font-weight:600;transition:.2s}
+.star-btn:hover{transform:translateY(-1px)}
+.star-btn .count{background:rgba(255,255,255,.15);padding:1px 8px;border-radius:99px;font-variant-numeric:tabular-nums}
+@media(max-width:820px){.navlinks{display:none}}
+.burger{margin-left:auto;display:none;background:none;border:0;color:var(--ink);cursor:pointer}
+@media(max-width:820px){.burger{display:block}.star-btn span.txt{display:none}}
+/* ---------- hero ---------- */
+.hero{padding:150px 0 80px;background:
+  radial-gradient(1000px 500px at 80% -10%, rgba(193,58,43,.07), transparent 60%),
+  radial-gradient(700px 400px at 10% 10%, rgba(245,184,61,.10), transparent 60%), var(--canvas)}
+.hero-grid{display:grid;grid-template-columns:1.1fr .9fr;gap:56px;align-items:center}
+@media(max-width:900px){.hero-grid{grid-template-columns:1fr}}
+h1{font-size:clamp(2.4rem,6vw,4rem);line-height:1.08;letter-spacing:-.02em;font-weight:700}
+h1 .accent{color:var(--accent)}
+.tag{margin:18px 0 8px;font-size:clamp(1.05rem,2.2vw,1.3rem);color:var(--ink);font-weight:600}
+.sub{color:var(--muted);max-width:52ch;font-size:1rem}
+.cta{display:flex;flex-wrap:wrap;gap:14px;margin-top:28px}
+.btn{display:inline-flex;align-items:center;gap:10px;padding:14px 24px;border-radius:10px;font-weight:600;text-decoration:none;font-size:1rem;transition:.2s;border:1.5px solid transparent}
+.btn.primary{background:var(--accent);color:#fff}
+.btn.primary:hover{background:var(--accent-h);transform:translateY(-2px);box-shadow:0 8px 20px rgba(193,58,43,.3)}
+.btn.ghost{border-color:var(--hairline);color:var(--ink);background:var(--paper)}
+.btn.ghost:hover{border-color:var(--accent);color:var(--accent);transform:translateY(-2px)}
+.os-chips{display:flex;gap:10px;margin-top:22px;flex-wrap:wrap}
+.chip{display:inline-flex;align-items:center;gap:7px;font-size:.82rem;color:var(--muted);background:var(--paper);border:1px solid var(--hairline);padding:6px 12px;border-radius:99px}
+.chip .ic{width:1em;height:1em}
+/* hero mock */
+.mock-wrap{position:relative}
+.mock{background:var(--bar);border:1px solid var(--hairline);border-radius:16px;box-shadow:0 24px 60px rgba(20,18,14,.16);overflow:hidden;transform:rotate(1.5deg)}
+.float{animation:float 7s ease-in-out infinite}
+@keyframes float{0%,100%{transform:rotate(1.5deg) translateY(0)}50%{transform:rotate(1.5deg) translateY(-12px)}}
+.mock .strip{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--hairline);color:var(--muted)}
+.mock .strip .ic{width:16px;height:16px}
+.mock .page{background:var(--paper);margin:16px;border-radius:6px;box-shadow:0 2px 8px rgba(0,0,0,.08);padding:20px 22px;position:relative}
+.line{height:7px;border-radius:4px;background:var(--hairline);margin:9px 0}
+.line.w90{width:90%}.line.w70{width:70%}.line.w80{width:80%}.line.w60{width:60%}
+.mock .ink-anim{position:absolute;inset:0;pointer-events:none}
+.mock .ink-anim path{stroke:#C13A2B;stroke-width:3;fill:none;stroke-linecap:round;stroke-dasharray:420;stroke-dashoffset:420;animation:draw 6s ease-in-out infinite}
+@keyframes draw{0%{stroke-dashoffset:420}45%,70%{stroke-dashoffset:0}100%{stroke-dashoffset:0;opacity:0}}
+.dial{position:absolute;right:14px;bottom:12px;background:var(--bar);border:1px solid var(--hairline);border-radius:99px;padding:7px 14px;font-size:.85rem;font-weight:600;color:var(--ink);box-shadow:var(--shadow)}
+.dial b{color:var(--accent)}
+.pen-dock{position:absolute;left:14px;bottom:12px;width:40px;height:40px;border-radius:99px;background:#C13A2B;color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:var(--shadow)}
+/* ---------- stats strip ---------- */
+.stats{background:var(--bar);border-block:1px solid var(--hairline)}
+.stats .wrap{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;padding-block:26px}
+@media(max-width:760px){.stats .wrap{grid-template-columns:repeat(2,1fr)}}
+.stat{text-align:center}
+.stat .n{font-size:1.7rem;font-weight:700;color:var(--accent);font-variant-numeric:tabular-nums}
+.stat .l{font-size:.82rem;color:var(--muted)}
+/* ---------- sections ---------- */
+section{padding:84px 0}
+.sec-head{max-width:640px;margin-bottom:44px}
+.kicker{display:inline-flex;align-items:center;gap:7px;color:var(--accent);font-weight:700;font-size:.8rem;letter-spacing:.12em;text-transform:uppercase}
+h2{font-size:clamp(1.7rem,4vw,2.4rem);letter-spacing:-.01em;margin:10px 0 12px}
+.sec-head p{color:var(--muted)}
+/* features */
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(255px,1fr));gap:18px}
+.card{background:var(--paper);border:1px solid var(--hairline);border-radius:var(--radius);padding:24px;transition:.25s;position:relative;overflow:hidden}
+.card:hover{transform:translateY(-4px);box-shadow:var(--shadow);border-color:color-mix(in srgb,var(--accent) 35%,var(--hairline))}
+.card .ic{width:26px;height:26px;color:var(--accent)}
+.card h3{font-size:1.02rem;margin:12px 0 6px}
+.card p{font-size:.9rem;color:var(--muted)}
+/* showcase */
+.showcase{background:var(--bar);border-block:1px solid var(--hairline)}
+.app{border-radius:16px;overflow:hidden;border:1px solid var(--hairline);box-shadow:0 24px 60px rgba(20,18,14,.16);background:var(--m-canvas,#EBE9E4);max-width:860px;margin:0 auto;transition:background .4s}
+.app .top{display:flex;gap:8px;align-items:center;padding:10px 14px;background:var(--m-bar,#FAF9F7);border-bottom:1px solid var(--m-hair,#E3DFD7);color:var(--m-text,#21201C);transition:.4s}
+.app .top .ic{width:17px;height:17px;opacity:.75}
+.app .top .title{margin-left:auto;font-size:.78rem;color:var(--m-muted,#8A8378)}
+.app .body{position:relative;padding:26px 18px 70px;min-height:330px}
+.app .pg{max-width:340px;margin:0 auto;background:var(--m-paper,#fff);border-radius:6px;box-shadow:0 3px 10px rgba(0,0,0,.12);padding:22px}
+.app .pg .line{background:var(--m-hair,#E3DFD7)}
+.app .pg .line.ar-line{background:color-mix(in srgb,var(--m-text,#21201C) 22%,transparent);height:9px;margin:12px 0;border-radius:4px}
+.app .find{position:absolute;top:16px;right:16px;width:210px;background:var(--m-panel,#F6F4EF);border:1px solid var(--m-hair,#E3DFD7);border-radius:10px;padding:9px 12px;font-size:.8rem;color:var(--m-muted,#8A8378);box-shadow:var(--shadow)}
+.app .find .hl{background:rgba(255,220,0,.45);border-radius:3px;padding:0 2px;color:var(--m-text,#21201C)}
+.app .ink path{stroke:var(--m-accent,#C13A2B);stroke-width:3.4;fill:none;stroke-linecap:round;stroke-dasharray:460;stroke-dashoffset:460;animation:draw2 7s ease-in-out infinite}
+@keyframes draw2{0%{stroke-dashoffset:460}40%,75%{stroke-dashoffset:0}100%{stroke-dashoffset:0;opacity:0}}
+.app .bottom-dock{position:absolute;bottom:14px;left:16px;display:flex;gap:8px}
+.app .penb{width:42px;height:42px;border-radius:99px;background:var(--m-accent,#C13A2B);color:var(--m-onacc,#fff);display:flex;align-items:center;justify-content:center;box-shadow:var(--shadow)}
+.app .pgd{position:absolute;bottom:14px;right:16px;background:var(--m-dial,#F2EFE9);border:1px solid var(--m-hair,#E3DFD7);border-radius:99px;padding:8px 15px;font-size:.85rem;font-weight:700;color:var(--m-text,#21201C)}
+.app .pgd i{font-style:normal;font-weight:400;font-size:.72rem;color:var(--m-muted,#8A8378)}
+.themes{display:flex;gap:10px;justify-content:center;margin-top:26px;flex-wrap:wrap}
+.tcard{display:flex;align-items:center;gap:9px;border:1.5px solid var(--hairline);background:var(--paper);border-radius:99px;padding:8px 16px;cursor:pointer;font-size:.88rem;font-weight:600;transition:.2s;color:var(--ink)}
+.tcard:hover{transform:translateY(-2px)}
+.tcard.active{border-color:var(--accent);color:var(--accent)}
+.sw{width:16px;height:16px;border-radius:99px;border:1px solid rgba(0,0,0,.15)}
+/* arabic */
+.arabic .box{background:var(--paper);border:1px solid var(--hairline);border-radius:var(--radius);padding:28px;max-width:640px}
+.arabic .demo-field{display:flex;align-items:center;gap:10px;border:1.5px solid var(--hairline);border-radius:10px;padding:12px 16px;font-size:1.05rem;background:var(--bar)}
+.arabic .demo-field .ic{color:var(--muted)}
+.arabic .sample{margin-top:20px;font-size:1.5rem;line-height:2.1}
+.arabic .sample .u{color:var(--muted);font-size:1rem}
+/* platforms */
+.plats{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:18px}
+.plat{background:var(--paper);border:1px solid var(--hairline);border-radius:var(--radius);padding:26px;display:flex;flex-direction:column;gap:10px;transition:.25s}
+.plat:hover{transform:translateY(-4px);box-shadow:var(--shadow)}
+.plat .ic{width:28px;height:28px;color:var(--accent)}
+.plat h3{font-size:1.05rem}
+.plat p{font-size:.88rem;color:var(--muted);flex:1}
+.plat a{color:var(--accent);font-weight:600;text-decoration:none;font-size:.9rem;display:inline-flex;gap:6px;align-items:center}
+.plat a:hover{gap:10px}
+.plat .new{align-self:flex-start;background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent);font-size:.72rem;font-weight:700;padding:3px 10px;border-radius:99px;letter-spacing:.06em}
+/* star CTA */
+.codesign{background:linear-gradient(140deg,#1d1a16,#2a241d);color:#f4efe8;border-radius:24px;padding:clamp(30px,6vw,70px);position:relative;overflow:hidden}
+.codesign::after{content:"";position:absolute;inset:auto -120px -160px auto;width:420px;height:420px;border-radius:50%;background:radial-gradient(circle,rgba(245,184,61,.25),transparent 65%)}
+.codesign .kicker{color:var(--amber)}
+.codesign h2{color:#fff}
+.codesign p{color:#cfc7bb;max-width:62ch}
+.codesign .big{display:flex;flex-wrap:wrap;gap:16px;margin-top:30px}
+.big-star{display:inline-flex;align-items:center;gap:12px;background:#fff;color:#1d1a16;text-decoration:none;font-weight:700;padding:15px 28px;border-radius:12px;font-size:1.05rem;transition:.2s}
+.big-star:hover{transform:translateY(-3px);box-shadow:0 10px 30px rgba(0,0,0,.4)}
+.big-star .ic{color:#e8a020;width:1.5em;height:1.5em}
+.big-star.later{background:transparent;color:#fff;border:1.5px solid rgba(255,255,255,.25)}
+.reasons{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-top:34px}
+.reason{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);border-radius:10px;padding:16px;font-size:.86rem;color:#d8d1c6}
+.reason b{display:flex;gap:8px;align-items:center;color:#fff;margin-bottom:6px;font-size:.92rem}
+.reason .ic{color:var(--amber)}
+/* footer */
+footer{background:var(--bar);border-top:1px solid var(--hairline);padding:40px 0;color:var(--muted);font-size:.85rem}
+footer .wrap{display:flex;flex-wrap:wrap;gap:18px;justify-content:space-between;align-items:center}
+footer a{color:var(--ink);text-decoration:none}
+footer a:hover{color:var(--accent)}
+/* reveal animation */
+.reveal{opacity:0;transform:translateY(26px);transition:opacity .7s ease,transform .7s ease}
+.reveal.in{opacity:1;transform:none}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.reveal{opacity:1;transform:none}}
+</style>
+</head>
+<body>
+
+<header id="top">
+  <div class="wrap nav">
+    <a class="brand" href="#top">
+      <svg class="logo" viewBox="0 0 100 100" aria-hidden="true"><rect x="14" y="8" width="72" height="84" rx="10" fill="#F6E7A9" stroke="#C13A2B" stroke-width="6"/><rect x="44" y="40" width="34" height="22" rx="6" fill="#C13A2B"/></svg>
+      ButterPDF
+    </a>
+    <nav class="navlinks">
+      <a href="#features">Features</a>
+      <a href="#showcase">Showcase</a>
+      <a href="#arabic">Arabic &amp; RTL</a>
+      <a href="#download">Download</a>
+      <a href="#star">Code signing</a>
+    </nav>
+    <a class="star-btn" href="https://github.com/Disortion/butterpdf" target="_blank" rel="noopener">
+      <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z" /></svg><span class="txt">Star</span><span class="count" id="star-count-nav">–</span>
+    </a>
+  </div>
+</header>
+
+<section class="hero">
+  <div class="wrap hero-grid">
+    <div>
+      <h1>One executable.<br><span class="accent">Every PDF.</span></h1>
+      <p class="tag">Built on MuPDF — fast, lightweight, touch-first.</p>
+      <p class="sub">An Edge-inspired reading UI written in Rust for Windows, Linux and Android. No admin rights, no installer bloat, no runtimes — the engine is compiled straight into the binary. Full Arabic/RTL support, whiteboards for the classroom, and ink that feels like a marker.</p>
+      <div class="cta">
+        <a class="btn primary" href="https://github.com/Disortion/butterpdf/releases/latest" target="_blank" rel="noopener"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3" />
+  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+  <path d="m7 10 5 5 5-5" /></svg> Download</a>
+        <a class="btn ghost" href="https://github.com/Disortion/butterpdf" target="_blank" rel="noopener"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4" />
+  <path d="M9 18c-4.51 2-5-2-7-2" /></svg> Source on GitHub</a>
+      </div>
+      <div class="os-chips">
+        <span class="chip"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2" />
+  <line x1="8" x2="16" y1="21" y2="21" />
+  <line x1="12" x2="12" y1="17" y2="21" /></svg> Windows 10/11</span>
+        <span class="chip"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19h8" />
+  <path d="m4 17 6-6-6-6" /></svg> Linux — X11 &amp; Wayland</span>
+        <span class="chip"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="20" x="5" y="2" rx="2" ry="2" />
+  <path d="M12 18h.01" /></svg> Android (arm64)</span>
+        <span class="chip"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="16" height="20" x="4" y="2" rx="2" ry="2" />
+  <line x1="12" x2="12.01" y1="18" y2="18" /></svg> Interactive whiteboards</span>
+      </div>
+    </div>
+    <div class="mock-wrap">
+      <div class="mock float">
+        <div class="strip">
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg> <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg> <span style="font-size:.75rem">115%</span> <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg> <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6" />
+  <path d="m21 3-7 7" />
+  <path d="m3 21 7-7" />
+  <path d="M9 21H3v-6" /></svg>
+          <span class="title" style="margin-left:auto;font-size:.75rem;color:var(--muted)">physics-12.pdf</span>
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34" />
+  <circle cx="11" cy="11" r="8" /></svg> <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.707 21.293a1 1 0 0 1-1.414 0l-1.586-1.586a1 1 0 0 1 0-1.414l5.586-5.586a1 1 0 0 1 1.414 0l1.586 1.586a1 1 0 0 1 0 1.414z" />
+  <path d="m18 13-1.375-6.874a1 1 0 0 0-.746-.776L3.235 2.028a1 1 0 0 0-1.207 1.207L5.35 15.879a1 1 0 0 0 .776.746L13 18" />
+  <path d="m2.3 2.3 7.286 7.286" />
+  <circle cx="11" cy="11" r="2" /></svg> <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg>
+        </div>
+        <div class="page">
+          <div class="line w90"></div><div class="line w70"></div><div class="line w80"></div>
+          <div class="line w90"></div><div class="line w60"></div>
+          <div class="line w80"></div><div class="line w70"></div>
+          <svg class="ink-anim" viewBox="0 0 320 160" preserveAspectRatio="none"><path d="M30 30 C 80 10, 120 60, 170 40 S 260 90, 290 60 M 40 90 C 100 120, 150 80, 210 110 S 280 130, 290 120"/></svg>
+        </div>
+        <span class="pen-dock"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.707 21.293a1 1 0 0 1-1.414 0l-1.586-1.586a1 1 0 0 1 0-1.414l5.586-5.586a1 1 0 0 1 1.414 0l1.586 1.586a1 1 0 0 1 0 1.414z" />
+  <path d="m18 13-1.375-6.874a1 1 0 0 0-.746-.776L3.235 2.028a1 1 0 0 0-1.207 1.207L5.35 15.879a1 1 0 0 0 .776.746L13 18" />
+  <path d="m2.3 2.3 7.286 7.286" />
+  <circle cx="11" cy="11" r="2" /></svg></span>
+        <span class="dial"><b id="dial-num">1</b> / 24</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="stats">
+  <div class="wrap">
+    <div class="stat"><div class="n" data-count="600" data-suffix="%">0</div><div class="l">max pinch zoom (10%–600%)</div></div>
+    <div class="stat"><div class="n" data-count="8" data-prefix="≤" data-suffix="%">0</div><div class="l">of installed RAM, ever</div></div>
+    <div class="stat"><div class="n" data-count="44" data-prefix="≥" data-suffix="px">0</div><div class="l">touch targets, finger + pen</div></div>
+    <div class="stat"><div class="n" data-count="1">0</div><div class="l">executable — engine included</div></div>
+  </div>
+</div>
+
+<section id="features">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="kicker"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" /></svg> Features</span>
+      <h2>Everything a reader needs. Nothing it doesn't.</h2>
+      <p>Classroom and meeting-room machines are locked down and aging. ButterPDF is built to open instantly there — and to stay out of your way.</p>
+    </div>
+    <div class="grid">
+      <div class="card reveal"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
+  <path d="M14 2v4a2 2 0 0 0 2 2h4" />
+  <path d="M10 9H8" />
+  <path d="M16 13H8" />
+  <path d="M16 17H8" /></svg><h3>Edge-style reader</h3><p>Slim top strip, continuous pages, document tabs, side find panel — familiar to anyone who has used Edge's built-in reader, at a fraction of the memory.</p></div>
+      <div class="card reveal"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h20" />
+  <path d="M21 3v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V3" />
+  <path d="m7 21 5-5 5 5" /></svg><h3>Whiteboards</h3><p>One button flips to an infinite dot-grid writing surface. Boards A, B, C… each keep their own ink and view, and everything saves automatically.</p></div>
+      <div class="card reveal"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.707 21.293a1 1 0 0 1-1.414 0l-1.586-1.586a1 1 0 0 1 0-1.414l5.586-5.586a1 1 0 0 1 1.414 0l1.586 1.586a1 1 0 0 1 0 1.414z" />
+  <path d="m18 13-1.375-6.874a1 1 0 0 0-.746-.776L3.235 2.028a1 1 0 0 0-1.207 1.207L5.35 15.879a1 1 0 0 0 .776.746L13 18" />
+  <path d="m2.3 2.3 7.286 7.286" />
+  <circle cx="11" cy="11" r="2" /></svg><h3>Pen &amp; shapes</h3><p>Pressure-sensitive ink, highlighter, and line/arrow/rect/circle/star/heart/cloud shapes with connect-dots snapping. Undo &amp; redo built in.</p></div>
+      <div class="card reveal"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2" />
+  <path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2" />
+  <path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8" />
+  <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" /></svg><h3>Touch first</h3><p>Pinch-zoom, two-finger pan with one-euro filtering, palm rejection, long-press. Tested on StarBoard interactive whiteboards.</p></div>
+      <div class="card reveal"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z" />
+  <path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12" />
+  <path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17" /></svg><h3>Document tabs</h3><p>Open a second PDF and a tab strip grows under the top bar. Parked tabs sleep with a small cache, so a handful of PDFs still start instantly.</p></div>
+      <div class="card reveal"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34" />
+  <circle cx="11" cy="11" r="8" /></svg><h3>BiDi-aware find</h3><p>Search inside Arabic documents: matches with or without harakat and tatweel, presentation forms, logical and visual order, Arabic-Indic digits either way.</p></div>
+      <div class="card reveal"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z" />
+  <circle cx="13.5" cy="6.5" r=".5" fill="currentColor" />
+  <circle cx="17.5" cy="10.5" r=".5" fill="currentColor" />
+  <circle cx="6.5" cy="12.5" r=".5" fill="currentColor" />
+  <circle cx="8.5" cy="7.5" r=".5" fill="currentColor" /></svg><h3>Four themes</h3><p>Paper, Board, Sepia and Midnight — colour cards on the settings page, applied immediately, persisted in settings.json.</p></div>
+      <div class="card reveal"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
+  <path d="m9 12 2 2 4-4" /></svg><h3>No admin, ever</h3><p>Per-user installers or a portable archive you run from a USB stick. All settings live in your user profile. Zero background services.</p></div>
+      <div class="card reveal"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20v2" />
+  <path d="M12 2v2" />
+  <path d="M17 20v2" />
+  <path d="M17 2v2" />
+  <path d="M2 12h2" />
+  <path d="M2 17h2" />
+  <path d="M2 7h2" />
+  <path d="M20 12h2" />
+  <path d="M20 17h2" />
+  <path d="M20 7h2" />
+  <path d="M7 20v2" />
+  <path d="M7 2v2" />
+  <rect x="4" y="4" width="16" height="16" rx="2" />
+  <rect x="8" y="8" width="8" height="8" rx="1" /></svg><h3>Tiled rendering</h3><p>Pages render as GPU tiles on worker threads with an LRU cache and background prefetch — page turns land on pixels that are already there.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="showcase" class="showcase">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="kicker"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4.1 12 6" />
+  <path d="m5.1 8-2.9-.8" />
+  <path d="m6 12-1.9 2" />
+  <path d="M7.2 2.2 8 5.1" />
+  <path d="M9.037 9.69a.498.498 0 0 1 .653-.653l11 4.5a.5.5 0 0 1-.074.949l-4.349 1.041a1 1 0 0 0-.74.739l-1.04 4.35a.5.5 0 0 1-.95.074z" /></svg> Live showcase</span>
+      <h2>The whole app, in miniature</h2>
+      <p>This is ButterPDF's actual layout — top strip, cream canvas, pen dock bottom-left, page dial bottom-right. Try the themes; the app switches the same way, instantly.</p>
+    </div>
+    <div class="app reveal" id="app">
+      <div class="top">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg> <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg> <span style="font-size:.72rem">100%</span> <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg> <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6" />
+  <path d="m21 3-7 7" />
+  <path d="m3 21 7-7" />
+  <path d="M9 21H3v-6" /></svg> <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+  <path d="M3 3v5h5" /></svg> <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+  <path d="M3 3v5h5" /></svg>
+        <span class="title">كتاب الفيزياء 12 · physics-12.pdf</span>
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34" />
+  <circle cx="11" cy="11" r="8" /></svg> <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h20" />
+  <path d="M21 3v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V3" />
+  <path d="m7 21 5-5 5 5" /></svg> <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg>
+      </div>
+      <div class="body">
+        <div class="find"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2v4a2 2 0 0 0 2 2h4" />
+  <path d="M4.268 21a2 2 0 0 0 1.727 1H18a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v3" />
+  <path d="m9 18-1.5-1.5" />
+  <circle cx="5" cy="14" r="3" /></svg> <span class="ar">بحث</span> → <span class="hl ar">الموجات</span></div>
+        <div class="pg">
+          <div class="line w90"></div><div class="line ar-line" style="width:85%"></div><div class="line ar-line" style="width:70%"></div>
+          <div class="line w80"></div><div class="line ar-line" style="width:78%"></div>
+          <div class="line w60"></div><div class="line w90"></div><div class="line w70"></div>
+          <svg class="ink" viewBox="0 0 340 130" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%"><path d="M250 25 C 300 5, 330 55, 320 95 M 240 60 C 285 95, 320 70, 335 85"/></svg>
+        </div>
+        <div class="bottom-dock"><span class="penb"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.707 21.293a1 1 0 0 1-1.414 0l-1.586-1.586a1 1 0 0 1 0-1.414l5.586-5.586a1 1 0 0 1 1.414 0l1.586 1.586a1 1 0 0 1 0 1.414z" />
+  <path d="m18 13-1.375-6.874a1 1 0 0 0-.746-.776L3.235 2.028a1 1 0 0 0-1.207 1.207L5.35 15.879a1 1 0 0 0 .776.746L13 18" />
+  <path d="m2.3 2.3 7.286 7.286" />
+  <circle cx="11" cy="11" r="2" /></svg></span></div>
+        <span class="pgd"><b id="dial2">7</b> <i>/ 24</i></span>
+      </div>
+    </div>
+    <div class="themes">
+      <button class="tcard active" data-theme="paper"><span class="sw" style="background:#FAF9F7"></span>Paper</button>
+      <button class="tcard" data-theme="board"><span class="sw" style="background:#153B44"></span>Board</button>
+      <button class="tcard" data-theme="sepia"><span class="sw" style="background:#EFE6D3"></span>Sepia</button>
+      <button class="tcard" data-theme="midnight"><span class="sw" style="background:#181F2D"></span>Midnight</button>
+    </div>
+  </div>
+</section>
+
+<section id="arabic" class="arabic">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="kicker"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v16" />
+  <path d="M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2" />
+  <path d="M9 20h6" /></svg> Arabic &amp; RTL</span>
+      <h2>Arabic is a first-class citizen</h2>
+      <p>Noto Sans Arabic is embedded for UI text, search matches harakat-less queries, and results snippets render joined correctly — even in PDFs whose text layer is stored in visual order.</p>
+    </div>
+    <div class="box reveal">
+      <div class="demo-field"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34" />
+  <circle cx="11" cy="11" r="8" /></svg> <span class="ar" id="typed-ar" style="flex:1"></span><span class="ic" style="opacity:.4"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 8h.01" />
+  <path d="M12 12h.01" />
+  <path d="M14 8h.01" />
+  <path d="M16 12h.01" />
+  <path d="M18 8h.01" />
+  <path d="M6 8h.01" />
+  <path d="M7 16h10" />
+  <path d="M8 12h.01" />
+  <rect width="20" height="16" x="2" y="4" rx="2" /></svg></span></div>
+      <p class="sample ar"><span id="ar-demo"></span><br><span class="u">finds كِتابٌ and كتاب and بياتك-order files alike — harakat, tatweel and presentation forms folded on both sides.</span></p>
+    </div>
+  </div>
+</section>
+
+<section id="download">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="kicker"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3" />
+  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+  <path d="m7 10 5 5 5-5" /></svg> Download</span>
+      <h2>Grab it from GitHub Releases</h2>
+      <p>Every build is one self-contained executable with the MuPDF engine compiled in. Pick your platform — the latest release has all of them.</p>
+    </div>
+    <div class="plats">
+      <div class="plat reveal">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2" />
+  <line x1="8" x2="16" y1="21" y2="21" />
+  <line x1="12" x2="12" y1="17" y2="21" /></svg><h3>Windows</h3>
+        <p>Recommended: per-user setup <b>.exe</b> (no admin prompt). Also a silent <b>.msi</b> for IT rollouts and a portable <b>.zip</b> that runs from a USB stick.</p>
+        <a href="https://github.com/Disortion/butterpdf/releases/latest" target="_blank" rel="noopener">Get Windows builds <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14" />
+  <path d="m12 5 7 7-7 7" /></svg></a>
+      </div>
+      <div class="plat reveal">
+        <span class="new">NEW</span><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19h8" />
+  <path d="m4 17 6-6-6-6" /></svg><h3>Linux</h3>
+        <p>Portable <b>tar.gz</b> — extract anywhere and run <code>./butterpdf</code>. Works on X11 and Wayland, engine and fonts inside the binary. Ships a <code>.desktop</code> file for your app menu.</p>
+        <a href="https://github.com/Disortion/butterpdf/releases/latest" target="_blank" rel="noopener">Get the Linux build <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14" />
+  <path d="m12 5 7 7-7 7" /></svg></a>
+      </div>
+      <div class="plat reveal">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="20" x="5" y="2" rx="2" ry="2" />
+  <path d="M12 18h.01" /></svg><h3>Android</h3>
+        <p>One native <b>.apk</b> for arm64 phones, tablets and IWB panels — the same UI as desktop, one thumb away. Registers for “Open with → ButterPDF”.</p>
+        <a href="https://github.com/Disortion/butterpdf/releases/latest" target="_blank" rel="noopener">Get the APK <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14" />
+  <path d="m12 5 7 7-7 7" /></svg></a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="star">
+  <div class="wrap">
+    <div class="codesign reveal">
+      <span class="kicker"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z" /></svg> Star the repo</span>
+      <h2>Help ButterPDF get code-signed</h2>
+      <p>Right now, Windows shows “Unknown publisher” on the installer because the builds are unsigned — and SmartScreen warnings scare schools away from free software. A code-signing certificate for an open-source project (a CA's open-source certificate, or a free signing program like SignPath Foundation) costs money or requires proof that the project has real community traction. <b>GitHub stars are exactly that proof.</b></p>
+      <div class="big">
+        <a class="big-star" href="https://github.com/Disortion/butterpdf" target="_blank" rel="noopener"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z" /></svg> Star on GitHub — <span id="star-count-big">…</span> stars</a>
+        <a class="big-star later" href="https://github.com/Disortion/butterpdf/watchers" target="_blank" rel="noopener">Watch releases</a>
+      </div>
+      <div class="reasons">
+        <div class="reason"><b><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
+  <path d="m9 12 2 2 4-4" /></svg> Fewer scary warnings</b>Signed builds mean browsers and SmartScreen stop calling ButterPDF risky — important for locked-down classroom machines.</div>
+        <div class="reason"><b><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg> Proof for programs</b>Open-source signing programs and cheap OSS certificates want evidence of an active community. Stars are the number they look at.</div>
+        <div class="reason"><b><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5" /></svg> It's free</b>One click, and you're telling the people who review these applications that ButterPDF is worth signing.</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span>ButterPDF · AGPL-3.0 · built on <a href="https://mupdf.com" target="_blank" rel="noopener">MuPDF</a> · UI by <a href="https://github.com/emilk/egui" target="_blank" rel="noopener">egui</a> · fonts: Noto Sans / <a href="https://github.com/notofonts/arabic" target="_blank" rel="noopener">Noto Sans Arabic</a> (OFL) · icons: <a href="https://lucide.dev" target="_blank" rel="noopener">Lucide</a></span>
+    <a href="https://github.com/Disortion/butterpdf" target="_blank" rel="noopener">github.com/Disortion/butterpdf</a>
+  </div>
+</footer>
+
+<script>
+// ---- header shadow ----
+const hdr = document.querySelector('header');
+addEventListener('scroll', () => hdr.classList.toggle('scrolled', scrollY > 8), {passive:true});
+
+// ---- reveal on scroll ----
+const io = new IntersectionObserver(es => es.forEach(e => {
+  if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
+}), {threshold: .15});
+document.querySelectorAll('.reveal').forEach(el => io.observe(el));
+
+// ---- count-up stats ----
+const io2 = new IntersectionObserver(es => es.forEach(e => {
+  if (!e.isIntersecting) return; io2.unobserve(e.target);
+  const el = e.target, target = +el.dataset.count, pre = el.dataset.prefix||'', suf = el.dataset.suffix||'';
+  const t0 = performance.now(), dur = 1200;
+  (function tick(t){ const p = Math.min(1,(t-t0)/dur), v = Math.round(target*(1-Math.pow(1-p,3)));
+    el.textContent = pre+v+suf; if (p<1) requestAnimationFrame(tick); })(t0);
+}), {threshold: .6});
+document.querySelectorAll('[data-count]').forEach(el => io2.observe(el));
+
+// ---- page dial ticker ----
+let d1 = 1, d2 = 7;
+setInterval(() => {
+  d1 = d1 % 24 + 1; d2 = d2 % 24 + 1;
+  const a = document.getElementById('dial-num'), b = document.getElementById('dial2');
+  if (a) a.textContent = d1; if (b) b.textContent = d2;
+}, 2200);
+
+// ---- theme switcher (exact app palettes) ----
+const THEMES = {
+  paper:   {'--m-bar':'#FAF9F7','--m-canvas':'#EBE9E4','--m-paper':'#fff','--m-text':'#21201C','--m-muted':'#8A8378','--m-accent':'#C13A2B','--m-hair':'#E3DFD7','--m-panel':'#F6F4EF','--m-dial':'#F2EFE9','--m-onacc':'#fff'},
+  board:   {'--m-bar':'#153B44','--m-canvas':'#0E2A31','--m-paper':'#FAFAF8','--m-text':'#E8F0EE','--m-muted':'#9DB5B5','--m-accent':'#F5B83D','--m-hair':'#25505A','--m-panel':'#123239','--m-dial':'#1D4C57','--m-onacc':'#162024'},
+  sepia:   {'--m-bar':'#EFE6D3','--m-canvas':'#DCCFB7','--m-paper':'#FAF1DC','--m-text':'#39302D','--m-muted':'#756540','--m-accent':'#8B5E3C','--m-hair':'#CFBEA3','--m-panel':'#F6EEDD','--m-dial':'#FCF6E8','--m-onacc':'#FDF8EC'},
+  midnight:{'--m-bar':'#181F2D','--m-canvas':'#0D131E','--m-paper':'#FAFAFA','--m-text':'#E7EDF7','--m-muted':'#97A7BB','--m-accent':'#818CF8','--m-hair':'#374257','--m-panel':'#1E2738','--m-dial':'#28344C','--m-onacc':'#0D131E'},
+};
+document.querySelectorAll('.tcard').forEach(btn => btn.addEventListener('click', () => {
+  document.querySelectorAll('.tcard').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  const app = document.getElementById('app');
+  Object.entries(THEMES[btn.dataset.theme]).forEach(([k,v]) => app.style.setProperty(k,v));
+}));
+
+// ---- Arabic find demo: typewriter ----
+const WORDS = ['الموجات','كتاب','الفيزياء','بحث سريع','٢٠٢٤'];
+const arEl = document.getElementById('typed-ar'), demoEl = document.getElementById('ar-demo');
+let wi = 0;
+async function typeLoop(){
+  const w = WORDS[wi = (wi+1) % WORDS.length];
+  for (let i = 0; i <= w.length; i++) { arEl.textContent = w.slice(0,i); await new Promise(r=>setTimeout(r,160)); }
+  demoEl.textContent = 'كِتاب الفيزياء — الموجات ٢٠٢٤';
+  await new Promise(r=>setTimeout(r,1800));
+  arEl.textContent = ''; demoEl.textContent = '';
+}
+setInterval(typeLoop, 5200); typeLoop();
+
+// ---- live star count ----
+fetch('https://api.github.com/repos/Disortion/butterpdf')
+  .then(r => r.json())
+  .then(d => { const c = d.stargazers_count ?? 0;
+    document.getElementById('star-count-nav').textContent = c;
+    document.getElementById('star-count-big').textContent = c; })
+  .catch(() => { document.getElementById('star-count-nav').textContent = '0';
+                 document.getElementById('star-count-big').textContent = '0'; });
+</script>
+</body>
+</html>
