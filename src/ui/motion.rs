@@ -52,6 +52,13 @@ pub fn slide_in(ctx: &Context, name: &str, from: f32) -> f32 {
     spring(ctx, Id::unique(("slide-in", name)), from, 1.0, 320.0, 21.0)
 }
 
+/// A bar that comes and goes: springs toward 1 while `shown`, toward 0 while
+/// hidden, with the same lively overshoot as [`slide_in`].
+pub fn present(ctx: &Context, name: &str, shown: bool) -> f32 {
+    let target = if shown { 1.0 } else { 0.0 };
+    spring(ctx, Id::unique(("present", name)), 0.0, target, 320.0, 21.0)
+}
+
 /// A panel opening (`open`) or closing: 0 → 1 without overshoot.
 pub fn reveal(ctx: &Context, name: &str, open: bool) -> f32 {
     let target = if open { 1.0 } else { 0.0 };

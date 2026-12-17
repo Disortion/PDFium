@@ -258,6 +258,8 @@ pub struct App {
     theme: Theme,
     theme_mode: Mode,
     search_open: bool,
+    /// The ink bar stepped aside after a tap on the page with ink off.
+    ink_bar_hidden: bool,
     settings: Settings,
     /// The settings page is over whatever screen is showing.
     settings_open: bool,
@@ -303,6 +305,7 @@ impl App {
             theme: Theme::new(theme_mode),
             theme_mode,
             search_open: settings.sidebar_open,
+            ink_bar_hidden: false,
             settings,
             settings_open: false,
             board,
@@ -976,16 +979,23 @@ impl App {
             let mut empty_action: Option<EmptyAction> = None;
             let mut ledge_actions: Vec<ToolbarAction> = Vec::new();
             let mut ink_action: Option<InkBarAction> = None;
+            let mut canvas_rect = egui::Rect::NOTHING;
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(self.theme.canvas_bg))
                 .show(ui, |ui| {
+                    canvas_rect = ui.max_rect();
                     if self.picker.is_open() {
                         picked = self.picker.ui(ui, &self.theme);
                     } else if self.board_mode {
                         // The whiteboard: an infinite writing surface with
                         // no PDF behind it (its own ledges dock over it).
                         self.board.ui(ui, &self.theme);
-                        floating = self.board.show_ledge(&ctx, ui.max_rect(), &self.theme);
+                        floating = self.board.show_ledge(
+                            &ctx,
+                            ui.max_rect(),
+                            &self.theme,
+                            self.ink_bar_hidden,
+                        );
                     } else if self
                         .tabs
                         .get(self.active)
@@ -1013,6 +1023,7 @@ impl App {
                             ink_on: tab.viewer.style.tool.draws(),
                             palette_open: tab.viewer.style.palette_open(),
                             ink_color: tab.viewer.style.color,
+                            bar_hidden: self.ink_bar_hidden,
                         };
                         // Too narrow for the ledges (find sidebar open on a
                         // phone): leave them out rather than stack them.
@@ -1060,6 +1071,38 @@ impl App {
             }
             if let Some(p) = picked {
                 self.open_path(p);
+            }
+
+            // With ink off, a tap on the page sends the ink bar away and
+            // the next tap brings it back (both animated by the bar).
+            let on_page = self.board_mode
+                || self
+                    .tabs
+                    .get(self.active)
+                    .is_some_and(|t| t.viewer.doc.is_some());
+            let ink_active = if self.board_mode {
+                self.board.style.drawing_enabled()
+            } else {
+                self.tabs
+                    .get(self.active)
+                    .is_some_and(|t| t.viewer.style.tool.draws())
+            };
+            if ink_active {
+                self.ink_bar_hidden = false;
+            } else if on_page
+                && !self.picker.is_open()
+                && !self.settings_open
+                && self.exit_confirmation.is_none()
+            {
+                let tapped = ctx.input(|i| {
+                    i.pointer.button_clicked(egui::PointerButton::Primary)
+                        && i.pointer.interact_pos().is_some_and(|p| {
+                            canvas_rect.contains(p) && !floating.iter().any(|r| r.contains(p))
+                        })
+                });
+                if tapped {
+                    self.ink_bar_hidden = !self.ink_bar_hidden;
+                }
             }
 
             if !self.status_message.is_empty() {

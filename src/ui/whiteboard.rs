@@ -564,7 +564,13 @@ impl Whiteboard {
     /// ink bar closes, the board controls fold down to the pen plus the
     /// compact `‹ 1 / 3 ›` dial. Returns the chrome rects the canvas
     /// must refuse to ink under.
-    pub fn show_ledge(&mut self, ctx: &egui::Context, canvas: Rect, theme: &Theme) -> Vec<Rect> {
+    pub fn show_ledge(
+        &mut self,
+        ctx: &egui::Context,
+        canvas: Rect,
+        theme: &Theme,
+        hidden: bool,
+    ) -> Vec<Rect> {
         let mobile = canvas.width() < 480.0;
         let margin = if mobile { 8.0 } else { 16.0 };
         let btn = if mobile { 44.0 } else { LEDGE_BUTTON };
@@ -574,9 +580,9 @@ impl Whiteboard {
         let anchor_rect: Rect;
 
         if mobile {
-            let t = motion::slide_in(ctx, "board-ledge", 0.0);
+            let t = motion::present(ctx, "board-ledge", !hidden);
             let reveal = motion::reveal(ctx, "board-palette", self.style.palette_open());
-            if reveal < 0.01 {
+            if reveal < 0.01 || hidden {
                 self.color_open = false;
             }
             let anchor = Pos2::new(
@@ -585,11 +591,12 @@ impl Whiteboard {
             );
             // Chip column height: what is left above the pen and Done.
             let room = (canvas.height() - 2.0 * margin - 180.0).max(56.0);
-            let shown = (room * reveal).max(1.0);
+            let shown = room.max(1.0);
             let unit = egui::Area::new(egui::Id::unique("butterpdf-board-ledge"))
                 .order(egui::Order::Foreground)
                 .pivot(egui::Align2::LEFT_BOTTOM)
                 .fixed_pos(anchor)
+                .interactable(t > 0.002)
                 .show(ctx, |ui| {
                     ui.set_opacity(t.clamp(0.0, 1.0));
                     egui::Frame::new()
@@ -620,8 +627,9 @@ impl Whiteboard {
                                 });
                                 if reveal > 0.01 {
                                     ui.vertical_centered(|ui| {
+                                        ui.multiply_opacity(reveal.clamp(0.0, 1.0));
                                         ui.spacing_mut().item_spacing.y = 4.0;
-                                        if reveal >= 0.999 && inkbar::done_button(ui, theme) {
+                                        if reveal > 0.5 && inkbar::done_button(ui, theme) {
                                             self.style.done();
                                         }
                                         if let Some(a) = inkbar::chips_column(
@@ -641,16 +649,21 @@ impl Whiteboard {
                             });
                         });
                 });
-            anchor_rect = unit.response.rect;
+            anchor_rect = if t > 0.002 {
+                unit.response.rect
+            } else {
+                Rect::NOTHING
+            };
             floating.push(anchor_rect);
         } else {
             // -- Left ledge: the pen and its palette --
             let left_anchor = Pos2::new(canvas.left() + margin, canvas.bottom() - margin);
-            let left_t = motion::slide_in(ctx, "board-ledge-ink", 0.0);
+            let left_t = motion::present(ctx, "board-ledge-ink", !hidden);
             let left = egui::Area::new(egui::Id::unique("butterpdf-board-ledge-ink"))
                 .order(egui::Order::Foreground)
                 .pivot(egui::Align2::LEFT_BOTTOM)
                 .fixed_pos(left_anchor + egui::vec2(0.0, (1.0 - left_t) * 70.0))
+                .interactable(left_t > 0.002)
                 .show(ctx, |ui| {
                     ui.set_opacity(left_t.clamp(0.0, 1.0));
                     egui::Frame::new()
@@ -719,7 +732,11 @@ impl Whiteboard {
                             });
                         });
                 });
-            floating.push(left.response.rect);
+            floating.push(if left_t > 0.002 {
+                left.response.rect
+            } else {
+                Rect::NOTHING
+            });
             floating.push(nav.response.rect);
             anchor_rect = nav.response.rect;
         }
