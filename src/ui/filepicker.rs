@@ -14,6 +14,7 @@ use egui::{vec2, FontId, RichText, Sense, Stroke, Ui};
 
 use crate::storage;
 use crate::ui::icons::{self, Icon};
+use crate::ui::osk::{self, OskState};
 use crate::ui::theme::{Theme, TOUCH_TARGET};
 
 /// One visible row: a sub-folder or a `.pdf` file.
@@ -25,20 +26,59 @@ pub struct Entry {
     /// File size in bytes (0 for folders).
     pub size: u64,
     pub modified: Option<SystemTime>,
+    /// Lower-cased, diacritic-free name, so the search box matches Arabic
+    /// and Latin names however they were typed.
+    pub key: String,
 }
 
-/// How the list is ordered.
+fn match_key(name: &str) -> String {
+    crate::text::normalize_for_match(name).to_lowercase()
+}
+
+/// What the list is ordered by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SortKey {
-    /// A to Z.
     #[default]
-    NameAsc,
-    /// Z to A.
-    NameDesc,
-    /// Newest first.
+    Name,
     Date,
-    /// Largest first.
     Size,
+}
+
+/// Which way: ascending (A to Z, oldest, smallest) or descending.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SortDir {
+    #[default]
+    Asc,
+    Desc,
+}
+
+impl SortDir {
+    fn flipped(self) -> Self {
+        match self {
+            SortDir::Asc => SortDir::Desc,
+            SortDir::Desc => SortDir::Asc,
+        }
+    }
+}
+
+/// The direction people expect first for each key: A to Z, newest, largest.
+fn default_dir(key: SortKey) -> SortDir {
+    match key {
+        SortKey::Name => SortDir::Asc,
+        SortKey::Date | SortKey::Size => SortDir::Desc,
+    }
+}
+
+/// The words on the direction button.
+fn dir_label(key: SortKey, dir: SortDir) -> &'static str {
+    match (key, dir) {
+        (SortKey::Name, SortDir::Asc) => "\u{2191} A\u{2013}Z",
+        (SortKey::Name, SortDir::Desc) => "\u{2193} Z\u{2013}A",
+        (SortKey::Date, SortDir::Asc) => "\u{2191} Oldest",
+        (SortKey::Date, SortDir::Desc) => "\u{2193} Newest",
+        (SortKey::Size, SortDir::Asc) => "\u{2191} Smallest",
+        (SortKey::Size, SortDir::Desc) => "\u{2193} Largest",
+    }
 }
 
 /// What the picker shows.
@@ -57,15 +97,20 @@ fn is_pdf(path: &Path) -> bool {
         .is_some_and(|x| x.eq_ignore_ascii_case("pdf"))
 }
 
-/// Order `v` by `key`. With `dirs_first`, folders stay above files.
-pub fn sort_entries(v: &mut [Entry], key: SortKey, dirs_first: bool) {
+/// Order `v` by `key` in direction `dir`. With `dirs_first`, folders stay
+/// above files.
+pub fn sort_entries(v: &mut [Entry], key: SortKey, dir: SortDir, dirs_first: bool) {
     v.sort_by(|a, b| {
         let by_name = a.name.to_lowercase().cmp(&b.name.to_lowercase());
         let ord = match key {
-            SortKey::NameAsc => by_name,
-            SortKey::NameDesc => by_name.reverse(),
-            SortKey::Date => b.modified.cmp(&a.modified).then(by_name),
-            SortKey::Size => b.size.cmp(&a.size).then(by_name),
+            SortKey::Name => by_name,
+            SortKey::Date => a.modified.cmp(&b.modified).then(by_name),
+            SortKey::Size => a.size.cmp(&b.size).then(by_name),
+        };
+        let ord = if dir == SortDir::Desc {
+            ord.reverse()
+        } else {
+            ord
         };
         if dirs_first {
             b.is_dir.cmp(&a.is_dir).then(ord)
@@ -102,6 +147,7 @@ pub fn scan_pdfs(root: &Path, skip: &[PathBuf]) -> Vec<Entry> {
             } else if ft.is_file() && is_pdf(&path) {
                 let meta = e.metadata().ok();
                 out.push(Entry {
+                    key: match_key(&name),
                     name,
                     path,
                     is_dir: false,
@@ -169,6 +215,7 @@ pub fn list_dir(dir: &Path) -> std::io::Result<Vec<Entry>> {
         if is_dir || is_pdf(&path) {
             let meta = e.metadata().ok();
             out.push(Entry {
+                key: match_key(&name),
                 name,
                 path,
                 is_dir,
@@ -200,6 +247,11 @@ pub struct FilePicker {
     shortcuts: Vec<(String, PathBuf)>,
     mode: Mode,
     sort: SortKey,
+    dir: SortDir,
+    /// The search box: filters by name, Arabic or Latin.
+    query: String,
+    /// The on-screen keyboard (Arabic never arrives from the phone keyboard).
+    osk: OskState,
     /// Every PDF found by the device-wide scan.
     all: Vec<Entry>,
     scan_rx: Option<Receiver<Vec<Entry>>>,
@@ -224,6 +276,8 @@ impl FilePicker {
         };
         self.go(dir);
         self.mode = Mode::AllPdfs;
+        self.query.clear();
+        self.osk.open = false;
         self.start_scan();
     }
 
@@ -248,16 +302,16 @@ impl FilePicker {
     }
 
     fn resort(&mut self) {
-        let key = self.sort;
-        sort_entries(&mut self.all, key, false);
-        sort_entries(&mut self.entries, key, true);
+        let (key, dir) = (self.sort, self.dir);
+        sort_entries(&mut self.all, key, dir, false);
+        sort_entries(&mut self.entries, key, dir, true);
     }
 
     fn go(&mut self, dir: PathBuf) {
         match list_dir(&dir) {
             Ok(entries) => {
                 self.entries = entries;
-                sort_entries(&mut self.entries, self.sort, true);
+                sort_entries(&mut self.entries, self.sort, self.dir, true);
                 self.error = None;
             }
             Err(e) => {
@@ -273,8 +327,6 @@ impl FilePicker {
         let mut picked: Option<PathBuf> = None;
         let mut nav: Option<PathBuf> = None;
         let mut close = false;
-        let mut new_mode: Option<Mode> = None;
-        let mut new_sort: Option<SortKey> = None;
 
         // Collect the background scan when it lands.
         if let Some(rx) = &self.scan_rx {
@@ -370,7 +422,62 @@ impl FilePicker {
 
         ui.add_space(6.0);
 
-        // View: every PDF, or browse folders.
+        // The search box: name filter, with a clear button and the keyboard.
+        let hint = if self.query.is_empty() {
+            if self.osk.open && self.osk.arabic {
+                "ابحث…"
+            } else {
+                "Search PDFs…"
+            }
+        } else {
+            ""
+        };
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let clear = !self.query.is_empty();
+            let reserve = if clear { 130.0 } else { 80.0 };
+            let field_w = (ui.available_width() - reserve).max(80.0);
+            ui.add_sized(
+                [field_w, 44.0],
+                egui::TextEdit::singleline(&mut self.query)
+                    .hint_text(hint)
+                    .font(FontId::proportional(15.0)),
+            );
+            if clear
+                && icons::button(
+                    ui,
+                    Icon::Close,
+                    theme.bar_text_muted,
+                    egui::Color32::TRANSPARENT,
+                    44.0,
+                    true,
+                )
+                .on_hover_text("Clear")
+                .clicked()
+            {
+                self.query.clear();
+            }
+            // Arabic from the phone keyboard never reaches this app, so the
+            // box carries its own keys: Arabic, Latin and digits.
+            let (kb_color, kb_fill) = if self.osk.open {
+                (theme.on_accent, theme.accent)
+            } else {
+                (theme.bar_text_muted, egui::Color32::TRANSPARENT)
+            };
+            if icons::button(ui, Icon::Keyboard, kb_color, kb_fill, 44.0, true)
+                .on_hover_text("Keyboard: Arabic / Latin / digits")
+                .clicked()
+            {
+                self.osk.open = !self.osk.open;
+            }
+        });
+
+        // View and order: all PDFs or folders, then name / date / size and
+        // the direction.
+        let mut new_mode: Option<Mode> = None;
+        let mut new_sort: Option<SortKey> = None;
+        let mut flip_dir = false;
         ui.horizontal_wrapped(|ui| {
             ui.add_space(8.0);
             for (m, label) in [(Mode::AllPdfs, "All PDFs"), (Mode::Folders, "Folders")] {
@@ -381,13 +488,9 @@ impl FilePicker {
                     new_mode = Some(m);
                 }
             }
-        });
-        // Sort: A–Z, Z–A, date, size.
-        ui.horizontal_wrapped(|ui| {
             ui.add_space(8.0);
             for (k, label) in [
-                (SortKey::NameAsc, "A\u{2013}Z"),
-                (SortKey::NameDesc, "Z\u{2013}A"),
+                (SortKey::Name, "Name"),
                 (SortKey::Date, "Date"),
                 (SortKey::Size, "Size"),
             ] {
@@ -397,6 +500,11 @@ impl FilePicker {
                 if ui.add(b).clicked() {
                     new_sort = Some(k);
                 }
+            }
+            let b = egui::Button::new(RichText::new(dir_label(self.sort, self.dir)).size(14.0))
+                .min_size(vec2(0.0, TOUCH_TARGET * 0.8));
+            if ui.add(b).on_hover_text("Reverse the order").clicked() {
+                flip_dir = true;
             }
         });
 
@@ -442,6 +550,14 @@ impl FilePicker {
                 });
         }
 
+        // What the search box lets through.
+        let q = crate::text::normalize_for_match(&self.query).to_lowercase();
+        let source = if all_mode { &self.all } else { &self.entries };
+        let list: Vec<&Entry> = source
+            .iter()
+            .filter(|e| q.is_empty() || e.key.contains(&q))
+            .collect();
+
         if all_mode {
             if !self.scan_done {
                 ui.label(RichText::new("Looking for PDFs\u{2026}").color(theme.bar_text_muted));
@@ -449,9 +565,11 @@ impl FilePicker {
                 ui.label(
                     RichText::new("No PDFs found on this device.").color(theme.bar_text_muted),
                 );
+            } else if list.is_empty() {
+                ui.label(RichText::new("No PDFs match.").color(theme.bar_text_muted));
             } else {
                 ui.label(
-                    RichText::new(format!("{} PDFs", self.all.len()))
+                    RichText::new(format!("{} PDFs", list.len()))
                         .color(theme.bar_text_muted)
                         .size(12.0),
                 );
@@ -460,45 +578,76 @@ impl FilePicker {
             ui.colored_label(egui::Color32::RED, err);
         } else if self.entries.is_empty() {
             ui.label(RichText::new("No folders or PDFs here.").color(theme.bar_text_muted));
+        } else if list.is_empty() {
+            ui.label(RichText::new("Nothing matches.").color(theme.bar_text_muted));
         }
 
-        let list = if all_mode { &self.all } else { &self.entries };
+        // The list fills the whole width: one column on a phone, a grid of
+        // cards as the screen gets wider.
+        let osk_open = self.osk.open;
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                for e in list {
-                    let icon = if e.is_dir { Icon::Folder } else { Icon::File };
-                    let detail = if e.is_dir {
-                        String::new()
-                    } else {
-                        let mut parts = Vec::new();
-                        if all_mode {
-                            if let Some(dir) = e.path.parent().and_then(|p| p.file_name()) {
-                                parts.push(dir.to_string_lossy().into_owned());
+                let avail = ui.available_width();
+                let cols = ((avail / 360.0).floor() as usize).clamp(1, 5);
+                let cell_w = avail / cols as f32;
+                for chunk in list.chunks(cols) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        for e in chunk {
+                            let icon = if e.is_dir { Icon::Folder } else { Icon::File };
+                            let detail = if e.is_dir {
+                                String::new()
+                            } else {
+                                let mut parts = Vec::new();
+                                if all_mode {
+                                    if let Some(dir) = e.path.parent().and_then(|p| p.file_name())
+                                    {
+                                        parts.push(dir.to_string_lossy().into_owned());
+                                    }
+                                }
+                                parts.push(fmt_size(e.size));
+                                let d = fmt_date(e.modified);
+                                if !d.is_empty() {
+                                    parts.push(d);
+                                }
+                                parts.join(" \u{b7} ")
+                            };
+                            if row(ui, theme, text_col, icon, &e.name, &detail, cell_w) {
+                                if e.is_dir {
+                                    nav = Some(e.path.clone());
+                                } else {
+                                    picked = Some(e.path.clone());
+                                }
                             }
                         }
-                        parts.push(fmt_size(e.size));
-                        let d = fmt_date(e.modified);
-                        if !d.is_empty() {
-                            parts.push(d);
-                        }
-                        parts.join(" \u{b7} ")
-                    };
-                    if row(ui, theme, text_col, icon, &e.name, &detail) {
-                        if e.is_dir {
-                            nav = Some(e.path.clone());
-                        } else {
-                            picked = Some(e.path.clone());
-                        }
-                    }
+                    });
+                }
+                // Keep the last rows clear of the keyboard while it is up.
+                if osk_open {
+                    ui.add_space(280.0);
                 }
             });
+
+        // The keyboard floats over the bottom of the screen.
+        if self.osk.open {
+            let half = ui.ctx().input(|i| i.content_rect().width()) * 0.5 + 1.0;
+            let (ev, _) = osk::show(ui.ctx(), theme, &mut self.osk, &mut self.query, half);
+            if let Some(osk::OskEvent::Close) = ev {
+                self.osk.open = false;
+            }
+        }
 
         if let Some(m) = new_mode {
             self.mode = m;
         }
         if let Some(k) = new_sort {
             self.sort = k;
+            self.dir = default_dir(k);
+            self.resort();
+        }
+        if flip_dir {
+            self.dir = self.dir.flipped();
             self.resort();
         }
         if let Some(dir) = nav {
@@ -510,6 +659,7 @@ impl FilePicker {
         }
         if close || picked.is_some() {
             self.open = false;
+            self.osk.open = false;
         }
         picked
     }
@@ -524,13 +674,14 @@ fn row(
     icon: Icon,
     label: &str,
     detail: &str,
+    width: f32,
 ) -> bool {
     let h = if detail.is_empty() {
         TOUCH_TARGET * 1.1
     } else {
         TOUCH_TARGET * 1.35
     };
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, h), Sense::click());
     if ui.is_rect_visible(rect) {
         let p = ui.painter_at(rect);
         if resp.is_pointer_button_down_on() || resp.hovered() {
@@ -609,6 +760,7 @@ mod tests {
 
     fn entry(name: &str, size: u64, secs: u64) -> Entry {
         Entry {
+            key: match_key(name),
             name: name.to_owned(),
             path: PathBuf::from(name),
             is_dir: false,
@@ -624,17 +776,30 @@ mod tests {
             entry("A.pdf", 50, 10),
             entry("c.pdf", 1, 20),
         ];
-        sort_entries(&mut v, SortKey::NameAsc, false);
+        sort_entries(&mut v, SortKey::Name, SortDir::Asc, false);
         assert_eq!(
             v.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
             ["A.pdf", "b.pdf", "c.pdf"]
         );
-        sort_entries(&mut v, SortKey::NameDesc, false);
+        sort_entries(&mut v, SortKey::Name, SortDir::Desc, false);
         assert_eq!(v[0].name, "c.pdf");
-        sort_entries(&mut v, SortKey::Date, false);
+        sort_entries(&mut v, SortKey::Date, SortDir::Desc, false);
         assert_eq!(v[0].name, "b.pdf");
-        sort_entries(&mut v, SortKey::Size, false);
+        sort_entries(&mut v, SortKey::Date, SortDir::Asc, false);
         assert_eq!(v[0].name, "A.pdf");
+        sort_entries(&mut v, SortKey::Size, SortDir::Desc, false);
+        assert_eq!(v[0].name, "A.pdf");
+        sort_entries(&mut v, SortKey::Size, SortDir::Asc, false);
+        assert_eq!(v[0].name, "c.pdf");
+    }
+
+    #[test]
+    fn search_key_matches_arabic_and_latin() {
+        let name = match_key("كتاب الفيزياء Physics 12.pdf");
+        for q in ["الفيزياء", "physics", "كتاب"] {
+            let q = crate::text::normalize_for_match(q).to_lowercase();
+            assert!(name.contains(&q), "{q}");
+        }
     }
 
     #[test]

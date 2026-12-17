@@ -580,25 +580,22 @@ impl Whiteboard {
         let anchor_rect: Rect;
 
         if mobile {
-            let t = motion::present(ctx, "board-ledge", !hidden);
+            let nav_t = motion::slide_in(ctx, "board-ledge", 0.0);
+            let ink_t = motion::present(ctx, "board-ink", !hidden);
             let reveal = motion::reveal(ctx, "board-palette", self.style.palette_open());
             if reveal < 0.01 || hidden {
                 self.color_open = false;
             }
-            let anchor = Pos2::new(
-                canvas.left() + margin,
-                canvas.bottom() - margin + (1.0 - t) * 70.0,
-            );
-            // Chip column height: what is left above the pen and Done.
-            let room = (canvas.height() - 2.0 * margin - 180.0).max(56.0);
-            let shown = room.max(1.0);
-            let unit = egui::Area::new(egui::Id::unique("butterpdf-board-ledge"))
+            let bottom = canvas.bottom() - margin;
+            // Board travel: on the left and always there — only the ink
+            // steps aside on a tap.
+            let nav_anchor = Pos2::new(canvas.left() + margin, bottom + (1.0 - nav_t) * 70.0);
+            let nav = egui::Area::new(egui::Id::unique("butterpdf-board-ledge-nav"))
                 .order(egui::Order::Foreground)
                 .pivot(egui::Align2::LEFT_BOTTOM)
-                .fixed_pos(anchor)
-                .interactable(t > 0.002)
+                .fixed_pos(nav_anchor)
                 .show(ctx, |ui| {
-                    ui.set_opacity(t.clamp(0.0, 1.0));
+                    ui.set_opacity(nav_t.clamp(0.0, 1.0));
                     egui::Frame::new()
                         .fill(theme.bar_bg)
                         .stroke(egui::Stroke::new(1.0, theme.hairline))
@@ -606,29 +603,39 @@ impl Whiteboard {
                         .inner_margin(egui::Margin::symmetric(8, 10))
                         .shadow(Theme::panel_shadow())
                         .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 8.0;
-                                // Left column: boards on top, the pen under
-                                // the thumb. The ink palette stands up beside
-                                // it, and closing the ink bar folds the
-                                // board controls down with it.
-                                ui.vertical(|ui| {
-                                    ui.spacing_mut().item_spacing.y = 4.0;
-                                    self.nav_row(ui, theme, btn, 76.0, reveal >= 0.5, true);
-                                    if inkbar::pen_button(
-                                        ui,
-                                        theme,
-                                        self.style.drawing_enabled(),
-                                        self.style.palette_open(),
-                                        self.style.color,
-                                    ) {
-                                        self.style.pen_button();
-                                    }
-                                });
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 4.0;
+                                let full = reveal >= 0.5 && !hidden;
+                                self.nav_row(ui, theme, btn, 76.0, full, true);
+                            });
+                        });
+                });
+            anchor_rect = nav.response.rect;
+            floating.push(anchor_rect);
+
+            // Ink: the pen with its palette standing up beside the boards.
+            let room = (canvas.height() - 2.0 * margin - 180.0).max(56.0);
+            let shown = room.max(1.0);
+            let ink_anchor = Pos2::new(anchor_rect.right() + 6.0, bottom + (1.0 - ink_t) * 70.0);
+            let ink = egui::Area::new(egui::Id::unique("butterpdf-board-ledge-ink-column"))
+                .order(egui::Order::Foreground)
+                .pivot(egui::Align2::LEFT_BOTTOM)
+                .fixed_pos(ink_anchor)
+                .interactable(ink_t > 0.002)
+                .show(ctx, |ui| {
+                    ui.set_opacity(ink_t.clamp(0.0, 1.0));
+                    egui::Frame::new()
+                        .fill(theme.bar_bg)
+                        .stroke(egui::Stroke::new(1.0, theme.hairline))
+                        .corner_radius(22)
+                        .inner_margin(egui::Margin::symmetric(8, 10))
+                        .shadow(Theme::panel_shadow())
+                        .show(ui, |ui| {
+                            ui.vertical_centered(|ui| {
+                                ui.spacing_mut().item_spacing.y = 4.0;
                                 if reveal > 0.01 {
-                                    ui.vertical_centered(|ui| {
+                                    ui.scope(|ui| {
                                         ui.multiply_opacity(reveal.clamp(0.0, 1.0));
-                                        ui.spacing_mut().item_spacing.y = 4.0;
                                         if reveal > 0.5 && inkbar::done_button(ui, theme) {
                                             self.style.done();
                                         }
@@ -644,17 +651,26 @@ impl Whiteboard {
                                                 self.clear_ink();
                                             }
                                         }
+                                        ui.separator();
                                     });
+                                }
+                                if inkbar::pen_button(
+                                    ui,
+                                    theme,
+                                    self.style.drawing_enabled(),
+                                    self.style.palette_open(),
+                                    self.style.color,
+                                ) {
+                                    self.style.pen_button();
                                 }
                             });
                         });
                 });
-            anchor_rect = if t > 0.002 {
-                unit.response.rect
+            floating.push(if ink_t > 0.002 {
+                ink.response.rect
             } else {
                 Rect::NOTHING
-            };
-            floating.push(anchor_rect);
+            });
         } else {
             // -- Left ledge: the pen and its palette --
             let left_anchor = Pos2::new(canvas.left() + margin, canvas.bottom() - margin);

@@ -925,17 +925,7 @@ impl App {
                             return;
                         };
                         tab.sidebar.searching = tab.find_rx.is_some();
-                        let page = tab.viewer.current_page(600.0);
-                        let pages = tab.viewer.page_count();
-                        let meta = tab.viewer.doc.as_ref().map(|d| d.meta.clone());
-                        sidebar_event = crate::ui::sidebar::show(
-                            ui,
-                            &self.theme,
-                            &mut tab.sidebar,
-                            page,
-                            pages,
-                            meta.as_ref(),
-                        );
+                        sidebar_event = crate::ui::sidebar::show(ui, &self.theme, &mut tab.sidebar);
                     });
                 if let Some(ev) = sidebar_event {
                     match ev {
@@ -960,16 +950,13 @@ impl App {
                                 self.apply_action(ToolbarAction::SearchToggle(false));
                             }
                         }
-                        SidebarEvent::PageSelected(p) => {
-                            if let Some(t) = self.tabs.get_mut(self.active) {
-                                t.viewer.scroll_to_page(p, 600.0);
-                            }
-                            if screen_w < 600.0 {
-                                self.apply_action(ToolbarAction::SearchToggle(false));
-                            }
-                        }
                         SidebarEvent::Close => {
                             self.apply_action(ToolbarAction::SearchToggle(false));
+                        }
+                        SidebarEvent::OskToggle => {
+                            if let Some(t) = self.tabs.get_mut(self.active) {
+                                t.sidebar.osk.open = !t.sidebar.osk.open;
+                            }
                         }
                     }
                 }
@@ -1071,6 +1058,43 @@ impl App {
             }
             if let Some(p) = picked {
                 self.open_path(p);
+            }
+
+            // On-screen keyboard for the find field (boards and tablets
+            // have no keyboard egui could summon). Floats above the ledges.
+            let mut osk_event = None;
+            if self.search_open
+                && !self.board_mode
+                && self
+                    .tabs
+                    .get(self.active)
+                    .is_some_and(|t| t.sidebar.osk.open)
+            {
+                if let Some(tab) = self.tabs.get_mut(self.active) {
+                    let (ev, osk_rect) = crate::ui::osk::show(
+                        &ctx,
+                        &self.theme,
+                        &mut tab.sidebar.osk,
+                        &mut tab.sidebar.query,
+                        sidebar_w, // keep clear of the open find sidebar
+                    );
+                    floating.push(osk_rect);
+                    osk_event = ev;
+                }
+            }
+            match osk_event {
+                Some(crate::ui::osk::OskEvent::Changed) => {
+                    if let Some(t) = self.tabs.get_mut(self.active) {
+                        t.find_debounce = 0.25;
+                    }
+                }
+                Some(crate::ui::osk::OskEvent::Search) => self.run_search(self.active),
+                Some(crate::ui::osk::OskEvent::Close) => {
+                    if let Some(t) = self.tabs.get_mut(self.active) {
+                        t.sidebar.osk.open = false;
+                    }
+                }
+                None => {}
             }
 
             // With ink off, a tap on the page sends the ink bar away and
@@ -1386,11 +1410,22 @@ impl App {
             }
         }
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            // Esc peels one layer at a time: settings first, then find.
+            // Esc peels one layer at a time: settings first, then the
+            // keyboard, then find.
             if self.settings_open {
                 self.settings_open = false;
-            } else if self.search_open {
-                self.search_open = false;
+            } else {
+                let osk_open = self
+                    .tabs
+                    .get(self.active)
+                    .is_some_and(|t| t.sidebar.osk.open);
+                if osk_open {
+                    if let Some(t) = self.tabs.get_mut(self.active) {
+                        t.sidebar.osk.open = false;
+                    }
+                } else if self.search_open {
+                    self.search_open = false;
+                }
             }
         }
         if ctx.input(|i| i.key_pressed(egui::Key::PageUp)) {
@@ -1480,6 +1515,12 @@ impl App {
             ToolbarAction::Print => print_current(self),
             ToolbarAction::SearchToggle(v) => {
                 self.search_open = v;
+                if !v {
+                    // No find field on screen, no keyboard for it either.
+                    if let Some(tab) = self.tabs.get_mut(self.active) {
+                        tab.sidebar.osk.open = false;
+                    }
+                }
                 self.settings.sidebar_open = v;
                 self.settings.save();
             }
