@@ -178,6 +178,7 @@ impl FontCell {
                     );
                     outline.draw(draw_settings, &mut pen).ok()?;
                 }
+            }
 
             Some(())
         })?;
@@ -811,6 +812,7 @@ pub(crate) struct ShapedCluster<'a> {
 
     /// See [`ShapedGlyph::is_cjk`].
     pub is_cjk: bool,
+}
 
 /// Rasterize glyphs on the calling thread.
 ///

@@ -122,7 +122,7 @@ pub(crate) fn layout(fonts: &mut FontsImpl, pixels_per_point: f32, job: Arc<Layo
     {
         let mut shape_buffer = fonts.take_shape_buffer();
         for section_index in 0..job.sections.len() {
-            shape_buffer = layout_section(
+            layout_section(
                 fonts,
                 &mut shape_buffer,
                 pixels_per_point,
@@ -678,7 +678,7 @@ fn layout_section(
     section_index: u32,
     bidi_levels: Option<&[u8]>,
     out_paragraphs: &mut Vec<Paragraph>,
-) -> harfrust::UnicodeBuffer {
+) {
     let section = &job.sections[section_index as usize];
     let LayoutSection {
         leading_space,
@@ -768,7 +768,7 @@ fn layout_section(
                 flags |= harfrust::BufferFlags::END_OF_TEXT;
             }
 
-            let glyph_buffer = shape_text(
+            shape_text(
                 font_face,
                 run_text,
                 run.bidi_level % 2 == 1,
