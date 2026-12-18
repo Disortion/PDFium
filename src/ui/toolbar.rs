@@ -892,6 +892,22 @@ fn icon_button(
     }
 }
 
+/// The PDF / Whiteboard switch: the sliding pill, sized to the strip's
+/// buttons. Returns `true` when the user tapped the surface that is not
+/// showing.
+fn surface_switch(ui: &mut egui::Ui, theme: &Theme, board_on: bool, btn: f32) -> bool {
+    let width = if btn < 40.0 { 190.0 } else { 230.0 };
+    segmented(
+        ui,
+        theme,
+        "surface-switch",
+        &["PDF", "Whiteboard"],
+        usize::from(board_on),
+        egui::vec2(width, btn),
+    )
+    .is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -938,20 +954,4 @@ mod tests {
         st.push_digit('-', 50);
         assert!(st.keypad_value.is_empty());
     }
-}
-
-/// The PDF / Whiteboard switch: the sliding pill, sized to the strip's
-/// buttons. Returns `true` when the user tapped the surface that is not
-/// showing.
-fn surface_switch(ui: &mut egui::Ui, theme: &Theme, board_on: bool, btn: f32) -> bool {
-    let width = if btn < 40.0 { 190.0 } else { 230.0 };
-    segmented(
-        ui,
-        theme,
-        "surface-switch",
-        &["PDF", "Whiteboard"],
-        usize::from(board_on),
-        egui::vec2(width, btn),
-    )
-    .is_some()
 }
