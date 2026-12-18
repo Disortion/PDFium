@@ -816,51 +816,6 @@ impl App {
                     None => "ButterPDF".to_owned(),
                 }
             };
-            {
-                let mut on_action = |a: ToolbarAction| pending.push(a);
-                egui::Panel::top("toolbar-panel").show(ui, |ui| {
-                    egui::Frame::new()
-                        .fill(self.theme.bar_bg)
-                        .stroke(egui::Stroke::new(1.0, self.theme.hairline))
-                        .show(ui, |ui| {
-                            crate::ui::toolbar::show_top(
-                                ui,
-                                &self.theme,
-                                &title,
-                                crate::ui::toolbar::TopState {
-                                    search_open: self.search_open,
-                                    board_on: self.board_mode,
-                                    // Undo/redo act on whichever ink is on
-                                    // screen — the board's or the document's.
-                                    can_undo: if self.board_mode {
-                                        self.board.can_undo()
-                                    } else {
-                                        self.viewer().is_some_and(|v| v.can_undo())
-                                    },
-                                    can_redo: if self.board_mode {
-                                        self.board.can_redo()
-                                    } else {
-                                        self.viewer().is_some_and(|v| v.can_redo())
-                                    },
-                                    // The zoom cluster drives the board while
-                                    // it is on screen.
-                                    can_zoom: self.board_mode
-                                        || self.viewer().is_some_and(|v| v.doc.is_some()),
-                                },
-                                if self.board_mode {
-                                    self.board.zoom()
-                                } else {
-                                    self.viewer().map(|v| v.zoom).unwrap_or(1.0)
-                                },
-                                self.viewer().is_some_and(|v| v.doc.is_some()) && !self.board_mode,
-                                ToolbarCtx {
-                                    on_action: &mut on_action,
-                                },
-                            );
-                        });
-                });
-            }
-
             // Document tabs: the strip appears with the second open PDF.
             if self.tabs.len() > 1 {
                 let infos: Vec<crate::ui::tabs::TabInfo> = self
@@ -1069,6 +1024,50 @@ impl App {
                     .get(self.active)
                     .is_some_and(|t| t.viewer.style.tool.draws())
             };
+            // The tool pill: open, undo, redo, zoom, find and a menu. It
+            // hangs over the page while the chrome is showing and goes away
+            // with a tap on the page; with no page open it always shows.
+            {
+                let chrome_hidden = self.ink_bar_hidden && on_page && !ink_active;
+                let mut on_action = |a: ToolbarAction| pending.push(a);
+                let rects = crate::ui::toolpill::show(
+                    &ctx,
+                    &self.theme,
+                    !chrome_hidden,
+                    crate::ui::toolpill::PillView {
+                        title: &title,
+                        st: crate::ui::toolbar::TopState {
+                            search_open: self.search_open,
+                            board_on: self.board_mode,
+                            // Undo/redo act on whichever ink is on screen,
+                            // the board's or the document's.
+                            can_undo: if self.board_mode {
+                                self.board.can_undo()
+                            } else {
+                                self.viewer().is_some_and(|v| v.can_undo())
+                            },
+                            can_redo: if self.board_mode {
+                                self.board.can_redo()
+                            } else {
+                                self.viewer().is_some_and(|v| v.can_redo())
+                            },
+                            // The zoom controls drive the board while it is
+                            // on screen.
+                            can_zoom: self.board_mode
+                                || self.viewer().is_some_and(|v| v.doc.is_some()),
+                        },
+                        zoom: if self.board_mode {
+                            self.board.zoom()
+                        } else {
+                            self.viewer().map(|v| v.zoom).unwrap_or(1.0)
+                        },
+                        has_doc: self.viewer().is_some_and(|v| v.doc.is_some()) && !self.board_mode,
+                    },
+                    &mut on_action,
+                );
+                floating.extend(rects);
+            }
+
             if ink_active {
                 self.ink_bar_hidden = false;
             } else if on_page

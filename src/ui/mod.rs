@@ -10,6 +10,8 @@
 //!   testing shared by every ink surface.
 //! * [`shapes`] — outlines for the line, arrow, circle, cloud and other
 //!   shape tools.
+//! * [`toolpill`] — the floating tool pill that replaced the top bar: shown
+//!   when the page is tapped, with zoom and ⋯ cards under it.
 //! * [`segmented`] — the sliding pill switch shared by the file picker, the
 //!   PDF / Whiteboard switch and the tabs.
 //! * [`osk`] — the on-screen Arabic / Latin keyboard: the phone keyboard
@@ -47,6 +49,7 @@ pub mod splash;
 pub mod tabs;
 pub mod theme;
 pub mod toolbar;
+pub mod toolpill;
 pub mod viewer;
 pub mod whiteboard;
 
