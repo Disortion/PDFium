@@ -257,11 +257,7 @@ mod tests {
         ctx.begin_pass(egui::RawInput::default());
         let painter =
             egui::Painter::new(ctx.clone(), egui::LayerId::background(), Rect::EVERYTHING);
-        let font = if is_active {
-            egui::FontId::new(13.5, uifont::semibold())
-        } else {
-            egui::FontId::proportional(13.5)
-        };
+        let font = egui::FontId::proportional(13.5);
         let short = "Physics 12";
         assert_eq!(
             ellipsize(&painter, short, &font, 500.0),
