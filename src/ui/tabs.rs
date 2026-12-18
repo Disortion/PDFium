@@ -13,7 +13,9 @@
 
 use egui::{vec2, Align2, Color32, Rect, Sense};
 
+use crate::ui::font as uifont;
 use crate::ui::icons::{self, Icon};
+use crate::ui::segmented::{glide, thumb_shape, track_shape};
 use crate::ui::theme::{Theme, TAB_BAR_HEIGHT};
 
 /// What a tab needs the bar to know about it.
@@ -63,10 +65,32 @@ pub fn show(
             .auto_shrink([false, false])
             .max_width(avail)
             .show(ui, |ui| {
+                // The pill track and its thumb are painted behind the chips:
+                // reserve their place in the paint order, fill it once the
+                // chips have said where they are.
+                let track_slot = ui.painter().add(egui::Shape::Noop);
+                let thumb_slot = ui.painter().add(egui::Shape::Noop);
+                let mut first: Option<Rect> = None;
+                let mut last: Option<Rect> = None;
                 for (i, tab) in tabs.iter().enumerate() {
-                    if let Some(a) = tab_chip(ui, theme, tab, i, i == active, tab_w) {
-                        action = Some(a);
+                    let (a, rect) = tab_chip(ui, theme, tab, i, i == active, tab_w);
+                    if a.is_some() {
+                        action = a;
                     }
+                    first = first.or(Some(rect));
+                    last = Some(rect);
+                }
+                if let (Some(f), Some(l)) = (first, last) {
+                    let step = tab_w + ui.spacing().item_spacing.x;
+                    let t = glide(ui.ctx(), "doc-tabs", active as f32);
+                    let track = Rect::from_min_max(f.min, l.max);
+                    let thumb = Rect::from_min_size(
+                        egui::pos2(f.left() + t * step, f.top()),
+                        vec2(tab_w, f.height()),
+                    )
+                    .shrink(3.0);
+                    ui.painter().set(track_slot, track_shape(theme, track));
+                    ui.painter().set(thumb_slot, thumb_shape(theme, thumb));
                 }
             });
         // The + chip sits after the scroll area, pinned to the
@@ -93,7 +117,7 @@ fn tab_chip(
     index: usize,
     is_active: bool,
     w: f32,
-) -> Option<TabAction> {
+) -> (Option<TabAction>, Rect) {
     let h = TAB_BAR_HEIGHT - 10.0;
     let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
     let close_rect = Rect::from_center_size(
@@ -107,20 +131,14 @@ fn tab_chip(
     );
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
-        if is_active {
-            // Paper fill, top corners rounded: the active tab reads as
-            // part of the page below it, like a physical tab.
-            p.rect_filled(rect, 9.0, theme.paper);
+        // The thumb under the active tab is painted by `show`; a tab the
+        // pointer is over (not the active one) gets a faint pill.
+        if !is_active && (resp.hovered() || close.hovered()) {
             p.rect_filled(
-                Rect::from_min_max(
-                    egui::pos2(rect.left(), rect.bottom() - 2.0),
-                    egui::pos2(rect.right(), rect.bottom()),
-                ),
-                2.0,
-                theme.paper,
+                rect.shrink(3.0),
+                h / 2.0,
+                theme.bar_text.gamma_multiply(0.06),
             );
-        } else if resp.hovered() || close.hovered() {
-            p.rect_filled(rect, 8.0, theme.bar_text.gamma_multiply(0.06));
         }
 
         // File icon (muted while the tab is still loading).
@@ -141,7 +159,11 @@ fn tab_chip(
         };
         let text_x0 = rect.left() + 36.0;
         let max_w = (close_rect.left() - text_x0 - (if tab.dirty { 14.0 } else { 6.0 })).max(16.0);
-        let font = egui::FontId::proportional(13.5);
+        let font = if is_active {
+            egui::FontId::new(13.5, uifont::semibold())
+        } else {
+            egui::FontId::proportional(13.5)
+        };
         let shown = ellipsize(ui.painter(), &label, &font, max_w);
         ui.painter().text(
             egui::pos2(text_x0, rect.center().y),
@@ -173,13 +195,14 @@ fn tab_chip(
         icons::paint(ui, Icon::Close, close_rect.center(), 6.5, x_col);
     }
 
-    if close.clicked() || resp.middle_clicked() {
-        return Some(TabAction::Close(index));
-    }
-    if resp.clicked() {
-        return Some(TabAction::Activate(index));
-    }
-    None
+    let action = if close.clicked() || resp.middle_clicked() {
+        Some(TabAction::Close(index))
+    } else if resp.clicked() {
+        Some(TabAction::Activate(index))
+    } else {
+        None
+    };
+    (action, rect)
 }
 
 /// The `+` chip: open another PDF in its own tab.
@@ -234,7 +257,11 @@ mod tests {
         ctx.begin_pass(egui::RawInput::default());
         let painter =
             egui::Painter::new(ctx.clone(), egui::LayerId::background(), Rect::EVERYTHING);
-        let font = egui::FontId::proportional(13.5);
+        let font = if is_active {
+            egui::FontId::new(13.5, uifont::semibold())
+        } else {
+            egui::FontId::proportional(13.5)
+        };
         let short = "Physics 12";
         assert_eq!(
             ellipsize(&painter, short, &font, 500.0),

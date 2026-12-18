@@ -10,6 +10,8 @@
 //!   testing shared by every ink surface.
 //! * [`shapes`] — outlines for the line, arrow, circle, cloud and other
 //!   shape tools.
+//! * [`segmented`] — the sliding pill switch shared by the file picker, the
+//!   PDF / Whiteboard switch and the tabs.
 //! * [`osk`] — the on-screen Arabic / Latin keyboard: the phone keyboard
 //!   never delivers Arabic to a native-activity app, so the fields carry
 //!   their own keys.
@@ -37,6 +39,7 @@ pub mod inkbar;
 pub mod lucide;
 pub mod motion;
 pub mod osk;
+pub mod segmented;
 pub mod settings;
 pub mod shapes;
 pub mod sidebar;

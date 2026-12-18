@@ -16,8 +16,8 @@ use crate::storage;
 use crate::ui::field::TextField;
 use crate::ui::font as uifont;
 use crate::ui::icons::{self, Icon};
-use crate::ui::motion;
 use crate::ui::osk::{self, OskState};
+use crate::ui::segmented::segmented;
 use crate::ui::theme::{Theme, TOUCH_TARGET};
 
 /// One visible row: a sub-folder or a `.pdf` file.
@@ -484,9 +484,9 @@ impl FilePicker {
                 ui,
                 theme,
                 "picker-view",
-                ["All PDFs", "Folders"],
+                &["All PDFs", "Folders"],
                 selected,
-                inner_w.min(460.0),
+                vec2(inner_w.min(460.0), 46.0),
             ) {
                 new_mode = Some(if i == 0 { Mode::AllPdfs } else { Mode::Folders });
             }
@@ -762,70 +762,6 @@ fn chip(ui: &mut Ui, theme: &Theme, label: &str, selected: bool) -> egui::Respon
         p.galley(pos, galley, color);
     }
     resp
-}
-
-/// Two choices on one track with a raised thumb that glides to the pick.
-/// Returns the index the user tapped, if it changed.
-fn segmented(
-    ui: &mut Ui,
-    theme: &Theme,
-    name: &str,
-    labels: [&str; 2],
-    selected: usize,
-    width: f32,
-) -> Option<usize> {
-    let h = 46.0;
-    let (track, _) = ui.allocate_exact_size(vec2(width, h), Sense::hover());
-    let inset = 4.0;
-    let seg_w = (track.width() - 2.0 * inset) / 2.0;
-    let target = selected as f32;
-    let t = motion::spring(
-        ui.ctx(),
-        egui::Id::unique(("picker-seg", name)),
-        target,
-        target,
-        460.0,
-        32.0,
-    )
-    .clamp(-0.05, 1.05);
-
-    let p = ui.painter();
-    p.rect_filled(track, 23.0, theme.dial_bg);
-    let thumb = Rect::from_min_size(
-        pos2(track.left() + inset + t * seg_w, track.top() + inset),
-        vec2(seg_w, h - 2.0 * inset),
-    );
-    p.rect_filled(thumb, 19.0, theme.bar_bg);
-    p.rect_stroke(
-        thumb,
-        19.0,
-        Stroke::new(1.0, theme.hairline),
-        egui::StrokeKind::Inside,
-    );
-
-    let mut tapped = None;
-    for (i, label) in labels.iter().enumerate() {
-        let seg = Rect::from_min_size(
-            pos2(track.left() + inset + i as f32 * seg_w, track.top()),
-            vec2(seg_w, h),
-        );
-        let resp = ui.interact(seg, ui.scope_id().with((name, i)), Sense::click());
-        if resp.clicked() && i != selected {
-            tapped = Some(i);
-        }
-        let active = i == selected;
-        let (font, color) = if active {
-            (FontId::new(15.0, uifont::semibold()), theme.bar_text)
-        } else {
-            (FontId::proportional(15.0), theme.bar_text_muted)
-        };
-        let galley = ui
-            .painter()
-            .layout_no_wrap((*label).to_owned(), font, color);
-        let pos = seg.center() - galley.size() / 2.0;
-        ui.painter().galley(pos, galley, color);
-    }
-    tapped
 }
 
 /// A friendly nothing-here panel; the optional action returns `true` when

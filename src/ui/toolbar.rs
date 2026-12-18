@@ -21,6 +21,7 @@ use crate::ui::icons::{self, Icon};
 use crate::ui::ink::InkStyle;
 use crate::ui::inkbar::{self, InkBarAction};
 use crate::ui::motion;
+use crate::ui::segmented::segmented;
 use crate::ui::theme::{Theme, DIAL_SIZE, TOP_STRIP_HEIGHT};
 
 /// Below this canvas width the ledges hug the screen edges more tightly.
@@ -193,15 +194,7 @@ pub fn show_top(
                     icon_button(ui, theme, Icon::Open, "Open a PDF", btn, true, || {
                         act(ToolbarAction::Open);
                     });
-                    let board_fill = if board_on {
-                        theme.accent.gamma_multiply(0.35)
-                    } else {
-                        Color32::TRANSPARENT
-                    };
-                    if icons::button(ui, Icon::Board, theme.bar_text, board_fill, btn, true)
-                        .on_hover_text("Whiteboard")
-                        .clicked()
-                    {
+                    if surface_switch(ui, theme, board_on, btn) {
                         act(ToolbarAction::BoardToggle);
                     }
                     icon_button(ui, theme, Icon::Undo, "Undo", btn, can_undo, || {
@@ -393,21 +386,9 @@ pub fn show_top(
             }
             // The whiteboard: a full writing surface with no PDF behind
             // it. It works on the empty screen too, so it is never
-            // disabled — one press from any state to a clean board.
-            let board_fill = if board_on {
-                theme.accent.gamma_multiply(0.35)
-            } else {
-                Color32::TRANSPARENT
-            };
-            let board_tip = if board_on {
-                "Whiteboard: back to the document (Ctrl+B)"
-            } else {
-                "Whiteboard: draw on an infinite board (Ctrl+B)"
-            };
-            if icons::button(ui, Icon::Board, theme.bar_text, board_fill, btn, true)
-                .on_hover_text(board_tip)
-                .clicked()
-            {
+            // disabled: one tap from any state to a clean board. A pill
+            // switch (PDF / Whiteboard); Ctrl+B still flips it.
+            if surface_switch(ui, theme, board_on, btn) {
                 act(ToolbarAction::BoardToggle);
             }
             // Themes moved off the strip into the settings page; the
@@ -957,4 +938,20 @@ mod tests {
         st.push_digit('-', 50);
         assert!(st.keypad_value.is_empty());
     }
+}
+
+/// The PDF / Whiteboard switch: the sliding pill, sized to the strip's
+/// buttons. Returns `true` when the user tapped the surface that is not
+/// showing.
+fn surface_switch(ui: &mut egui::Ui, theme: &Theme, board_on: bool, btn: f32) -> bool {
+    let width = if btn < 40.0 { 190.0 } else { 230.0 };
+    segmented(
+        ui,
+        theme,
+        "surface-switch",
+        &["PDF", "Whiteboard"],
+        usize::from(board_on),
+        egui::vec2(width, btn),
+    )
+    .is_some()
 }
