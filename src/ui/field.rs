@@ -105,7 +105,6 @@ struct Raster {
 #[derive(Clone, Copy, Default)]
 struct LineInfo {
     width: f32,
-    height: f32,
     rtl: bool,
 }
 
@@ -243,7 +242,6 @@ impl Field {
                 .next()
                 .map_or(LineInfo::default(), |r| LineInfo {
                     width: r.line_w,
-                    height: r.line_height,
                     rtl: r.rtl,
                 })
         })

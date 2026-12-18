@@ -202,6 +202,7 @@ fn rgb_to_rgba(pix: &Pixmap, w: u32, h: u32) -> Vec<u8> {
     if n == 3 {
         for row in 0..h as usize {
             let line = &samples[row * stride..row * stride + w as usize * 3];
+            #[allow(clippy::chunks_exact_to_as_chunks)]
             for px in line.chunks_exact(3) {
                 out.extend_from_slice(&[px[0], px[1], px[2], 255]);
             }

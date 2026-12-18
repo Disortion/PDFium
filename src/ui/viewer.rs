@@ -1676,6 +1676,7 @@ fn tile_texture(
             return handle.id();
         }
     }
+    #[allow(clippy::chunks_exact_to_as_chunks)]
     let pixels: Vec<egui::Color32> = t
         .rgba
         .chunks_exact(4)

@@ -435,7 +435,7 @@ impl FilePicker {
             ui.add_space(pad);
             let focus_now = !self.field_focused;
             self.field_focused = true;
-            let id = ui.id().with("picker-search");
+            let id = ui.scope_id().with("picker-search");
             TextField::new(&mut self.query, id)
                 .hint("Search PDFs…")
                 .size(16.0)
@@ -768,7 +768,7 @@ fn segmented(
             pos2(track.left() + inset + i as f32 * seg_w, track.top()),
             vec2(seg_w, h),
         );
-        let resp = ui.interact(seg, ui.id().with((name, i)), Sense::click());
+        let resp = ui.interact(seg, ui.scope_id().with((name, i)), Sense::click());
         if resp.clicked() && i != selected {
             tapped = Some(i);
         }

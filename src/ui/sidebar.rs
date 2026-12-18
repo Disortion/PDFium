@@ -55,7 +55,7 @@ pub fn show(ui: &mut egui::Ui, theme: &Theme, st: &mut SidebarState) -> Option<S
                 // typing (Arabic included) starts without a click.
                 let focus_now = !st.was_focused;
                 st.was_focused = true;
-                let out = TextField::new(&mut st.query, ui.id().with("find-field"))
+                let out = TextField::new(&mut st.query, ui.scope_id().with("find-field"))
                     .hint(hint)
                     .size(15.0)
                     .height(44.0)
