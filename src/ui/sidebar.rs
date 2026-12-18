@@ -9,6 +9,7 @@ use egui::{pos2, vec2, Align2, Color32, FontId, Rect, RichText, Sense};
 use crate::search::SearchHit;
 use crate::ui::field::TextField;
 use crate::ui::icons::{self, Icon};
+use crate::ui::osk::{self, OskState};
 use crate::ui::theme::Theme;
 
 #[derive(Default)]
@@ -20,6 +21,8 @@ pub struct SidebarState {
     pub hits: Vec<SearchHit>,
     pub searching: bool,
     pub selected: Option<usize>,
+    /// The on-screen keyboard (Arabic never arrives from the phone keyboard).
+    pub osk: OskState,
 }
 
 /// Events the sidebar produces.
@@ -39,7 +42,7 @@ pub fn show(ui: &mut egui::Ui, theme: &Theme, st: &mut SidebarState) -> Option<S
         .show(ui, |ui| {
             // -- The find field: input with its clear button, then close --
             let hint = if st.query.is_empty() {
-                if crate::text::has_rtl(&st.last_query) {
+                if crate::text::has_rtl(&st.last_query) || (st.osk.open && st.osk.arabic) {
                     "ابحث…"
                 } else {
                     "Search…"
@@ -50,12 +53,13 @@ pub fn show(ui: &mut egui::Ui, theme: &Theme, st: &mut SidebarState) -> Option<S
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 // Room for the close button; the field carries its own clear.
-                let field_w = (ui.available_width() - 46.0).max(80.0);
+                let field_w = (ui.available_width() - 100.0).max(80.0);
                 // Focus the field the frame after the panel opens, so
                 // typing (Arabic included) starts without a click.
-                let focus_now = !st.was_focused;
+                let focus_now = !st.was_focused && !st.osk.open;
                 st.was_focused = true;
-                let out = TextField::new(&mut st.query, ui.scope_id().with("find-field"))
+                let field_id = ui.scope_id().with("find-field");
+                let out = TextField::new(&mut st.query, field_id)
                     .hint(hint)
                     .size(15.0)
                     .height(44.0)
@@ -64,6 +68,22 @@ pub fn show(ui: &mut egui::Ui, theme: &Theme, st: &mut SidebarState) -> Option<S
                     .show(ui, theme, field_w);
                 if out.changed {
                     event = Some(SidebarEvent::QueryChanged(st.query.clone()));
+                }
+                // Arabic from the phone keyboard never reaches this app, so
+                // the field carries its own keys: Arabic, Latin and digits.
+                let (kb_color, kb_fill) = if st.osk.open {
+                    (theme.on_accent, theme.accent)
+                } else {
+                    (theme.bar_text_muted, Color32::TRANSPARENT)
+                };
+                if icons::button(ui, Icon::Keyboard, kb_color, kb_fill, 44.0, true)
+                    .on_hover_text("Keyboard: Arabic / Latin / digits")
+                    .clicked()
+                {
+                    st.osk.open = !st.osk.open;
+                    if st.osk.open {
+                        ui.memory_mut(|m| m.surrender_focus(field_id));
+                    }
                 }
                 if icons::button(
                     ui,
@@ -76,6 +96,7 @@ pub fn show(ui: &mut egui::Ui, theme: &Theme, st: &mut SidebarState) -> Option<S
                 .on_hover_text("Close find")
                 .clicked()
                 {
+                    st.osk.open = false;
                     event = Some(SidebarEvent::Close);
                 }
             });
@@ -110,7 +131,24 @@ pub fn show(ui: &mut egui::Ui, theme: &Theme, st: &mut SidebarState) -> Option<S
                         .color(theme.bar_text_muted),
                 );
             }
+            // Keep the last rows clear of the keyboard while it is up.
+            if st.osk.open {
+                ui.add_space(300.0);
+            }
         });
+
+    // The keyboard floats over the bottom of the screen.
+    if st.osk.open {
+        let half = ui.ctx().input(|i| i.content_rect().width()) * 0.5 + 1.0;
+        let (ev, _) = osk::show(ui.ctx(), theme, &mut st.osk, &mut st.query, half);
+        match ev {
+            Some(osk::OskEvent::Changed | osk::OskEvent::Search) => {
+                event = Some(SidebarEvent::QueryChanged(st.query.clone()));
+            }
+            Some(osk::OskEvent::Close) => st.osk.open = false,
+            None => {}
+        }
+    }
 
     event
 }

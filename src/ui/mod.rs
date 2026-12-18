@@ -10,6 +10,9 @@
 //!   testing shared by every ink surface.
 //! * [`shapes`] — outlines for the line, arrow, circle, cloud and other
 //!   shape tools.
+//! * [`osk`] — the on-screen Arabic / Latin keyboard: the phone keyboard
+//!   never delivers Arabic to a native-activity app, so the fields carry
+//!   their own keys.
 //! * [`font`] — font loading incl. Noto Sans Arabic for RTL UI strings.
 //! * [`viewer`] — the PDF canvas: scroll, zoom, tile scheduling, ink.
 //! * [`whiteboard`] — the writing surfaces: infinite boards, no PDF
@@ -33,6 +36,7 @@ pub mod ink;
 pub mod inkbar;
 pub mod lucide;
 pub mod motion;
+pub mod osk;
 pub mod settings;
 pub mod shapes;
 pub mod sidebar;

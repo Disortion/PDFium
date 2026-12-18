@@ -17,6 +17,7 @@ use crate::ui::field::TextField;
 use crate::ui::font as uifont;
 use crate::ui::icons::{self, Icon};
 use crate::ui::motion;
+use crate::ui::osk::{self, OskState};
 use crate::ui::theme::{Theme, TOUCH_TARGET};
 
 /// One visible row: a sub-folder or a `.pdf` file.
@@ -74,12 +75,12 @@ fn default_dir(key: SortKey) -> SortDir {
 /// The words on the direction button.
 fn dir_label(key: SortKey, dir: SortDir) -> &'static str {
     match (key, dir) {
-        (SortKey::Name, SortDir::Asc) => "\u{2191} A\u{2013}Z",
-        (SortKey::Name, SortDir::Desc) => "\u{2193} Z\u{2013}A",
-        (SortKey::Date, SortDir::Asc) => "\u{2191} Oldest",
-        (SortKey::Date, SortDir::Desc) => "\u{2193} Newest",
-        (SortKey::Size, SortDir::Asc) => "\u{2191} Smallest",
-        (SortKey::Size, SortDir::Desc) => "\u{2193} Largest",
+        (SortKey::Name, SortDir::Asc) => "A to Z",
+        (SortKey::Name, SortDir::Desc) => "Z to A",
+        (SortKey::Date, SortDir::Asc) => "Oldest first",
+        (SortKey::Date, SortDir::Desc) => "Newest first",
+        (SortKey::Size, SortDir::Asc) => "Smallest first",
+        (SortKey::Size, SortDir::Desc) => "Largest first",
     }
 }
 
@@ -254,6 +255,8 @@ pub struct FilePicker {
     query: String,
     /// The search field has been focused once since the picker opened.
     field_focused: bool,
+    /// The on-screen keyboard (Arabic never arrives from the phone keyboard).
+    osk: OskState,
     /// Every PDF found by the device-wide scan.
     all: Vec<Entry>,
     scan_rx: Option<Receiver<Vec<Entry>>>,
@@ -270,6 +273,7 @@ impl FilePicker {
     pub fn open(&mut self, start: PathBuf) {
         self.open = true;
         self.field_focused = false;
+        self.osk.open = false;
         self.has_access = storage::has_access();
         self.shortcuts = storage::shortcuts();
         let dir = if start.is_dir() {
@@ -364,6 +368,7 @@ impl FilePicker {
             .fill(theme.bar_bg)
             .inner_margin(egui::Margin::symmetric(10, 8))
             .show(ui, |ui| {
+                ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     let parent = if all_mode {
                         None
@@ -437,12 +442,34 @@ impl FilePicker {
             self.field_focused = true;
             let id = ui.scope_id().with("picker-search");
             TextField::new(&mut self.query, id)
-                .hint("Search PDFs…")
+                .hint(if self.osk.open && self.osk.arabic {
+                    "ابحث…"
+                } else {
+                    "Search PDFs…"
+                })
                 .size(16.0)
                 .height(48.0)
                 .leading(Icon::Search)
-                .autofocus(focus_now)
-                .show(ui, theme, inner_w);
+                .autofocus(focus_now && !self.osk.open)
+                .show(ui, theme, inner_w - 54.0);
+            ui.add_space(6.0);
+            // Arabic from the phone keyboard never reaches this app, so the
+            // field carries its own keys: Arabic, Latin and digits.
+            let (kb_color, kb_fill) = if self.osk.open {
+                (theme.on_accent, theme.accent)
+            } else {
+                (theme.bar_text, theme.dial_bg)
+            };
+            if icons::pill_button(ui, Icon::Keyboard, kb_color, kb_fill, 48.0, true)
+                .on_hover_text("Keyboard: Arabic / Latin / digits")
+                .clicked()
+            {
+                self.osk.open = !self.osk.open;
+                if self.osk.open {
+                    // Hide the phone keyboard; ours takes over.
+                    ui.memory_mut(|m| m.surrender_focus(id));
+                }
+            }
         });
 
         ui.add_space(10.0);
@@ -539,7 +566,7 @@ impl FilePicker {
                     .corner_radius(14)
                     .inner_margin(egui::Margin::same(12))
                     .show(ui, |ui| {
-                        ui.set_max_width((inner_w - 24.0).max(100.0));
+                        ui.set_width((inner_w - 24.0).max(100.0));
                         ui.label(
                             RichText::new(
                                 "To list your PDFs, allow ButterPDF to access storage. \
@@ -654,8 +681,18 @@ impl FilePicker {
                         }
                     });
                 }
-                ui.add_space(24.0);
+                // Keep the last rows clear of the keyboard while it is up.
+                ui.add_space(if self.osk.open { 300.0 } else { 24.0 });
             });
+
+        // The keyboard floats over the bottom of the screen.
+        if self.osk.open {
+            let half = ui.ctx().input(|i| i.content_rect().width()) * 0.5 + 1.0;
+            let (ev, _) = osk::show(ui.ctx(), theme, &mut self.osk, &mut self.query, half);
+            if let Some(osk::OskEvent::Close) = ev {
+                self.osk.open = false;
+            }
+        }
 
         if let Some(m) = new_mode {
             self.mode = m;
@@ -680,6 +717,7 @@ impl FilePicker {
             self.go(dir);
         }
         if close || picked.is_some() {
+            self.osk.open = false;
             self.open = false;
         }
         picked
