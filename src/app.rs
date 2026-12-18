@@ -1024,8 +1024,7 @@ impl App {
             // with a tap on the page; with no page open it always shows.
             {
                 let chrome_hidden = self.ink_bar_hidden && on_page && !ink_active;
-                // Handled right below: the earlier `pending` queue is drained
-                // before the pill is drawn, so its taps need their own.
+                // Handled right below, in the frame the pill is drawn.
                 let mut pill_actions: Vec<ToolbarAction> = Vec::new();
                 let mut on_action = |a: ToolbarAction| pill_actions.push(a);
                 let rects = crate::ui::toolpill::show(

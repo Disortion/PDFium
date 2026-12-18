@@ -2,15 +2,16 @@
 //!
 //! Light ("Paper") is the default: warm near-white chrome, one brick-red
 //! marker accent, near-black ink text — deliberately not the default blue
-//! every generated app ships. The dark mode ("Board") keeps the classroom
-//! whiteboard look the viewer was built for. Tokens (all hex, per mode):
+//! every generated app ships. The dark mode ("Graphite") is the same palette
+//! turned over: warm charcoal, the marker red lifted to coral. Tokens (all
+//! hex, per mode):
 //!
-//! | token        | Paper (light) | Board (dark)  |
-//! |--------------|---------------|---------------|
-//! | bar          | #FAF9F7       | #153B44       |
-//! | canvas       | #EBE9E4       | #0E2A31       |
-//! | text         | #21201C       | #E8F0EE       |
-//! | accent       | #C13A2B brick | #F5B83D amber |
+//! | token        | Paper (light) | Graphite (dark) |
+//! |--------------|---------------|-----------------|
+//! | bar          | #FAF9F7       | #262320       |
+//! | canvas       | #EBE9E4       | #1C1A17       |
+//! | text         | #21201C       | #F0EBE3       |
+//! | accent       | #C13A2B brick | #E8654F coral |
 //!
 //! The accent is picked to read on projectors and IWB panels, which crush
 //! dark blues and wash out thin greys — a red marker on paper carries.
@@ -114,22 +115,28 @@ impl Theme {
             },
             Mode::Dark => Self {
                 mode,
-                bar_bg: Color32::from_rgb(21, 59, 68),
-                canvas_bg: Color32::from_rgb(14, 42, 49),
-                paper: Color32::from_rgb(250, 250, 248), // pages stay light, like paper on a board
-                page_shadow: Color32::from_black_alpha(100),
-                bar_text: Color32::from_rgb(232, 240, 238),
-                bar_text_muted: Color32::from_rgb(157, 181, 181),
-                accent: Color32::from_rgb(245, 184, 61),
-                accent_hover: Color32::from_rgb(255, 203, 102),
+                // "Graphite": the Paper palette turned over. Warm charcoal
+                // instead of a cold blue-green, surfaces that get lighter
+                // as they rise (canvas < panel < bar < keys), and the same
+                // marker red as the light theme, lifted to coral so it keeps
+                // its punch on a dark ground.
+                bar_bg: Color32::from_rgb(38, 35, 32),
+                canvas_bg: Color32::from_rgb(28, 26, 23),
+                paper: Color32::from_rgb(250, 249, 246), // pages stay light, like paper on a desk
+                page_shadow: Color32::from_black_alpha(110),
+                bar_text: Color32::from_rgb(240, 235, 227),
+                bar_text_muted: Color32::from_rgb(163, 155, 142),
+                accent: Color32::from_rgb(232, 101, 79),
+                accent_hover: Color32::from_rgb(242, 128, 107),
                 find_highlight: Color32::from_rgba_premultiplied(255, 220, 0, 130),
-                ink: Color32::from_rgb(255, 96, 96),
-                hairline: Color32::from_rgb(37, 80, 90),
-                panel_bg: Color32::from_rgb(18, 50, 57),
-                dial_bg: Color32::from_rgb(29, 76, 87),
-                key_bg: Color32::from_rgb(27, 72, 82),
-                danger: Color32::from_rgb(255, 138, 122),
-                on_accent: Color32::from_rgb(22, 32, 36),
+                ink: Color32::from_rgb(255, 107, 92),
+                hairline: Color32::from_rgb(58, 54, 49),
+                panel_bg: Color32::from_rgb(33, 31, 27),
+                // Recessed, like the light theme's tracks and fields.
+                dial_bg: Color32::from_rgb(21, 19, 17),
+                key_bg: Color32::from_rgb(46, 43, 39),
+                danger: Color32::from_rgb(255, 140, 124),
+                on_accent: Color32::from_rgb(26, 14, 11),
             },
             Mode::Sepia => Self {
                 mode,
@@ -301,6 +308,38 @@ mod tests {
         assert_ne!(l.accent, d.accent);
         assert_ne!(Theme::new(Mode::Sepia).canvas_bg, l.canvas_bg);
         assert!(!Mode::default().is_dark());
+    }
+
+    /// WCAG relative luminance contrast ratio of two colours.
+    fn contrast(a: Color32, b: Color32) -> f32 {
+        fn lin(c: u8) -> f32 {
+            let c = f32::from(c) / 255.0;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        fn lum(c: Color32) -> f32 {
+            0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+        }
+        let (hi, lo) = (lum(a).max(lum(b)), lum(a).min(lum(b)));
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    #[test]
+    fn dark_text_and_accent_are_readable() {
+        let d = Theme::new(Mode::Dark);
+        for ground in [d.bar_bg, d.canvas_bg, d.panel_bg] {
+            assert!(contrast(d.bar_text, ground) >= 7.0);
+            assert!(contrast(d.bar_text_muted, ground) >= 4.5);
+            assert!(contrast(d.accent, ground) >= 4.5);
+        }
+        assert!(contrast(d.on_accent, d.accent) >= 4.5);
+        // Surfaces rise: canvas < panel < bar < keys.
+        assert!(luminance(d.canvas_bg) < luminance(d.panel_bg));
+        assert!(luminance(d.panel_bg) < luminance(d.bar_bg));
+        assert!(luminance(d.bar_bg) < luminance(d.key_bg));
     }
 
     #[test]
