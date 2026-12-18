@@ -64,3 +64,12 @@ pub fn reveal(ctx: &Context, name: &str, open: bool) -> f32 {
     let target = if open { 1.0 } else { 0.0 };
     spring(ctx, Id::unique(("reveal", name)), 0.0, target, 380.0, 39.0)
 }
+
+/// A drawer sliding open (`open`) or shut: quick and without overshoot, so a
+/// palette feels attached to the button that opens it. The ink ledge sizes
+/// its frame from this one value, so the bar and everything on it move in
+/// the same frame.
+pub fn drawer(ctx: &Context, name: &str, open: bool) -> f32 {
+    let target = if open { 1.0 } else { 0.0 };
+    spring(ctx, Id::unique(("drawer", name)), 0.0, target, 560.0, 46.0)
+}

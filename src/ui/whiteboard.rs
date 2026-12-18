@@ -614,117 +614,78 @@ impl Whiteboard {
             floating.push(anchor_rect);
 
             // Ink: the pen with its palette standing up beside the boards.
-            let room = (canvas.height() - 2.0 * margin - 180.0).max(56.0);
-            let shown = room.max(1.0);
-            let ink_anchor = Pos2::new(anchor_rect.right() + 6.0, bottom + (1.0 - ink_t) * 70.0);
-            let ink = egui::Area::new(egui::Id::unique("butterpdf-board-ledge-ink-column"))
-                .order(egui::Order::Foreground)
-                .pivot(egui::Align2::LEFT_BOTTOM)
-                .fixed_pos(ink_anchor)
-                .interactable(ink_t > 0.002)
-                .show(ctx, |ui| {
-                    ui.set_opacity(ink_t.clamp(0.0, 1.0));
-                    egui::Frame::new()
-                        .fill(theme.bar_bg)
-                        .stroke(egui::Stroke::new(1.0, theme.hairline))
-                        .corner_radius(22)
-                        .inner_margin(egui::Margin::symmetric(8, 10))
-                        .shadow(Theme::panel_shadow())
-                        .show(ui, |ui| {
-                            ui.vertical_centered(|ui| {
-                                ui.spacing_mut().item_spacing.y = 4.0;
-                                if reveal > 0.01 {
-                                    ui.scope(|ui| {
-                                        ui.multiply_opacity(reveal.clamp(0.0, 1.0));
-                                        if reveal > 0.5 && inkbar::done_button(ui, theme) {
-                                            self.style.done();
-                                        }
-                                        if let Some(a) = inkbar::chips_column(
-                                            ui,
-                                            theme,
-                                            &mut self.style,
-                                            shown,
-                                            Surface::Board,
-                                        ) {
-                                            // Clear is one undoable step here.
-                                            if a == InkBarAction::Clear {
-                                                self.clear_ink();
-                                            }
-                                        }
-                                        ui.separator();
-                                    });
-                                }
-                                if inkbar::pen_button(
-                                    ui,
-                                    theme,
-                                    self.style.drawing_enabled(),
-                                    self.style.palette_open(),
-                                    self.style.color,
-                                ) {
-                                    self.style.pen_button();
-                                }
-                            });
-                        });
-                });
-            floating.push(if ink_t > 0.002 {
-                ink.response.rect
-            } else {
-                Rect::NOTHING
+            let spec = inkbar::Ledge {
+                name: "board",
+                anchor: Pos2::new(anchor_rect.right() + 6.0, bottom),
+                presence: ink_t,
+                open: motion::drawer(ctx, "board-drawer", self.style.palette_open()),
+                max_len: canvas.height() - 2.0 * margin,
+            };
+            let ink_rect = inkbar::ledge_column(ctx, theme, spec, |ui, part, room| match part {
+                inkbar::Part::Pen => {
+                    if inkbar::pen_button(
+                        ui,
+                        theme,
+                        self.style.drawing_enabled(),
+                        self.style.palette_open(),
+                        self.style.color,
+                    ) {
+                        self.style.pen_button();
+                    }
+                }
+                inkbar::Part::Drawer => {
+                    if inkbar::done_button(ui, theme) {
+                        self.style.done();
+                    }
+                    if let Some(a) =
+                        inkbar::chips_column(ui, theme, &mut self.style, room, Surface::Board)
+                    {
+                        // Clear is one undoable step here.
+                        if a == InkBarAction::Clear {
+                            self.clear_ink();
+                        }
+                    }
+                    ui.separator();
+                }
             });
+            floating.push(ink_rect);
         } else {
             // -- Left ledge: the pen and its palette --
-            let left_anchor = Pos2::new(canvas.left() + margin, canvas.bottom() - margin);
             let left_t = motion::present(ctx, "board-ledge-ink", !hidden);
-            let left = egui::Area::new(egui::Id::unique("butterpdf-board-ledge-ink"))
-                .order(egui::Order::Foreground)
-                .pivot(egui::Align2::LEFT_BOTTOM)
-                .fixed_pos(left_anchor + egui::vec2(0.0, (1.0 - left_t) * 70.0))
-                .interactable(left_t > 0.002)
-                .show(ctx, |ui| {
-                    ui.set_opacity(left_t.clamp(0.0, 1.0));
-                    egui::Frame::new()
-                        .fill(theme.bar_bg)
-                        .stroke(egui::Stroke::new(1.0, theme.hairline))
-                        .corner_radius(22)
-                        .inner_margin(egui::Margin::symmetric(10, 8))
-                        .shadow(Theme::panel_shadow())
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 4.0;
-                                if inkbar::pen_button(
-                                    ui,
-                                    theme,
-                                    self.style.drawing_enabled(),
-                                    self.style.palette_open(),
-                                    self.style.color,
-                                ) {
-                                    self.style.pen_button();
-                                }
-                                if self.style.palette_open() {
-                                    ui.separator();
-                                    let room =
-                                        (canvas.width() - 2.0 * margin - NAV_LEDGE - 16.0 - 200.0)
-                                            .max(56.0);
-                                    if let Some(a) = inkbar::chips(
-                                        ui,
-                                        theme,
-                                        &mut self.style,
-                                        room,
-                                        Surface::Board,
-                                    ) {
-                                        // Clear is one undoable step on this board.
-                                        if a == InkBarAction::Clear {
-                                            self.clear_ink();
-                                        }
-                                    }
-                                    ui.separator();
-                                    if inkbar::done_button(ui, theme) {
-                                        self.style.done();
-                                    }
-                                }
-                            });
-                        });
-                });
+            let spec = inkbar::Ledge {
+                name: "board",
+                anchor: Pos2::new(canvas.left() + margin, canvas.bottom() - margin),
+                presence: left_t,
+                open: motion::drawer(ctx, "board-drawer", self.style.palette_open()),
+                max_len: canvas.width() - 2.0 * margin - NAV_LEDGE - 16.0,
+            };
+            let left_rect = inkbar::ledge_row(ctx, theme, spec, |ui, part, room| match part {
+                inkbar::Part::Pen => {
+                    if inkbar::pen_button(
+                        ui,
+                        theme,
+                        self.style.drawing_enabled(),
+                        self.style.palette_open(),
+                        self.style.color,
+                    ) {
+                        self.style.pen_button();
+                    }
+                }
+                inkbar::Part::Drawer => {
+                    ui.separator();
+                    if let Some(a) = inkbar::chips(ui, theme, &mut self.style, room, Surface::Board)
+                    {
+                        // Clear is one undoable step on this board.
+                        if a == InkBarAction::Clear {
+                            self.clear_ink();
+                        }
+                    }
+                    ui.separator();
+                    if inkbar::done_button(ui, theme) {
+                        self.style.done();
+                    }
+                }
+            });
 
             // -- Right ledge: travel between boards, recolour, add --
             let right_anchor = Pos2::new(canvas.right() - margin, canvas.bottom() - margin);
@@ -748,11 +709,7 @@ impl Whiteboard {
                             });
                         });
                 });
-            floating.push(if left_t > 0.002 {
-                left.response.rect
-            } else {
-                Rect::NOTHING
-            });
+            floating.push(left_rect);
             floating.push(nav.response.rect);
             anchor_rect = nav.response.rect;
         }

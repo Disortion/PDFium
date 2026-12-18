@@ -25,10 +25,6 @@ use crate::ui::theme::{Theme, DIAL_SIZE, TOP_STRIP_HEIGHT};
 
 /// Below this canvas width the ledges hug the screen edges more tightly.
 const NARROW_WIDTH: f32 = 480.0;
-/// Width of the left ledge that is not the scrolling chips: frame padding
-/// and stroke, the pen button, Done, two separators and the gaps between
-/// them (kept a little generous on purpose).
-const LEDGE_CHROME: f32 = 200.0;
 /// Padding and stroke around the page dial (8 + 8 margin, 1 + 1 stroke).
 const DIAL_FRAME: f32 = 18.0;
 /// Clear space kept between the palette and the page dial.
@@ -528,7 +524,8 @@ pub fn show_ledge(
     floating
 }
 
-/// The ink ledge on wide screens: pen, then the palette in a row.
+/// The ink ledge on wide screens: pen, then the palette growing out in a row.
+/// The bar and its chips are sized from one spring (see `inkbar::ledge_row`).
 fn ink_ledge_row(
     ctx: &egui::Context,
     canvas: Rect,
@@ -538,83 +535,35 @@ fn ink_ledge_row(
     ink: &mut LedgeInk<'_>,
     hctx: &mut ToolbarCtx<'_>,
 ) -> Rect {
-    let anchor = Pos2::new(canvas.left() + margin, canvas.bottom() - margin);
-    let t = motion::present(ctx, "ledge-ink", !view.bar_hidden);
-    let reveal = motion::reveal(ctx, "ink-palette", view.palette_open);
-    let area = egui::Area::new(egui::Id::unique("butterpdf-ledge-ink"))
-        .order(egui::Order::Foreground)
-        .pivot(Align2::LEFT_BOTTOM)
-        .fixed_pos(anchor + egui::vec2(0.0, (1.0 - t) * 70.0))
-        .interactable(t > 0.002)
-        .show(ctx, |ui| {
-            ui.set_opacity(t.clamp(0.0, 1.0));
-            egui::Frame::new()
-                .fill(theme.bar_bg)
-                .stroke(Stroke::new(1.0, theme.hairline))
-                .corner_radius(22)
-                .inner_margin(Margin::symmetric(10, 8))
-                .shadow(Theme::panel_shadow())
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        // The pen button wears the ink's colour; the press
-                        // toggles the palette (see `inkbar::pen_button`).
-                        if inkbar::pen_button(
-                            ui,
-                            theme,
-                            view.ink_on,
-                            view.palette_open,
-                            view.ink_color,
-                        ) {
-                            (hctx.on_action)(ToolbarAction::PenButton);
-                        }
-                        if reveal > 0.01 {
-                            // Fade the palette in at its full size: sizing
-                            // the bar frame by frame lags a frame behind
-                            // its bottom-left anchor and wobbles.
-                            ui.multiply_opacity(reveal.clamp(0.0, 1.0));
-                            sep(ui);
-                            // Keep clear of the dial on the right; the
-                            // palette scrolls inside whatever remains, and
-                            // grows from nothing as it springs open.
-                            let room = (canvas.width()
-                                - 2.0 * margin
-                                - (DIAL_SIZE.x + DIAL_FRAME)
-                                - LEDGE_GAP
-                                - LEDGE_CHROME)
-                                .max(56.0);
-                            let shown = room.max(1.0);
-                            if let Some(a) = inkbar::chips(
-                                ui,
-                                theme,
-                                ink.style,
-                                shown,
-                                inkbar::Surface::Document,
-                            ) {
-                                *ink.action = Some(a);
-                            }
-                            if reveal > 0.5 {
-                                sep(ui);
-                                // Done is pinned after the scroll area:
-                                // always visible even mid-scroll.
-                                if inkbar::done_button(ui, theme) {
-                                    *ink.action = Some(InkBarAction::Done);
-                                }
-                            }
-                        }
-                    });
-                });
-        });
-    // A fully hidden bar must not swallow taps meant for the page.
-    if t > 0.002 {
-        area.response.rect
-    } else {
-        Rect::NOTHING
-    }
+    let spec = inkbar::Ledge {
+        name: "doc",
+        anchor: Pos2::new(canvas.left() + margin, canvas.bottom() - margin),
+        presence: motion::present(ctx, "ledge-ink", !view.bar_hidden),
+        open: motion::drawer(ctx, "ink-palette", view.palette_open),
+        // Keep clear of the dial on the right.
+        max_len: canvas.width() - 2.0 * margin - (DIAL_SIZE.x + DIAL_FRAME) - LEDGE_GAP,
+    };
+    inkbar::ledge_row(ctx, theme, spec, |ui, part, room| match part {
+        inkbar::Part::Pen => {
+            if inkbar::pen_button(ui, theme, view.ink_on, view.palette_open, view.ink_color) {
+                (hctx.on_action)(ToolbarAction::PenButton);
+            }
+        }
+        inkbar::Part::Drawer => {
+            sep(ui);
+            if let Some(a) = inkbar::chips(ui, theme, ink.style, room, inkbar::Surface::Document) {
+                *ink.action = Some(a);
+            }
+            sep(ui);
+            if inkbar::done_button(ui, theme) {
+                *ink.action = Some(InkBarAction::Done);
+            }
+        }
+    })
 }
 
-/// The ink ledge on phones: a tall column — Done on top, the palette
-/// scrolling underneath, the pen at the bottom under the thumb.
+/// The ink ledge on phones: a tall column, the palette standing up above the
+/// pen under the thumb.
 fn ink_ledge_column(
     ctx: &egui::Context,
     canvas: Rect,
@@ -624,64 +573,31 @@ fn ink_ledge_column(
     ink: &mut LedgeInk<'_>,
     hctx: &mut ToolbarCtx<'_>,
 ) -> Rect {
-    let anchor = Pos2::new(canvas.left() + margin, canvas.bottom() - margin);
-    let t = motion::present(ctx, "ledge-ink", !view.bar_hidden);
-    let reveal = motion::reveal(ctx, "ink-palette", view.palette_open);
-    // Room for the chips: the canvas height minus the pen, Done, padding.
-    let room = (canvas.height() - 2.0 * margin - 150.0).max(56.0);
-    let shown = room.max(1.0);
-    let area = egui::Area::new(egui::Id::unique("butterpdf-ledge-ink"))
-        .order(egui::Order::Foreground)
-        .pivot(Align2::LEFT_BOTTOM)
-        .fixed_pos(anchor + egui::vec2(0.0, (1.0 - t) * 70.0))
-        .interactable(t > 0.002)
-        .show(ctx, |ui| {
-            ui.set_opacity(t.clamp(0.0, 1.0));
-            egui::Frame::new()
-                .fill(theme.bar_bg)
-                .stroke(Stroke::new(1.0, theme.hairline))
-                .corner_radius(22)
-                .inner_margin(Margin::symmetric(8, 10))
-                .shadow(Theme::panel_shadow())
-                .show(ui, |ui| {
-                    ui.vertical_centered(|ui| {
-                        ui.spacing_mut().item_spacing.y = 4.0;
-                        if reveal > 0.01 {
-                            ui.scope(|ui| {
-                                ui.multiply_opacity(reveal.clamp(0.0, 1.0));
-                                if reveal > 0.5 && inkbar::done_button(ui, theme) {
-                                    *ink.action = Some(InkBarAction::Done);
-                                }
-                                if let Some(a) = inkbar::chips_column(
-                                    ui,
-                                    theme,
-                                    ink.style,
-                                    shown,
-                                    inkbar::Surface::Document,
-                                ) {
-                                    *ink.action = Some(a);
-                                }
-                                ui.separator();
-                            });
-                        }
-                        if inkbar::pen_button(
-                            ui,
-                            theme,
-                            view.ink_on,
-                            view.palette_open,
-                            view.ink_color,
-                        ) {
-                            (hctx.on_action)(ToolbarAction::PenButton);
-                        }
-                    });
-                });
-        });
-    // A fully hidden bar must not swallow taps meant for the page.
-    if t > 0.002 {
-        area.response.rect
-    } else {
-        Rect::NOTHING
-    }
+    let spec = inkbar::Ledge {
+        name: "doc",
+        anchor: Pos2::new(canvas.left() + margin, canvas.bottom() - margin),
+        presence: motion::present(ctx, "ledge-ink", !view.bar_hidden),
+        open: motion::drawer(ctx, "ink-palette", view.palette_open),
+        max_len: canvas.height() - 2.0 * margin,
+    };
+    inkbar::ledge_column(ctx, theme, spec, |ui, part, room| match part {
+        inkbar::Part::Pen => {
+            if inkbar::pen_button(ui, theme, view.ink_on, view.palette_open, view.ink_color) {
+                (hctx.on_action)(ToolbarAction::PenButton);
+            }
+        }
+        inkbar::Part::Drawer => {
+            if inkbar::done_button(ui, theme) {
+                *ink.action = Some(InkBarAction::Done);
+            }
+            if let Some(a) =
+                inkbar::chips_column(ui, theme, ink.style, room, inkbar::Surface::Document)
+            {
+                *ink.action = Some(a);
+            }
+            ui.separator();
+        }
+    })
 }
 
 /// The page indicator: current page in semibold, count in muted grey.

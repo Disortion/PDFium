@@ -10,10 +10,13 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use egui::{vec2, FontId, RichText, Sense, Stroke, Ui};
+use egui::{pos2, vec2, FontId, Rect, RichText, Sense, Stroke, Ui};
 
 use crate::storage;
+use crate::ui::field::TextField;
+use crate::ui::font as uifont;
 use crate::ui::icons::{self, Icon};
+use crate::ui::motion;
 use crate::ui::theme::{Theme, TOUCH_TARGET};
 
 /// One visible row: a sub-folder or a `.pdf` file.
@@ -353,13 +356,13 @@ impl FilePicker {
             ui.ctx().request_repaint_after(Duration::from_millis(700));
         }
 
-        let text_col = ui.visuals().text_color();
         let all_mode = self.mode == Mode::AllPdfs;
+        let pad = 14.0;
 
-        // Header: up · title · close.
+        // Header: the way back (folders only), the title, close.
         egui::Frame::new()
             .fill(theme.bar_bg)
-            .inner_margin(egui::Margin::same(8))
+            .inner_margin(egui::Margin::symmetric(10, 8))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let parent = if all_mode {
@@ -367,20 +370,24 @@ impl FilePicker {
                     } else {
                         self.cwd.parent().map(Path::to_path_buf)
                     };
-                    if icons::button(
-                        ui,
-                        Icon::Up,
-                        theme.bar_text,
-                        egui::Color32::TRANSPARENT,
-                        TOUCH_TARGET * 0.8,
-                        parent.is_some(),
-                    )
-                    .clicked()
+                    if parent.is_some()
+                        && icons::button(
+                            ui,
+                            Icon::Up,
+                            theme.bar_text,
+                            egui::Color32::TRANSPARENT,
+                            TOUCH_TARGET,
+                            true,
+                        )
+                        .on_hover_text("Up one folder")
+                        .clicked()
                     {
                         nav = parent;
+                    } else if all_mode {
+                        ui.add_space(6.0);
                     }
                     let title = if all_mode {
-                        "All PDFs".to_owned()
+                        "Open a PDF".to_owned()
                     } else {
                         self.cwd
                             .file_name()
@@ -388,17 +395,16 @@ impl FilePicker {
                             .unwrap_or_else(|| self.cwd.display().to_string())
                     };
                     // Leave room for the close button on the right.
-                    let w = (ui.available_width() - TOUCH_TARGET * 0.8 - 12.0).max(40.0);
+                    let w = (ui.available_width() - TOUCH_TARGET - 8.0).max(40.0);
                     ui.allocate_ui_with_layout(
-                        vec2(w, TOUCH_TARGET * 0.8),
+                        vec2(w, TOUCH_TARGET),
                         egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
                             ui.add(
                                 egui::Label::new(
                                     RichText::new(title)
-                                        .color(theme.bar_text)
-                                        .size(18.0)
-                                        .strong(),
+                                        .font(FontId::new(22.0, uifont::semibold()))
+                                        .color(theme.bar_text),
                                 )
                                 .truncate(),
                             );
@@ -409,9 +415,10 @@ impl FilePicker {
                         Icon::Close,
                         theme.bar_text,
                         egui::Color32::TRANSPARENT,
-                        TOUCH_TARGET * 0.8,
+                        TOUCH_TARGET,
                         true,
                     )
+                    .on_hover_text("Close")
                     .clicked()
                     {
                         close = true;
@@ -419,123 +426,138 @@ impl FilePicker {
                 });
             });
 
-        ui.add_space(6.0);
+        ui.add_space(10.0);
 
-        // The search box: name filter, with a clear button and the keyboard.
-        let hint = if self.query.is_empty() {
-            "Search PDFs…"
-        } else {
-            ""
-        };
+        // Search: one rounded track, Arabic or Latin.
+        let inner_w = (ui.available_width() - 2.0 * pad).max(120.0);
         ui.horizontal(|ui| {
-            ui.add_space(8.0);
-            ui.spacing_mut().item_spacing.x = 6.0;
-            let clear = !self.query.is_empty();
-            let reserve = if clear { 70.0 } else { 20.0 };
-            let field_w = (ui.available_width() - reserve).max(80.0);
-            let mut edit = egui::TextEdit::singleline(&mut self.query)
-                .hint_text(hint)
-                .font(FontId::proportional(15.0));
-            if !self.field_focused {
-                let id = ui.auto_id_with("picker-search-field");
-                edit = edit.id(id);
-                if !ui.memory(|m| m.has_focus(id)) {
-                    ui.memory_mut(|m| m.request_focus(id));
-                }
-                self.field_focused = true;
-            }
-            ui.add_sized([field_w, 44.0], edit);
-            if clear
-                && icons::button(
-                    ui,
-                    Icon::Close,
-                    theme.bar_text_muted,
-                    egui::Color32::TRANSPARENT,
-                    44.0,
-                    true,
-                )
-                .on_hover_text("Clear")
-                .clicked()
-            {
-                self.query.clear();
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.add_space(pad);
+            let focus_now = !self.field_focused;
+            self.field_focused = true;
+            let id = ui.id().with("picker-search");
+            TextField::new(&mut self.query, id)
+                .hint("Search PDFs…")
+                .size(16.0)
+                .height(48.0)
+                .leading(Icon::Search)
+                .autofocus(focus_now)
+                .show(ui, theme, inner_w);
+        });
+
+        ui.add_space(10.0);
+
+        // What to list: everything on the device, or one folder at a time.
+        let mut new_mode: Option<Mode> = None;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.add_space(pad);
+            let selected = usize::from(!all_mode);
+            if let Some(i) = segmented(
+                ui,
+                theme,
+                "picker-view",
+                ["All PDFs", "Folders"],
+                selected,
+                inner_w.min(460.0),
+            ) {
+                new_mode = Some(if i == 0 { Mode::AllPdfs } else { Mode::Folders });
             }
         });
 
-        // View and order: all PDFs or folders, then name / date / size and
-        // the direction.
-        let mut new_mode: Option<Mode> = None;
+        ui.add_space(8.0);
+
+        // How to order it. The chips scroll sideways on a narrow screen
+        // instead of wrapping into each other.
         let mut new_sort: Option<SortKey> = None;
         let mut flip_dir = false;
-        ui.horizontal_wrapped(|ui| {
-            ui.add_space(8.0);
-            for (m, label) in [(Mode::AllPdfs, "All PDFs"), (Mode::Folders, "Folders")] {
-                let b = egui::Button::new(RichText::new(label).size(14.0))
-                    .selected(self.mode == m)
-                    .min_size(vec2(0.0, TOUCH_TARGET * 0.8));
-                if ui.add(b).clicked() {
-                    new_mode = Some(m);
-                }
-            }
-            ui.add_space(8.0);
-            for (k, label) in [
-                (SortKey::Name, "Name"),
-                (SortKey::Date, "Date"),
-                (SortKey::Size, "Size"),
-            ] {
-                let b = egui::Button::new(RichText::new(label).size(14.0))
-                    .selected(self.sort == k)
-                    .min_size(vec2(0.0, TOUCH_TARGET * 0.8));
-                if ui.add(b).clicked() {
-                    new_sort = Some(k);
-                }
-            }
-            let b = egui::Button::new(RichText::new(dir_label(self.sort, self.dir)).size(14.0))
-                .min_size(vec2(0.0, TOUCH_TARGET * 0.8));
-            if ui.add(b).on_hover_text("Reverse the order").clicked() {
-                flip_dir = true;
-            }
-        });
+        egui::ScrollArea::horizontal()
+            .id_salt("picker-sort")
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.add_space(pad - 8.0);
+                    for (k, label) in [
+                        (SortKey::Name, "Name"),
+                        (SortKey::Date, "Date"),
+                        (SortKey::Size, "Size"),
+                    ] {
+                        if chip(ui, theme, label, self.sort == k).clicked() {
+                            new_sort = Some(k);
+                        }
+                    }
+                    if chip(ui, theme, dir_label(self.sort, self.dir), false)
+                        .on_hover_text("Reverse the order")
+                        .clicked()
+                    {
+                        flip_dir = true;
+                    }
+                    ui.add_space(pad - 8.0);
+                });
+            });
 
         if !all_mode {
-            ui.horizontal_wrapped(|ui| {
-                ui.add_space(8.0);
-                for (name, path) in &self.shortcuts {
-                    let b = egui::Button::new(RichText::new(name).size(14.0))
-                        .min_size(vec2(0.0, TOUCH_TARGET * 0.8));
-                    if ui.add(b).clicked() {
-                        nav = Some(path.clone());
-                    }
-                }
+            ui.add_space(6.0);
+            egui::ScrollArea::horizontal()
+                .id_salt("picker-places")
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        ui.add_space(pad - 8.0);
+                        for (name, path) in &self.shortcuts {
+                            if chip(ui, theme, name, self.cwd == *path).clicked() {
+                                nav = Some(path.clone());
+                            }
+                        }
+                        ui.add_space(pad - 8.0);
+                    });
+                });
+            ui.horizontal(|ui| {
+                ui.add_space(pad);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(self.cwd.display().to_string())
+                            .color(theme.bar_text_muted)
+                            .size(12.0),
+                    )
+                    .truncate(),
+                );
             });
-            ui.add(
-                egui::Label::new(
-                    RichText::new(self.cwd.display().to_string())
-                        .color(theme.bar_text_muted)
-                        .size(12.0),
-                )
-                .truncate(),
-            );
         }
         ui.add_space(4.0);
 
         if !self.has_access {
-            egui::Frame::new()
-                .fill(theme.panel_bg)
-                .stroke(Stroke::new(1.0, theme.hairline))
-                .inner_margin(egui::Margin::same(10))
-                .show(ui, |ui| {
-                    ui.label(
-                        "To browse your files, allow ButterPDF to access storage. \
-                         Turn the switch on in the Settings page that opens, \
-                         then come back.",
-                    );
-                    if icons::text_button(ui, Icon::Shield, "Allow file access", theme, true)
-                        .on_hover_text("Opens the system storage-settings page")
-                        .clicked()
-                    {
-                        storage::request_access();
-                    }
-                });
+            ui.horizontal(|ui| {
+                ui.add_space(pad);
+                egui::Frame::new()
+                    .fill(theme.panel_bg)
+                    .stroke(Stroke::new(1.0, theme.hairline))
+                    .corner_radius(14)
+                    .inner_margin(egui::Margin::same(12))
+                    .show(ui, |ui| {
+                        ui.set_max_width((inner_w - 24.0).max(100.0));
+                        ui.label(
+                            RichText::new(
+                                "To list your PDFs, allow ButterPDF to access storage. \
+                                 Turn the switch on in the Settings page that opens, \
+                                 then come back.",
+                            )
+                            .color(theme.bar_text),
+                        );
+                        ui.add_space(6.0);
+                        if icons::text_button(ui, Icon::Shield, "Allow file access", theme, true)
+                            .on_hover_text("Opens the system storage-settings page")
+                            .clicked()
+                        {
+                            storage::request_access();
+                        }
+                    });
+            });
+            ui.add_space(6.0);
         }
 
         // What the search box lets through.
@@ -546,60 +568,83 @@ impl FilePicker {
             .filter(|e| q.is_empty() || e.key.contains(&q))
             .collect();
 
+        let mut browse_folders = false;
         if all_mode {
             if !self.scan_done {
-                ui.label(RichText::new("Looking for PDFs\u{2026}").color(theme.bar_text_muted));
+                ui.horizontal(|ui| {
+                    ui.add_space(pad);
+                    ui.add(egui::Spinner::new().size(16.0).color(theme.bar_text_muted));
+                    ui.label(RichText::new("Looking for PDFs…").color(theme.bar_text_muted));
+                });
             } else if self.all.is_empty() {
-                ui.label(
-                    RichText::new("No PDFs found on this device.").color(theme.bar_text_muted),
-                );
+                if empty_state(
+                    ui,
+                    theme,
+                    Icon::File,
+                    "No PDFs found",
+                    "Nothing on this device ends in .pdf. Browse your folders to look yourself.",
+                    Some("Browse folders"),
+                ) {
+                    browse_folders = true;
+                }
             } else if list.is_empty() {
-                ui.label(RichText::new("No PDFs match.").color(theme.bar_text_muted));
-            } else {
-                ui.label(
-                    RichText::new(format!("{} PDFs", list.len()))
-                        .color(theme.bar_text_muted)
-                        .size(12.0),
+                empty_state(
+                    ui,
+                    theme,
+                    Icon::Search,
+                    "No PDFs match",
+                    "Try a shorter name, or clear the search.",
+                    None,
                 );
+            } else {
+                ui.horizontal(|ui| {
+                    ui.add_space(pad);
+                    ui.label(
+                        RichText::new(format!("{} PDFs", list.len()))
+                            .color(theme.bar_text_muted)
+                            .size(12.5),
+                    );
+                });
             }
         } else if let Some(err) = &self.error {
-            ui.colored_label(egui::Color32::RED, err);
+            ui.horizontal(|ui| {
+                ui.add_space(pad);
+                ui.colored_label(theme.danger, err);
+            });
         } else if self.entries.is_empty() {
-            ui.label(RichText::new("No folders or PDFs here.").color(theme.bar_text_muted));
+            empty_state(
+                ui,
+                theme,
+                Icon::Folder,
+                "Nothing here",
+                "This folder has no PDFs and no sub-folders.",
+                None,
+            );
         } else if list.is_empty() {
-            ui.label(RichText::new("Nothing matches.").color(theme.bar_text_muted));
+            empty_state(
+                ui,
+                theme,
+                Icon::Search,
+                "Nothing matches",
+                "Try a shorter name, or clear the search.",
+                None,
+            );
         }
 
-        // The list fills the whole width: one column on a phone, a grid of
-        // cards as the screen gets wider.
+        // The list fills the whole width: one column on a phone, columns
+        // as the screen gets wider.
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
                 let avail = ui.available_width();
-                let cols = ((avail / 360.0).floor() as usize).clamp(1, 5);
+                let cols = ((avail / 400.0).floor() as usize).clamp(1, 4);
                 let cell_w = avail / cols as f32;
                 for chunk in list.chunks(cols) {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
                         for e in chunk {
-                            let icon = if e.is_dir { Icon::Folder } else { Icon::File };
-                            let detail = if e.is_dir {
-                                String::new()
-                            } else {
-                                let mut parts = Vec::new();
-                                if all_mode {
-                                    if let Some(dir) = e.path.parent().and_then(|p| p.file_name()) {
-                                        parts.push(dir.to_string_lossy().into_owned());
-                                    }
-                                }
-                                parts.push(fmt_size(e.size));
-                                let d = fmt_date(e.modified);
-                                if !d.is_empty() {
-                                    parts.push(d);
-                                }
-                                parts.join(" \u{b7} ")
-                            };
-                            if row(ui, theme, text_col, icon, &e.name, &detail, cell_w) {
+                            if file_row(ui, theme, e, all_mode, cell_w) {
                                 if e.is_dir {
                                     nav = Some(e.path.clone());
                                 } else {
@@ -609,10 +654,14 @@ impl FilePicker {
                         }
                     });
                 }
+                ui.add_space(24.0);
             });
 
         if let Some(m) = new_mode {
             self.mode = m;
+        }
+        if browse_folders {
+            self.mode = Mode::Folders;
         }
         if let Some(k) = new_sort {
             self.sort = k;
@@ -637,59 +686,279 @@ impl FilePicker {
     }
 }
 
-/// A full-width, touch-sized list row: a name (one line, ellipsised) and
-/// an optional muted detail line. Returns `true` when tapped.
-fn row(
+/// A pill the user can tap to pick a sort order or a place. The chosen one
+/// wears an accent wash and outline; the rest sit quietly on the track.
+fn chip(ui: &mut Ui, theme: &Theme, label: &str, selected: bool) -> egui::Response {
+    let color = if selected {
+        theme.accent
+    } else {
+        theme.bar_text
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), FontId::proportional(14.0), color);
+    let size = vec2(galley.size().x + 30.0, 38.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    if ui.is_rect_visible(rect) {
+        let fill = if selected {
+            theme.accent.gamma_multiply(0.14)
+        } else if resp.is_pointer_button_down_on() || resp.hovered() {
+            theme.hairline
+        } else {
+            theme.dial_bg
+        };
+        let p = ui.painter();
+        p.rect_filled(rect, 19.0, fill);
+        if selected {
+            p.rect_stroke(
+                rect,
+                19.0,
+                Stroke::new(1.5, theme.accent),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let pos = rect.center() - galley.size() / 2.0;
+        p.galley(pos, galley, color);
+    }
+    resp
+}
+
+/// Two choices on one track with a raised thumb that glides to the pick.
+/// Returns the index the user tapped, if it changed.
+fn segmented(
     ui: &mut Ui,
     theme: &Theme,
-    col: egui::Color32,
-    icon: Icon,
-    label: &str,
-    detail: &str,
+    name: &str,
+    labels: [&str; 2],
+    selected: usize,
     width: f32,
-) -> bool {
-    let h = if detail.is_empty() {
-        TOUCH_TARGET * 1.1
-    } else {
-        TOUCH_TARGET * 1.35
-    };
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, h), Sense::click());
-    if ui.is_rect_visible(rect) {
-        let p = ui.painter_at(rect);
-        if resp.is_pointer_button_down_on() || resp.hovered() {
-            p.rect_filled(rect, 0.0, theme.hairline.gamma_multiply(0.5));
+) -> Option<usize> {
+    let h = 46.0;
+    let (track, _) = ui.allocate_exact_size(vec2(width, h), Sense::hover());
+    let inset = 4.0;
+    let seg_w = (track.width() - 2.0 * inset) / 2.0;
+    let target = selected as f32;
+    let t = motion::spring(
+        ui.ctx(),
+        egui::Id::unique(("picker-seg", name)),
+        target,
+        target,
+        460.0,
+        32.0,
+    )
+    .clamp(-0.05, 1.05);
+
+    let p = ui.painter();
+    p.rect_filled(track, 23.0, theme.dial_bg);
+    let thumb = Rect::from_min_size(
+        pos2(track.left() + inset + t * seg_w, track.top() + inset),
+        vec2(seg_w, h - 2.0 * inset),
+    );
+    p.rect_filled(thumb, 19.0, theme.bar_bg);
+    p.rect_stroke(
+        thumb,
+        19.0,
+        Stroke::new(1.0, theme.hairline),
+        egui::StrokeKind::Inside,
+    );
+
+    let mut tapped = None;
+    for (i, label) in labels.iter().enumerate() {
+        let seg = Rect::from_min_size(
+            pos2(track.left() + inset + i as f32 * seg_w, track.top()),
+            vec2(seg_w, h),
+        );
+        let resp = ui.interact(seg, ui.id().with((name, i)), Sense::click());
+        if resp.clicked() && i != selected {
+            tapped = Some(i);
         }
-        icons::paint(ui, icon, rect.left_center() + vec2(26.0, 0.0), 9.0, col);
-        let text_w = (rect.width() - 52.0 - 12.0).max(20.0);
-        let one_line = |text: &str, size: f32, color: egui::Color32| {
-            let mut job = egui::text::LayoutJob::simple_singleline(
-                text.to_owned(),
-                FontId::proportional(size),
-                color,
-            );
-            job.wrap.max_width = text_w;
-            job.wrap.max_rows = 1;
-            job.wrap.break_anywhere = true;
-            p.layout_job(job)
-        };
-        let name = one_line(label, 16.0, col);
-        if detail.is_empty() {
-            let pos = rect.left_center() + vec2(52.0, -name.size().y / 2.0);
-            p.galley(pos, name, col);
+        let active = i == selected;
+        let (font, color) = if active {
+            (FontId::new(15.0, uifont::semibold()), theme.bar_text)
         } else {
-            let sub = one_line(detail, 12.0, theme.bar_text_muted);
-            let total = name.size().y + 2.0 + sub.size().y;
-            let top = rect.center().y - total / 2.0;
-            let x = rect.left() + 52.0;
-            let sub_y = top + name.size().y + 2.0;
-            p.galley(egui::pos2(x, top), name, col);
-            p.galley(egui::pos2(x, sub_y), sub, theme.bar_text_muted);
+            (FontId::proportional(15.0), theme.bar_text_muted)
+        };
+        let galley = ui
+            .painter()
+            .layout_no_wrap((*label).to_owned(), font, color);
+        let pos = seg.center() - galley.size() / 2.0;
+        ui.painter().galley(pos, galley, color);
+    }
+    tapped
+}
+
+/// A friendly nothing-here panel; the optional action returns `true` when
+/// tapped.
+fn empty_state(
+    ui: &mut Ui,
+    theme: &Theme,
+    icon: Icon,
+    title: &str,
+    detail: &str,
+    action: Option<&str>,
+) -> bool {
+    let mut tapped = false;
+    ui.add_space(28.0);
+    ui.vertical_centered(|ui| {
+        let (rect, _) = ui.allocate_exact_size(vec2(68.0, 68.0), Sense::hover());
+        ui.painter()
+            .rect_filled(rect, 22.0, theme.accent.gamma_multiply(0.12));
+        icons::paint(ui, icon, rect.center(), 14.0, theme.accent);
+        ui.add_space(12.0);
+        ui.label(
+            RichText::new(title)
+                .font(FontId::new(18.0, uifont::semibold()))
+                .color(theme.bar_text),
+        );
+        ui.add_space(2.0);
+        ui.scope(|ui| {
+            ui.set_max_width(320.0);
+            ui.label(RichText::new(detail).size(14.0).color(theme.bar_text_muted));
+        });
+        if let Some(label) = action {
+            ui.add_space(12.0);
+            if icons::text_button(ui, Icon::Folder, label, theme, true).clicked() {
+                tapped = true;
+            }
         }
-        p.line_segment(
-            [rect.left_bottom(), rect.right_bottom()],
-            Stroke::new(1.0, theme.hairline),
+    });
+    tapped
+}
+
+/// One file or folder: a document tile, the name, where it lives, and its
+/// size and date on the right. Arabic names hug the right edge of their
+/// column. Returns `true` when tapped.
+fn file_row(ui: &mut Ui, theme: &Theme, e: &Entry, show_parent: bool, width: f32) -> bool {
+    let h = 70.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, h), Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return resp.clicked();
+    }
+    let p = ui.painter_at(rect);
+    let down = resp.is_pointer_button_down_on();
+    if down || resp.hovered() {
+        p.rect_filled(
+            rect.shrink2(vec2(6.0, 3.0)),
+            14.0,
+            theme.accent.gamma_multiply(if down { 0.14 } else { 0.07 }),
         );
     }
+
+    // The tile: a document wears the accent, a folder stays neutral.
+    let tile = Rect::from_center_size(
+        pos2(rect.left() + 18.0 + 21.0, rect.center().y),
+        vec2(42.0, 48.0),
+    );
+    let (tile_fill, glyph, icon) = if e.is_dir {
+        (theme.hairline, theme.bar_text, Icon::Folder)
+    } else {
+        (theme.accent.gamma_multiply(0.13), theme.accent, Icon::File)
+    };
+    p.rect_filled(tile, 11.0, tile_fill);
+    icons::paint(ui, icon, tile.center(), 10.5, glyph);
+
+    // Size and date, right-aligned.
+    let one_line = |text: &str, font: FontId, color: egui::Color32, max_w: f32| {
+        let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
+        job.wrap.max_width = max_w;
+        job.wrap.max_rows = 1;
+        job.wrap.break_anywhere = true;
+        p.layout_job(job)
+    };
+    let right_edge = rect.right() - 18.0;
+    let text_limit = if e.is_dir {
+        icons::paint(
+            ui,
+            Icon::Next,
+            pos2(right_edge - 6.0, rect.center().y),
+            8.0,
+            theme.bar_text_muted,
+        );
+        right_edge - 26.0
+    } else {
+        let size_g = one_line(
+            &fmt_size(e.size),
+            FontId::proportional(13.5),
+            theme.bar_text,
+            120.0,
+        );
+        let date = fmt_date(e.modified);
+        let date_g = one_line(
+            &date,
+            FontId::proportional(12.0),
+            theme.bar_text_muted,
+            120.0,
+        );
+        let date_h = if date.is_empty() {
+            0.0
+        } else {
+            3.0 + date_g.size().y
+        };
+        let top = rect.center().y - (size_g.size().y + date_h) / 2.0;
+        let col_w = size_g.size().x.max(date_g.size().x);
+        let size_pos = pos2(right_edge - size_g.size().x, top);
+        let date_pos = pos2(right_edge - date_g.size().x, top + size_g.size().y + 3.0);
+        p.galley(size_pos, size_g, theme.bar_text);
+        if !date.is_empty() {
+            p.galley(date_pos, date_g, theme.bar_text_muted);
+        }
+        right_edge - col_w - 14.0
+    };
+
+    // Name, and the folder it sits in when the list spans every folder.
+    let left = tile.right() + 14.0;
+    let text_w = (text_limit - left).max(24.0);
+    let name = one_line(&e.name, FontId::proportional(16.0), theme.bar_text, text_w);
+    let place = if show_parent && !e.is_dir {
+        e.path
+            .parent()
+            .and_then(|d| d.file_name())
+            .map(|d| d.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let place_g = one_line(
+        &place,
+        FontId::proportional(12.5),
+        theme.bar_text_muted,
+        text_w,
+    );
+    let has_place = !place.is_empty();
+    let total = name.size().y
+        + if has_place {
+            3.0 + place_g.size().y
+        } else {
+            0.0
+        };
+    let top = rect.center().y - total / 2.0;
+    let name_x = if crate::text::has_rtl(&e.name) {
+        left + text_w - name.size().x
+    } else {
+        left
+    };
+    let name_h = name.size().y;
+    p.galley(pos2(name_x, top), name, theme.bar_text);
+    if has_place {
+        let place_x = if crate::text::has_rtl(&place) {
+            left + text_w - place_g.size().x
+        } else {
+            left
+        };
+        p.galley(
+            pos2(place_x, top + name_h + 3.0),
+            place_g,
+            theme.bar_text_muted,
+        );
+    }
+
+    p.line_segment(
+        [
+            pos2(left, rect.bottom() - 0.5),
+            pos2(rect.right() - 18.0, rect.bottom() - 0.5),
+        ],
+        Stroke::new(1.0, theme.hairline),
+    );
     resp.clicked()
 }
 

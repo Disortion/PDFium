@@ -7,6 +7,7 @@
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, RichText, Sense};
 
 use crate::search::SearchHit;
+use crate::ui::field::TextField;
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme::Theme;
 
@@ -36,7 +37,7 @@ pub fn show(ui: &mut egui::Ui, theme: &Theme, st: &mut SidebarState) -> Option<S
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            // -- The find field: input, clear, keyboard, close --
+            // -- The find field: input with its clear button, then close --
             let hint = if st.query.is_empty() {
                 if crate::text::has_rtl(&st.last_query) {
                     "ابحث…"
@@ -48,43 +49,21 @@ pub fn show(ui: &mut egui::Ui, theme: &Theme, st: &mut SidebarState) -> Option<S
             };
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                // Room for the close button, and for "clear" once there is
-                // something to clear.
-                let clear = !st.query.is_empty();
-                let reserve = if clear { 96.0 } else { 46.0 };
-                let field_w = (ui.available_width() - reserve).max(80.0);
-                let mut edit = egui::TextEdit::singleline(&mut st.query)
-                    .hint_text(hint)
-                    .font(FontId::proportional(15.0));
+                // Room for the close button; the field carries its own clear.
+                let field_w = (ui.available_width() - 46.0).max(80.0);
                 // Focus the field the frame after the panel opens, so
                 // typing (Arabic included) starts without a click.
-                if !st.was_focused {
-                    let id = ui.auto_id_with("find-field");
-                    edit = edit.id(id);
-                    if !ui.memory(|m| m.has_focus(id)) {
-                        ui.memory_mut(|m| m.request_focus(id));
-                    }
-                    st.was_focused = true;
-                }
-                let resp = ui.add_sized([field_w, 44.0], edit);
-                if resp.changed() {
+                let focus_now = !st.was_focused;
+                st.was_focused = true;
+                let out = TextField::new(&mut st.query, ui.id().with("find-field"))
+                    .hint(hint)
+                    .size(15.0)
+                    .height(44.0)
+                    .leading(Icon::Search)
+                    .autofocus(focus_now)
+                    .show(ui, theme, field_w);
+                if out.changed {
                     event = Some(SidebarEvent::QueryChanged(st.query.clone()));
-                }
-                if clear {
-                    let cleared = icons::button(
-                        ui,
-                        Icon::Close,
-                        theme.bar_text_muted,
-                        Color32::TRANSPARENT,
-                        44.0,
-                        true,
-                    )
-                    .on_hover_text("Clear")
-                    .clicked();
-                    if cleared {
-                        st.query.clear();
-                        event = Some(SidebarEvent::QueryChanged(String::new()));
-                    }
                 }
                 if icons::button(
                     ui,

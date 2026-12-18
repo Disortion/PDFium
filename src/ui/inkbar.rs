@@ -7,7 +7,7 @@
 //! `toolbar::show_ledge`), so a small board never pushes the palette over
 //! the page dial on the other side of the screen.
 
-use egui::{vec2, Color32, Sense, Stroke, Ui};
+use egui::{pos2, vec2, Align, Color32, Id, Layout, Order, Rect, Sense, Stroke, Ui, UiBuilder};
 
 use crate::ui::icons::{self, Icon};
 use crate::ui::ink::{InkStyle, Tool, PALETTE};
@@ -99,7 +99,7 @@ pub fn chips(
 ) -> Option<InkBarAction> {
     let mut action = None;
     // Pan sideways instead of clipping, same trick as the old full-width bar.
-    egui::ScrollArea::horizontal()
+    let out = egui::ScrollArea::horizontal()
         .id_salt("ink-chips")
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
         .auto_shrink([false, true])
@@ -111,6 +111,10 @@ pub fn chips(
                 ui.add_space(4.0);
             });
         });
+    // The ledge sizes itself to this next frame: no empty stretch of bar.
+    let natural = out.content_size.x;
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(natural_id(false), natural));
     action
 }
 
@@ -124,7 +128,7 @@ pub fn chips_column(
     surface: Surface,
 ) -> Option<InkBarAction> {
     let mut action = None;
-    egui::ScrollArea::vertical()
+    let out = egui::ScrollArea::vertical()
         .id_salt("ink-chips-column")
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
         .max_height(max_h)
@@ -135,6 +139,9 @@ pub fn chips_column(
                 ui.add_space(4.0);
             });
         });
+    let natural = out.content_size.y;
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(natural_id(true), natural));
     action
 }
 
@@ -202,6 +209,12 @@ fn chip_body(
     if icon_chip(ui, theme, Icon::Clear, "Clear", false) {
         *action = Some(InkBarAction::Clear);
     }
+}
+
+/// Where the chips leave their natural length (width for the row layout,
+/// height for the column), so the ledge can fit itself around them.
+fn natural_id(vertical: bool) -> Id {
+    Id::unique(("ink-chips-natural", vertical))
 }
 
 /// The "Done" button that closes the palette and starts drawing.
@@ -272,4 +285,204 @@ fn size_chip(ui: &mut Ui, theme: &Theme, style: &InkStyle, i: usize) -> bool {
     };
     p.circle_filled(rect.center(), radius, dot);
     resp.clicked()
+}
+
+// ---------------------------------------------------------------------------
+// The ink ledge: one shell for documents and boards
+// ---------------------------------------------------------------------------
+//
+// The bar is drawn by hand from two numbers: how present it is (it slides in
+// from below) and how open its palette is (a quick spring). Its rectangle is
+// worked out from those numbers in the same frame it is painted, and the
+// palette is laid out at its final size and clipped to the bar. So the frame
+// and every chip on it move together, frame by frame; nothing waits for last
+// frame's measurement, and nothing fades in behind the bar.
+
+/// Which part of the ledge the caller is asked to draw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    /// The pen button, which never moves.
+    Pen,
+    /// Everything the pen opens: separators, chips, Done.
+    Drawer,
+}
+
+/// Where and how far along the ledge is.
+pub struct Ledge<'a> {
+    /// Names the ledge for its ids and remembered size.
+    pub name: &'a str,
+    /// Bottom-left corner of the bar once it is fully shown.
+    pub anchor: egui::Pos2,
+    /// 0 hidden below the screen, 1 shown. May overshoot a little.
+    pub presence: f32,
+    /// 0 pen only, 1 palette fully open.
+    pub open: f32,
+    /// The most the bar may measure along its long axis.
+    pub max_len: f32,
+}
+
+/// Space the drawer needs around its chips (two separators, Done, gaps):
+/// only a first guess, the real figure is measured after the first frame.
+const ROW_EXTRAS: f32 = 120.0;
+const COLUMN_EXTRAS: f32 = 96.0;
+
+fn paint_shell(ui: &Ui, theme: &Theme, bar: Rect) {
+    let radius = egui::CornerRadius::same(22);
+    let p = ui.painter();
+    p.add(Theme::panel_shadow().as_shape(bar, radius));
+    p.rect_filled(bar, radius, theme.bar_bg);
+    p.rect_stroke(
+        bar,
+        radius,
+        Stroke::new(1.0, theme.hairline),
+        egui::StrokeKind::Inside,
+    );
+}
+
+/// The wide layout: the pen, then the palette growing out to the right.
+/// `body` is called once for the pen and once for the drawer (with the width
+/// the chips may use). Returns the bar's rectangle, or nothing when hidden.
+pub fn ledge_row(
+    ctx: &egui::Context,
+    theme: &Theme,
+    l: Ledge<'_>,
+    mut body: impl FnMut(&mut Ui, Part, f32),
+) -> Rect {
+    let (pad_x, pad_y, gap) = (10.0, 8.0, 8.0);
+    let pen = LEDGE_BUTTON;
+    let bar_h = pen + 2.0 * pad_y;
+    let collapsed = 2.0 * pad_x + pen;
+
+    let size_id = Id::unique(("ink-ledge-extent", l.name, false));
+    let chips_max = (l.max_len - collapsed - gap - ROW_EXTRAS).max(56.0);
+    let natural: Option<f32> = ctx.data(|d| d.get_temp(natural_id(false)));
+    let chips_w = natural.map_or(chips_max, |n| n.min(chips_max)).max(56.0);
+    let content_w: f32 = ctx
+        .data(|d| d.get_temp(size_id))
+        .unwrap_or(chips_w + ROW_EXTRAS);
+    let full = (collapsed + gap + content_w).min(l.max_len.max(collapsed));
+
+    let open = l.open.clamp(0.0, 1.0);
+    let width = collapsed + (full - collapsed) * open;
+    let slide = (1.0 - l.presence) * 70.0;
+    let bar = Rect::from_min_size(
+        pos2(l.anchor.x, l.anchor.y - bar_h + slide),
+        vec2(width, bar_h),
+    );
+
+    egui::Area::new(Id::unique(("ink-ledge", l.name, false)))
+        .order(Order::Foreground)
+        .fixed_pos(bar.min)
+        .interactable(l.presence > 0.002)
+        .show(ctx, |ui| {
+            ui.set_opacity(l.presence.clamp(0.0, 1.0));
+            ui.allocate_rect(bar, Sense::hover());
+            paint_shell(ui, theme, bar);
+
+            let pen_rect = Rect::from_min_size(
+                pos2(bar.left() + pad_x, bar.bottom() - pad_y - pen),
+                vec2(pen, pen),
+            );
+            let mut pen_ui = ui.new_child(UiBuilder::new().max_rect(pen_rect));
+            body(&mut pen_ui, Part::Pen, chips_w);
+
+            if open > 0.002 {
+                let rect = Rect::from_min_size(
+                    pos2(bar.left() + pad_x + pen + gap, bar.top() + pad_y),
+                    vec2(content_w, pen),
+                );
+                let mut drawer = ui.new_child(
+                    UiBuilder::new()
+                        .max_rect(rect)
+                        .layout(Layout::left_to_right(Align::Center)),
+                );
+                let visible =
+                    Rect::from_min_max(bar.min, pos2(bar.right() - pad_x * open, bar.bottom()));
+                drawer.set_clip_rect(visible.intersect(ui.clip_rect()));
+                drawer.spacing_mut().item_spacing.x = 4.0;
+                body(&mut drawer, Part::Drawer, chips_w);
+                let used = drawer.min_rect().width();
+                ctx.data_mut(|d| d.insert_temp(size_id, used));
+            }
+        });
+
+    if l.presence > 0.002 {
+        bar
+    } else {
+        Rect::NOTHING
+    }
+}
+
+/// The phone layout: the pen at the bottom, the palette standing up above it.
+/// Same contract as [`ledge_row`], with heights instead of widths.
+pub fn ledge_column(
+    ctx: &egui::Context,
+    theme: &Theme,
+    l: Ledge<'_>,
+    mut body: impl FnMut(&mut Ui, Part, f32),
+) -> Rect {
+    let (pad_x, pad_y, gap) = (8.0, 10.0, 6.0);
+    let pen = LEDGE_BUTTON;
+    let bar_w = 2.0 * pad_x + pen;
+    let collapsed = 2.0 * pad_y + pen;
+
+    let size_id = Id::unique(("ink-ledge-extent", l.name, true));
+    let chips_max = (l.max_len - collapsed - gap - COLUMN_EXTRAS).max(56.0);
+    let natural: Option<f32> = ctx.data(|d| d.get_temp(natural_id(true)));
+    let chips_h = natural.map_or(chips_max, |n| n.min(chips_max)).max(56.0);
+    let content_h: f32 = ctx
+        .data(|d| d.get_temp(size_id))
+        .unwrap_or(chips_h + COLUMN_EXTRAS);
+    let full = (collapsed + gap + content_h).min(l.max_len.max(collapsed));
+
+    let open = l.open.clamp(0.0, 1.0);
+    let height = collapsed + (full - collapsed) * open;
+    let slide = (1.0 - l.presence) * 70.0;
+    let bar = Rect::from_min_max(
+        pos2(l.anchor.x, l.anchor.y + slide - height),
+        pos2(l.anchor.x + bar_w, l.anchor.y + slide),
+    );
+
+    egui::Area::new(Id::unique(("ink-ledge", l.name, true)))
+        .order(Order::Foreground)
+        .fixed_pos(bar.min)
+        .interactable(l.presence > 0.002)
+        .show(ctx, |ui| {
+            ui.set_opacity(l.presence.clamp(0.0, 1.0));
+            ui.allocate_rect(bar, Sense::hover());
+            paint_shell(ui, theme, bar);
+
+            let pen_rect = Rect::from_min_size(
+                pos2(bar.left() + pad_x, bar.bottom() - pad_y - pen),
+                vec2(pen, pen),
+            );
+            let mut pen_ui = ui.new_child(UiBuilder::new().max_rect(pen_rect));
+            body(&mut pen_ui, Part::Pen, chips_h);
+
+            if open > 0.002 {
+                let bottom = pen_rect.top() - gap;
+                let rect = Rect::from_min_max(
+                    pos2(bar.left() + pad_x, bottom - content_h),
+                    pos2(bar.left() + pad_x + pen, bottom),
+                );
+                let mut drawer = ui.new_child(
+                    UiBuilder::new()
+                        .max_rect(rect)
+                        .layout(Layout::top_down(Align::Center)),
+                );
+                let visible =
+                    Rect::from_min_max(pos2(bar.left(), bar.top() + pad_y * open), bar.max);
+                drawer.set_clip_rect(visible.intersect(ui.clip_rect()));
+                drawer.spacing_mut().item_spacing.y = 4.0;
+                body(&mut drawer, Part::Drawer, chips_h);
+                let used = drawer.min_rect().height();
+                ctx.data_mut(|d| d.insert_temp(size_id, used));
+            }
+        });
+
+    if l.presence > 0.002 {
+        bar
+    } else {
+        Rect::NOTHING
+    }
 }

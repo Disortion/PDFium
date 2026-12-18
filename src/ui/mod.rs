@@ -3,6 +3,8 @@
 //! * [`theme`] — the color/sizing tokens (Edge chrome palette).
 //! * [`filepicker`] — in-app file browser (Android has no native dialog).
 //! * [`filedialog`] — native desktop open-file dialog, off the UI thread.
+//! * [`field`] — the text input (find box, file search), shaped and edited
+//!   by cosmic-text so Arabic carets, selection and IME behave.
 //! * [`ink`] / [`inkbar`] — pen tools, colours, the chip palette the left
 //!   ledge shows while a tool is active, and the edit history / hit
 //!   testing shared by every ink surface.
@@ -21,6 +23,7 @@
 //!   pen-with-barrel, palm rejection.
 //! * [`icons`] / [`lucide`] — Lucide icon geometry, stroked as polylines.
 
+pub mod field;
 pub mod filedialog;
 pub mod filepicker;
 pub mod font;

@@ -1,8 +1,8 @@
 [package]
 name = "butterpdf"
-version = "7.6.0"
+version = "7.8.0"
 edition = "2021"
-rust-version = "1.82"
+rust-version = "1.89"
 description = "ButterPDF — a fast, lightweight, MuPDF-powered PDF viewer with an Edge-inspired interface, built for touch screens (StarBoard and other Windows IWBs), with full RTL/Arabic support"
 license = "AGPL-3.0"
 repository = "https://github.com/Disortion/butterpdf"
@@ -63,6 +63,14 @@ eframe = { version = "0.38", default-features = false, features = [
 ] }
 
 # --- UI text layout -------------------------------------
+# Text input: cosmic-text shapes with a real OpenType engine, runs the
+# Unicode bidi algorithm, moves the caret in visual order and hit-tests taps
+# against shaped glyphs, so Arabic typing, selection and IME work properly
+# (egui's TextEdit mis-maps RTL carets). Only the fonts we embed are used:
+# no fontconfig, no system font scan.
+cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash"] }
+fontdb = { version = "0.23", default-features = false, features = ["std"] }
+unicode-script = "0.5"
 ttf-parser = "0.25"          # face metrics, coverage queries (font sanity)
 unicode-bidi = "0.3"         # BiDi algorithm for extracted text
 unicode-normalization = "0.1"  # NFC for search normalization
