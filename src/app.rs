@@ -796,7 +796,6 @@ impl App {
         // be published to the viewer afterwards.
         let mut floating: Vec<egui::Rect> = Vec::new();
         {
-            let mut pending: Vec<ToolbarAction> = Vec::new();
             let title = if self.board_mode {
                 format!("Whiteboard {}", self.board.board_label())
             } else {
@@ -852,10 +851,6 @@ impl App {
                             }
                         }
                     });
-            }
-
-            for a in pending.drain(..) {
-                self.apply_action(a);
             }
 
             // Phones: the find sidebar takes nearly the whole width instead
@@ -1029,7 +1024,10 @@ impl App {
             // with a tap on the page; with no page open it always shows.
             {
                 let chrome_hidden = self.ink_bar_hidden && on_page && !ink_active;
-                let mut on_action = |a: ToolbarAction| pending.push(a);
+                // Handled right below: the earlier `pending` queue is drained
+                // before the pill is drawn, so its taps need their own.
+                let mut pill_actions: Vec<ToolbarAction> = Vec::new();
+                let mut on_action = |a: ToolbarAction| pill_actions.push(a);
                 let rects = crate::ui::toolpill::show(
                     &ctx,
                     &self.theme,
@@ -1066,6 +1064,9 @@ impl App {
                     &mut on_action,
                 );
                 floating.extend(rects);
+                for a in pill_actions.drain(..) {
+                    self.apply_action(a);
+                }
             }
 
             if ink_active {

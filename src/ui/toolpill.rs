@@ -82,7 +82,14 @@ pub fn show(
 
     let screen = ctx.input(|i| i.content_rect());
     let slide = -(1.0 - presence) * (HEIGHT + TOP + 24.0);
-    let x0 = (screen.center().x - WIDTH / 2.0).max(screen.left() + 4.0);
+    // Wide or landscape screens: tucked into the top-left corner, out of the
+    // way of the page. Portrait phones: centred under the thumb's reach.
+    let corner = screen.width() > screen.height() || screen.width() >= 700.0;
+    let x0 = if corner {
+        screen.left() + 12.0
+    } else {
+        (screen.center().x - WIDTH / 2.0).max(screen.left() + 4.0)
+    };
     let pill = Rect::from_min_size(pos2(x0, TOP + slide), vec2(WIDTH, HEIGHT));
     let opacity = presence.clamp(0.0, 1.0);
     let mut new_menu = menu;
