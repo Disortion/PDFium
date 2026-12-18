@@ -72,6 +72,7 @@ fn render_produces_non_blank_bitmap() {
     let samples = pix.samples();
     assert_eq!(samples.len(), 400 * height as usize * 3);
     // Not all white: the ink must have landed.
+    #[allow(clippy::chunks_exact_to_as_chunks)]
     let dark = samples
         .chunks_exact(3)
         .filter(|px| px[0] < 200 || px[1] < 200 || px[2] < 200)
