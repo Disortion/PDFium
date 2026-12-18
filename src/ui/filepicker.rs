@@ -558,32 +558,35 @@ impl FilePicker {
         ui.add_space(4.0);
 
         if !self.has_access {
-            ui.horizontal(|ui| {
-                ui.add_space(pad);
-                egui::Frame::new()
-                    .fill(theme.panel_bg)
-                    .stroke(Stroke::new(1.0, theme.hairline))
-                    .corner_radius(14)
-                    .inner_margin(egui::Margin::same(12))
-                    .show(ui, |ui| {
-                        ui.set_width((inner_w - 24.0).max(100.0));
-                        ui.label(
+            // A top-down Frame (not inside a horizontal row) so the text wraps
+            // at the frame's width instead of running off the screen.
+            egui::Frame::new()
+                .fill(theme.panel_bg)
+                .stroke(Stroke::new(1.0, theme.hairline))
+                .corner_radius(14)
+                .inner_margin(egui::Margin::same(14))
+                .outer_margin(egui::Margin::symmetric(pad as i8, 0))
+                .show(ui, |ui| {
+                    ui.set_width((inner_w - 28.0).max(100.0));
+                    ui.add(
+                        egui::Label::new(
                             RichText::new(
                                 "To list your PDFs, allow ButterPDF to access storage. \
                                  Turn the switch on in the Settings page that opens, \
                                  then come back.",
                             )
                             .color(theme.bar_text),
-                        );
-                        ui.add_space(6.0);
-                        if icons::text_button(ui, Icon::Shield, "Allow file access", theme, true)
-                            .on_hover_text("Opens the system storage-settings page")
-                            .clicked()
-                        {
-                            storage::request_access();
-                        }
-                    });
-            });
+                        )
+                        .wrap(),
+                    );
+                    ui.add_space(8.0);
+                    if icons::text_button(ui, Icon::Shield, "Allow file access", theme, true)
+                        .on_hover_text("Opens the system storage-settings page")
+                        .clicked()
+                    {
+                        storage::request_access();
+                    }
+                });
             ui.add_space(6.0);
         }
 
