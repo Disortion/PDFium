@@ -13,13 +13,23 @@ categories = ["gui", "graphics"]
 
 [dependencies]
 wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "dx12", "metal", "vulkan", "wgsl"] }
-winit = "0.30.13"
+winit = { version = "0.30.13", features = ["android-native-activity"] }
 accesskit = "0.25.2"
 accesskit_winit = "0.34.2"
 cosmic-text = "0.19"
 zeno = "0.3.3"
 bytemuck = { version = "1.25", features = ["derive"] }
 pollster = "1"
-arboard = { version = "3", default-features = false }
 unicode-segmentation = "1"
 log = "0.4"
+
+# arboard has no Android backend; the crate does not even compile there, so
+# it is left out of the Android build and copying does nothing (see the
+# Clipboard in app.rs).
+[target.'cfg(not(target_os = "android"))'.dependencies]
+arboard = { version = "3", default-features = false }
+
+# run_android() takes the AndroidApp the framework passes to android_main;
+# the same version and backend winit 0.30 uses.
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity = { version = "0.6", features = ["native-activity"] }

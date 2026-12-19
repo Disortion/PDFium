@@ -231,6 +231,46 @@ struct Live {
     ime: Option<Rect>,
 }
 
+/// The system clipboard. arboard has no Android backend — the crate does
+/// not even compile there — so on Android copying and pasting do nothing.
+#[cfg(not(target_os = "android"))]
+#[derive(Default)]
+struct Clipboard {
+    inner: Option<arboard::Clipboard>,
+}
+
+#[cfg(not(target_os = "android"))]
+impl Clipboard {
+    fn copy(&mut self, text: &str) {
+        if self.inner.is_none() {
+            self.inner = arboard::Clipboard::new().ok();
+        }
+        if let Some(cb) = &mut self.inner {
+            let _ = cb.set_text(text.to_owned());
+        }
+    }
+
+    fn text(&mut self) -> Option<String> {
+        if self.inner.is_none() {
+            self.inner = arboard::Clipboard::new().ok();
+        }
+        self.inner.as_mut().and_then(|cb| cb.get_text().ok())
+    }
+}
+
+#[cfg(target_os = "android")]
+#[derive(Default)]
+struct Clipboard;
+
+#[cfg(target_os = "android")]
+impl Clipboard {
+    fn copy(&mut self, _text: &str) {}
+
+    fn text(&mut self) -> Option<String> {
+        None
+    }
+}
+
 struct Host<A: App> {
     app: A,
     ctx: Context,
@@ -241,7 +281,7 @@ struct Host<A: App> {
     start: Instant,
     last: Instant,
     info: FrameInfo,
-    clipboard: Option<arboard::Clipboard>,
+    clipboard: Clipboard,
     redraw: bool,
     was_animating: bool,
     error: Option<String>,
@@ -258,8 +298,35 @@ struct Host<A: App> {
 ///
 /// Returns an error when the window or the GPU cannot be set up.
 pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
-    let start = Instant::now();
     let el = EventLoop::<HostEvent>::with_user_event().build().map_err(|e| e.to_string())?;
+    run_with(el, options, app)
+}
+
+/// Android entry: runs `app` inside `android_main`.
+///
+/// On Android the event loop must be built from the
+/// [`android_activity::AndroidApp`] the framework passes to `android_main`,
+/// so use this there; [`run`] cannot create an event loop on Android.
+///
+/// # Errors
+///
+/// Returns an error when the window or the GPU cannot be set up.
+#[cfg(target_os = "android")]
+pub fn run_android(
+    android_app: android_activity::AndroidApp,
+    options: Options,
+    app: impl App + 'static,
+) -> Result<(), String> {
+    use winit::platform::android::EventLoopBuilderExtAndroid;
+    let mut builder = EventLoop::<HostEvent>::with_user_event();
+    builder.with_android_app(android_app);
+    let el = builder.build().map_err(|e| e.to_string())?;
+    run_with(el, options, app)
+}
+
+/// The shared body of [`run`] and [`run_android`].
+fn run_with(el: EventLoop<HostEvent>, options: Options, app: impl App + 'static) -> Result<(), String> {
+    let start = Instant::now();
     let mut host = Host {
         app,
         ctx: Context::new(),
@@ -270,7 +337,7 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         start,
         last: Instant::now(),
         info: FrameInfo::default(),
-        clipboard: None,
+        clipboard: Clipboard::default(),
         redraw: true,
         was_animating: false,
         error: None,
@@ -312,6 +379,8 @@ impl<A: App> Host<A> {
         })));
         // Must exist before the window is shown.
         let access = accesskit_winit::Adapter::with_event_loop_proxy(el, &window, self.proxy.clone());
+        // Android has no monitors to fit into; the window is the screen.
+        #[cfg(not(target_os = "android"))]
         fit_on_screen(&window);
         let instance = Gpu::instance();
         let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
@@ -491,14 +560,7 @@ impl<A: App> Host<A> {
     fn run_commands(&mut self, el: &ActiveEventLoop) {
         for c in std::mem::take(&mut self.ctx.host_commands) {
             match c {
-                HostCommand::Copy(s) => {
-                    if self.clipboard.is_none() {
-                        self.clipboard = arboard::Clipboard::new().ok();
-                    }
-                    if let Some(cb) = &mut self.clipboard {
-                        let _ = cb.set_text(s);
-                    }
-                }
+                HostCommand::Copy(s) => self.clipboard.copy(&s),
                 HostCommand::OpenUrl(u) => open_url(&u),
                 HostCommand::Close => el.exit(),
                 HostCommand::Hide => {
@@ -590,6 +652,12 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
         }
     }
 
+    fn suspended(&mut self, _: &ActiveEventLoop) {
+        // Android drops the window while the app is suspended; `resumed`
+        // builds it again. Drop the stale surface before it is gone.
+        self.live = None;
+    }
+
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, ev: WindowEvent) {
         if let Some(l) = &mut self.live {
             l.access.process_event(&l.window, &ev);
@@ -662,10 +730,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 let m = self.ctx.input.modifiers;
                 if let Some(k) = self.key(&event.logical_key) {
                     if k == Key::Char('v') && m.command {
-                        if self.clipboard.is_none() {
-                            self.clipboard = arboard::Clipboard::new().ok();
-                        }
-                        if let Some(t) = self.clipboard.as_mut().and_then(|c| c.get_text().ok()) {
+                        if let Some(t) = self.clipboard.text() {
                             self.events.push(Event::Paste(t));
                         }
                     } else {
@@ -732,6 +797,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
 }
 
 /// Center the window on its monitor, smaller if it would not fit.
+#[cfg(not(target_os = "android"))]
 fn fit_on_screen(window: &Window) {
     let Some(m) = window.current_monitor().or_else(|| window.primary_monitor()) else { return };
     let (area, at) = (m.size(), m.position());

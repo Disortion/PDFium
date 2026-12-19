@@ -257,6 +257,10 @@ impl TextEngine {
     pub fn new() -> Self {
         let mut db = fontdb::Database::new();
         db.load_system_fonts();
+        // fontdb has no Android case in load_system_fonts; the system
+        // fonts (Roboto and friends) live in /system/fonts.
+        #[cfg(target_os = "android")]
+        db.load_fonts_dir("/system/fonts");
         let has =
             |db: &fontdb::Database, name: &str| db.faces().any(|f| f.families.iter().any(|x| x.0 == name));
         let pick =
