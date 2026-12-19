@@ -14,6 +14,8 @@
 //! faces available and puts Arabic first in the fallback chain after the
 //! default.
 
+use std::sync::Arc;
+
 pub const LATIN_REGULAR: &[u8] = include_bytes!("../../assets/fonts/SourceSans3-Regular.ttf");
 pub const LATIN_SEMIBOLD: &[u8] = include_bytes!("../../assets/fonts/SourceSans3-Semibold.ttf");
 pub const DISPLAY_SEMIBOLD: &[u8] = include_bytes!("../../assets/fonts/SourceSerif4-Semibold.ttf");
