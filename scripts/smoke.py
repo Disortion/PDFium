@@ -139,7 +139,8 @@ def screenshot() -> tuple[tuple[int, int], bytes]:
 
 def mean_diff(a: tuple[tuple[int, int], bytes], b: tuple[tuple[int, int], bytes]) -> float:
     """Mean absolute difference over sampled RGB pairs, 0..255."""
-    (wa, ha, pa), (wb, hb, pb) = a, b
+    (wa, ha), pa = a
+    (wb, hb), pb = b
     assert (wa, ha) == (wb, hb), f"screenshots differ in size: {wa}x{ha} vs {wb}x{hb}"
     total = n = 0
     for i in range(0, len(pa), 16):  # every 4th pixel
