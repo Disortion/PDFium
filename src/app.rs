@@ -1023,7 +1023,10 @@ impl App {
             // hangs over the page while the chrome is showing and goes away
             // with a tap on the page; with no page open it always shows.
             {
-                let chrome_hidden = self.ink_bar_hidden && on_page && !ink_active;
+                // Out of the way of the file picker and the settings sheet.
+                let chrome_hidden = (self.ink_bar_hidden && on_page && !ink_active)
+                    || self.picker.is_open()
+                    || self.settings_open;
                 // Handled right below, in the frame the pill is drawn.
                 let mut pill_actions: Vec<ToolbarAction> = Vec::new();
                 let mut on_action = |a: ToolbarAction| pill_actions.push(a);
@@ -1081,7 +1084,7 @@ impl App {
                             canvas_rect.contains(p) && !floating.iter().any(|r| r.contains(p))
                         })
                 });
-                if tapped {
+                if tapped && !crate::ui::toolpill::swallowed_tap(&ctx) {
                     self.ink_bar_hidden = !self.ink_bar_hidden;
                 }
             }
@@ -1133,6 +1136,9 @@ impl App {
 
             // The settings page floats over whatever screen is showing.
             if self.settings_open {
+                // Its scrim swallows every touch: nothing under it may scroll,
+                // pan or draw (the viewer and the board refuse events here).
+                floating.push(ctx.input(|i| i.content_rect()));
                 let render_before = self.settings.render;
                 if let Some(mode) = crate::ui::settings::show(
                     &ctx,
@@ -1278,8 +1284,9 @@ impl App {
         // frame late at worst on the very first paint, which is fine:
         // they are static for a given palette/keypad state).
         if let Some(tab) = self.tabs.get_mut(self.active) {
-            tab.viewer.floating_rects = floating;
+            tab.viewer.floating_rects = floating.clone();
         }
+        self.board.floating_rects = floating;
         let ctrl = ctx.input(|i| i.modifiers.ctrl);
         if ctrl && ctx.input(|i| i.key_pressed(egui::Key::F)) && !self.board_mode {
             // Same path as the toolbar's find button, so the on-screen

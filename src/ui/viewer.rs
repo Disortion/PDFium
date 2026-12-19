@@ -1238,7 +1238,14 @@ impl Viewer {
         }
 
         // Wheel zoom (Ctrl+wheel) and plain-wheel scroll.
-        let scroll = ui.input(|i| i.smooth_scroll_delta);
+        // A wheel over floating chrome or a modal sheet belongs to that, not
+        // to the page underneath.
+        let wheel_blocked = pointer.is_some_and(|p| blocked.iter().any(|r| r.contains(p)));
+        let scroll = if wheel_blocked {
+            egui::Vec2::ZERO
+        } else {
+            ui.input(|i| i.smooth_scroll_delta)
+        };
         if scroll.y.abs() > 0.5 {
             if ui.input(|i| i.modifiers.ctrl) {
                 let factor = if scroll.y > 0.0 { 1.1 } else { 1.0 / 1.1 };

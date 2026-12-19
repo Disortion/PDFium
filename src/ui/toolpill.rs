@@ -50,6 +50,18 @@ fn menu_id() -> Id {
     Id::unique("tool-pill-menu")
 }
 
+fn swallow_id() -> Id {
+    Id::unique("tool-pill-swallow")
+}
+
+/// `true` just after a tap closed a card: the page must not treat that tap
+/// as "show / hide the chrome".
+pub fn swallowed_tap(ctx: &egui::Context) -> bool {
+    let now = ctx.input(|i| i.time);
+    ctx.data(|d| d.get_temp::<f64>(swallow_id()))
+        .is_some_and(|t| now - t < 0.5)
+}
+
 /// What the pill shows and acts on.
 pub struct PillView<'a> {
     /// The document or board name, shown at the top of the ⋯ card.
@@ -165,7 +177,7 @@ pub fn show(
                         ui.set_width(WIDTH - 2.0 * CARD_PAD);
                         ui.spacing_mut().item_spacing.y = 4.0;
                         match menu {
-                            Menu::Zoom => zoom_card(ui, theme, &view, on_action, &mut new_menu),
+                            Menu::Zoom => zoom_card(ui, theme, &view, on_action),
                             Menu::More => more_card(ui, theme, &view, on_action, &mut new_menu),
                             Menu::None => {}
                         }
@@ -184,6 +196,9 @@ pub fn show(
         });
         if outside {
             new_menu = Menu::None;
+            // The tap that dismissed the card must not also hide the pill.
+            let now = ctx.input(|i| i.time);
+            ctx.data_mut(|d| d.insert_temp(swallow_id(), now));
         }
     }
     if new_menu != menu {
@@ -312,7 +327,6 @@ fn zoom_card(
     theme: &Theme,
     view: &PillView<'_>,
     on_action: &mut dyn FnMut(ToolbarAction),
-    menu: &mut Menu,
 ) {
     let can_zoom = view.st.can_zoom;
     let inner_w = ui.available_width();
@@ -356,15 +370,12 @@ fn zoom_card(
     });
     if menu_row(ui, theme, Icon::File, "Actual size", can_zoom) {
         on_action(ToolbarAction::ActualSize);
-        *menu = Menu::None;
     }
     if menu_row(ui, theme, Icon::FitWidth, "Fit width", view.has_doc) {
         on_action(ToolbarAction::FitWidth);
-        *menu = Menu::None;
     }
     if menu_row(ui, theme, Icon::FitPage, "Fit page", view.has_doc) {
         on_action(ToolbarAction::FitPage);
-        *menu = Menu::None;
     }
 }
 
