@@ -1,542 +1,1607 @@
-//! ButterPDF's Liquid Glass interface (experimental), drawn with `rust-glass`.
+//! ButterPDF's Liquid Glass interface: the classic app, re-drawn.
 //!
-//! On the desktop it is a second program (`butterpdf-glass`, see
-//! `src/glass_main.rs`) beside the classic egui one; on Android both
-//! interfaces live inside the one `libbutterpdf.so` and `android_main`
-//! starts whichever `crate::ui_mode` names. Pages are rendered by the same
-//! MuPDF code the classic interface uses, on a worker thread, one image per
-//! page.
+//! The layout, the controls and the behaviour are the classic
+//! interface's (tabs, tool pill, ink ledges, whiteboard, find, settings,
+//! the file browser) — only the chrome is glass. The engine parts are
+//! shared with classic: the tile pipeline, the gesture engine, the ink
+//! model, search and storage all come from the same crate modules.
 //!
-//! It reads and zooms PDFs for now; ink, tabs and the whiteboard stay in
-//! the classic interface, one tap away ("Classic" on the bar). Glass needs
-//! a GPU with Vulkan (what the Android build uses), DirectX 12 or Metal; if
-//! the interface cannot start it hands control back to the classic one.
+//! On the desktop this is `butterpdf-glass`; on Android both interfaces
+//! live inside the one `libbutterpdf.so` and `android_main` starts
+//! whichever `crate::ui_mode` names. Glass needs a GPU with Vulkan
+//! (what the Android build uses), DirectX 12 or Metal; if the interface
+//! cannot start it hands control back to the classic one.
 
-use std::collections::{HashMap, HashSet};
+// Ending a painter's borrow of its Ui early is a deliberate pattern here
+// (layouts and responses interleave with painting); clippy misreads it.
+#![allow(clippy::drop_non_drop)]
+
+mod find;
+mod icons;
+mod ledge;
+mod osk;
+mod picker;
+mod pill;
+mod settings;
+mod splash;
+mod tabs;
+mod theme;
+mod viewer;
+mod whiteboard;
+
 use std::path::{Path, PathBuf};
-#[cfg(not(target_os = "android"))]
-use std::sync::mpsc::TryRecvError;
-use std::sync::mpsc::{channel, Receiver, Sender};
-#[cfg(not(target_os = "android"))]
 use std::time::Duration;
 
-#[cfg(target_os = "android")]
 use rust_glass::context::HostCommand;
+use rust_glass::input::Key;
 use rust_glass::prelude::*;
-#[cfg(not(target_os = "android"))]
-use rust_glass::widgets::scroll::set_scroll_offset;
-#[cfg(target_os = "android")]
-use rust_glass::widgets::scroll::{scroll_offset, set_scroll_offset};
-use rust_glass::Waker;
 
-#[cfg(target_os = "android")]
-mod android;
-#[cfg(target_os = "android")]
-use android::Browser;
-
-use crate::core::document::{engine_open, Document};
-use crate::core::render::render_page_rgba;
-#[cfg(not(target_os = "android"))]
+use crate::core::engine;
+use crate::core::loader::{self, OpenEvent};
+use crate::core::memory::{self, Governor, Pressure};
+use crate::search;
 use crate::ui::filedialog::FileDialog;
-use crate::ui_mode::{self, UiMode};
+use crate::ui::inkbar::InkBarAction;
+use crate::ui::sidebar::SidebarEvent;
+use crate::ui::tabs::TabAction;
+use crate::ui::theme::{Mode, Theme, TAB_BAR_HEIGHT, TOP_STRIP_HEIGHT};
+use crate::ui::toolbar::{LedgeView, ToolbarAction, ToolbarState};
+use crate::ui::viewer::RenderOpts;
 
-/// Gap under every page, in points.
-const GAP: f32 = 18.0;
-/// Pages never render wider than this many pixels; zooming past it enlarges.
-const MAX_RENDER_W: u32 = 3072;
-/// Most page images kept on the GPU.
-const KEEP_IMAGES: usize = 16;
-/// The glass bar floats at the top; on Android, drags that start below it
-/// scroll the pages (there is no wheel to do it for us).
-#[cfg(target_os = "android")]
-const BAR_BOTTOM: f32 = 100.0;
+use pill::{PillState, PillView};
+use viewer::Viewer;
+use whiteboard::Whiteboard;
 
-struct Job {
-    generation: u32,
-    path: PathBuf,
-    page: usize,
-    width: u32,
+/// Persisted preferences — the same file the classic interface reads and
+/// writes, so the two share themes, recents and reading spots.
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+#[serde(default)]
+struct Settings {
+    dark: bool,
+    theme: Option<Mode>,
+    sidebar_open: bool,
+    last_dir: Option<String>,
+    recent: Vec<String>,
+    /// Where each PDF was left, most recent first: (key, 0-based page).
+    reading_spots: Vec<(String, usize)>,
+    /// Render switches (placeholder previews, crisp scrolling, page
+    /// prefetch).
+    render: RenderOpts,
 }
 
-struct Done {
-    generation: u32,
-    page: usize,
-    width: u32,
-    result: Result<(u32, u32, Vec<u8>), String>,
-}
+/// How many (key, page) entries are kept.
+const MAX_SPOTS: usize = 300;
 
-/// Renders pages on its own thread. MuPDF contexts are per thread, so the
-/// worker opens the document itself; the UI thread never touches MuPDF.
-fn spawn_worker(waker: Option<Waker>) -> (Sender<Job>, Receiver<Done>) {
-    let (job_tx, job_rx) = channel::<Job>();
-    let (done_tx, done_rx) = channel::<Done>();
-    std::thread::Builder::new()
-        .name("glass-render".into())
-        .spawn(move || {
-            let mut open: Option<(PathBuf, mupdf::Document)> = None;
-            while let Ok(job) = job_rx.recv() {
-                let same = open.as_ref().is_some_and(|(p, _)| *p == job.path);
-                if !same {
-                    open = engine_open(&job.path).ok().map(|d| (job.path.clone(), d));
-                }
-                let result = match &open {
-                    Some((_, doc)) => render_page_rgba(doc, job.page, job.width),
-                    None => Err("the file could not be opened".to_owned()),
-                };
-                let _ = done_tx.send(Done {
-                    generation: job.generation,
-                    page: job.page,
-                    width: job.width,
-                    result,
-                });
-                if let Some(w) = &waker {
-                    w.wake();
-                }
-            }
+impl Settings {
+    /// The remembered page for a document, by the first key that is known.
+    fn spot(&self, keys: &[String]) -> Option<usize> {
+        keys.iter().find_map(|k| {
+            self.reading_spots
+                .iter()
+                .find(|(s, _)| s == k)
+                .map(|(_, page)| *page)
         })
-        .expect("spawn glass-render thread");
-    (job_tx, done_rx)
+    }
+
+    /// Remember `page` under every key. Returns whether anything changed.
+    fn set_spot(&mut self, keys: &[String], page: usize) -> bool {
+        let known = self.spot(keys);
+        if known == Some(page) || (known.is_none() && page == 0) {
+            return false;
+        }
+        self.reading_spots.retain(|(s, _)| !keys.contains(s));
+        for k in keys.iter().rev() {
+            self.reading_spots.insert(0, (k.clone(), page));
+        }
+        self.reading_spots.truncate(MAX_SPOTS);
+        true
+    }
+
+    fn path() -> Option<PathBuf> {
+        // Desktop: the OS per-user data dir. Android: NativeActivity
+        // sets no HOME, so `ProjectDirs` is None there and settings
+        // would silently never persist — fall back to the app's private
+        // files dir, registered by `platform_android` at startup.
+        #[cfg(target_os = "android")]
+        {
+            if let Some(dir) = crate::app::android_data_dir() {
+                return Some(dir.join("settings.json"));
+            }
+        }
+        directories::ProjectDirs::from("", "", "ButterPDF")
+            .map(|d| d.data_dir().join("settings.json"))
+    }
+
+    fn load() -> Self {
+        Self::path()
+            .and_then(|p| std::fs::read(p).ok())
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+
+    fn save(&self) {
+        if let Some(p) = Self::path() {
+            if let Some(dir) = p.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            if let Ok(json) = serde_json::to_vec_pretty(self) {
+                let _ = std::fs::write(p, json);
+            }
+        }
+    }
 }
 
-/// Round a pixel width up to a multiple of 128, so a zoom gesture does not
-/// ask for a new render on every frame.
-fn quantize(width_px: f32) -> u32 {
-    let w = width_px.max(128.0) as u32;
-    (w.div_ceil(128) * 128).min(MAX_RENDER_W)
+/// One open PDF: its viewer, its find state, and its loader.
+struct Tab {
+    viewer: Viewer,
+    sidebar: crate::ui::sidebar::SidebarState,
+    /// Countdown before the debounced find runs.
+    find_debounce: f64,
+    /// Answer from this tab's background search, while it runs.
+    find_rx: Option<flume::Receiver<Vec<search::SearchHit>>>,
+    /// Answers from this tab's background loader.
+    open_rx: Option<flume::Receiver<loader::OpenMessage>>,
+    /// Bumped per load attempt so stale loader answers are ignored.
+    gen: u64,
+    /// Display name of the file being opened (None when idle).
+    opening: Option<String>,
+    /// Path of the file being opened, recorded as "recent" once it loads.
+    opening_path: Option<PathBuf>,
+    /// Page to jump to once the document has loaded.
+    restore_page: Option<usize>,
+    /// Keys the reading position is filed under.
+    spot_keys: Vec<String>,
 }
 
-/// Where a widget sits, for logcat: the Android smoke test reads these
-/// and taps (`x,y,w,h` in points; a native window exposes no widget tree
-/// to uiautomator). Latest line wins — it is the settled layout.
-fn log_rect(what: &str, r: Rect) {
-    log::info!(
-        "glass rect {what} {:.0},{:.0},{:.0},{:.0}",
-        r.min.x,
-        r.min.y,
-        r.width(),
-        r.height()
-    );
+impl Tab {
+    fn new(theme_mode: Mode, render: RenderOpts) -> Self {
+        let mut viewer = Viewer::new(memory::FALLBACK_TILE_BUDGET);
+        viewer.render = render;
+        let _ = theme_mode;
+        Self {
+            viewer,
+            sidebar: crate::ui::sidebar::SidebarState::default(),
+            find_debounce: 0.0,
+            find_rx: None,
+            open_rx: None,
+            gen: 0,
+            opening: None,
+            opening_path: None,
+            restore_page: None,
+            spot_keys: Vec::new(),
+        }
+    }
 }
 
-fn overlaps(a: Rect, b: Rect) -> bool {
-    a.intersects(&b)
+/// What the save-confirmation dialog was opened for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ConfirmTarget {
+    /// The app is closing and ink in one or more tabs is unsaved.
+    Exit,
+    /// The tab with this source PDF is being closed with unsaved ink.
+    Tab { path: PathBuf },
 }
 
-struct GlassApp {
-    start: Vec<PathBuf>,
-    started: bool,
-    path: Option<PathBuf>,
-    doc: Option<Document>,
-    /// 1.0 fits the page to the window width.
-    zoom: f32,
-    page: usize,
-    goto: Option<usize>,
-    generation: u32,
-    images: HashMap<(usize, u32), ImageId>,
-    pending: HashSet<(usize, u32)>,
-    jobs: Option<Sender<Job>>,
-    done: Option<Receiver<Done>>,
-    #[cfg(not(target_os = "android"))]
+pub struct GlassApp {
+    tabs: Vec<Tab>,
+    /// Index of the tab on screen.
+    active: usize,
+    toolbar: ToolbarState,
+    theme: Theme,
+    theme_mode: Mode,
+    search_open: bool,
+    /// The ink bar stepped aside after a tap on the page with ink off.
+    ink_bar_hidden: bool,
+    settings: Settings,
+    settings_open: bool,
+    /// The whiteboard surface: a mode, not a tab.
+    board: Whiteboard,
+    board_mode: bool,
+    boards_dirty_since: Option<f64>,
+    status_message: String,
+    picker: picker::FilePicker,
+    exit_confirmation: Option<ConfirmTarget>,
+    exit_error: String,
+    /// When the remembered page last changed and is still unsaved.
+    pages_dirty_since: Option<f64>,
+    governor: Governor,
+    /// Native open-file dialog running on its own thread (desktop).
     dialog: Option<FileDialog>,
-    /// The Android file browser, while it is open (the desktop uses the
-    /// native dialog of the system instead).
-    #[cfg(target_os = "android")]
-    browser: Option<Browser>,
-    message: Option<String>,
+    theme_dirty: bool,
+    /// The tool pill's open card.
+    pill: PillState,
+    /// A tap that closed a card: not also a chrome toggle.
+    swallow_until: f64,
+}
+
+/// What the empty screen asked for.
+enum EmptyAction {
+    Open,
+    Recent(String),
 }
 
 impl GlassApp {
-    fn new(start: Vec<PathBuf>) -> Self {
-        Self {
-            start,
-            started: false,
-            path: None,
-            doc: None,
-            zoom: 1.0,
-            page: 0,
-            goto: None,
-            generation: 0,
-            images: HashMap::new(),
-            pending: HashSet::new(),
-            jobs: None,
-            done: None,
-            #[cfg(not(target_os = "android"))]
+    pub fn new(start_files: Vec<PathBuf>) -> Self {
+        let settings = Settings::load();
+        let theme_mode = settings.theme.unwrap_or_default();
+        let board = Self::data_dir()
+            .map(|d| Whiteboard::load(&d))
+            .unwrap_or_default();
+        let _ = engine::load_engine();
+        let mut app = Self {
+            tabs: Vec::new(),
+            active: 0,
+            toolbar: ToolbarState::default(),
+            theme: Theme::new(theme_mode),
+            theme_mode,
+            search_open: settings.sidebar_open,
+            ink_bar_hidden: false,
+            settings,
+            settings_open: false,
+            board,
+            board_mode: false,
+            boards_dirty_since: None,
+            status_message: String::new(),
+            picker: picker::FilePicker::default(),
+            exit_confirmation: None,
+            exit_error: String::new(),
+            pages_dirty_since: None,
+            governor: Governor::new(),
             dialog: None,
-            #[cfg(target_os = "android")]
-            browser: None,
-            message: None,
+            theme_dirty: true,
+            pill: PillState::default(),
+            swallow_until: 0.0,
+        };
+        for f in start_files {
+            app.open_path(f);
         }
+        app
     }
 
-    fn clear_images(&mut self, ctx: &mut Context) {
-        for id in self.images.values() {
-            ctx.remove_image(*id);
-        }
-        self.images.clear();
-        self.pending.clear();
-        self.generation = self.generation.wrapping_add(1);
+    /// The directory settings (and the whiteboard file) live in.
+    fn data_dir() -> Option<PathBuf> {
+        Settings::path().and_then(|p| p.parent().map(|d| d.to_path_buf()))
     }
 
-    fn open(&mut self, ctx: &mut Context, path: &Path) {
-        match Document::open(path) {
-            Ok(doc) => {
-                log::info!(
-                    "glass: opened {} pages from {}",
-                    doc.pages.len(),
-                    path.display()
-                );
-                self.clear_images(ctx);
-                self.doc = Some(doc);
-                self.path = Some(path.to_path_buf());
-                self.page = 0;
-                self.goto = Some(0);
-                self.zoom = 1.0;
-                self.message = None;
-            }
-            Err(e) => {
-                log::warn!("glass: could not open {}: {e}", path.display());
-                self.message = Some(format!("Could not open that file: {e}"));
-            }
-        }
+    fn set_status_message(&mut self, message: String) {
+        self.status_message = message;
     }
 
-    /// Take finished renders and upload them.
-    fn pump(&mut self, ctx: &mut Context) {
-        let mut finished = Vec::new();
-        if let Some(rx) = &self.done {
-            while let Ok(d) = rx.try_recv() {
-                finished.push(d);
-            }
-        }
-        for d in finished {
-            if d.generation != self.generation {
-                continue;
-            }
-            self.pending.remove(&(d.page, d.width));
-            match d.result {
-                Ok((w, h, rgba)) => {
-                    let id = ctx.add_image(w, h, rgba);
-                    if let Some(old) = self.images.insert((d.page, d.width), id) {
-                        ctx.remove_image(old);
-                    }
-                }
-                Err(e) => self.message = Some(e),
-            }
-            ctx.request_repaint();
-        }
-        // Keep memory bounded: drop the pages furthest from the one in view.
-        while self.images.len() > KEEP_IMAGES {
-            let current = self.page;
-            let far = self
-                .images
-                .keys()
-                .copied()
-                .max_by_key(|(p, _)| p.abs_diff(current));
-            match far {
-                Some(key) => {
-                    if let Some(id) = self.images.remove(&key) {
-                        ctx.remove_image(id);
-                    }
-                }
-                None => break,
-            }
-        }
+    /// The tab on screen, if any.
+    fn tab(&self) -> Option<&Tab> {
+        self.tabs.get(self.active)
     }
 
-    /// The best image already rendered for `page`: the wanted width if there
-    /// is one, otherwise the widest, shown scaled until the sharp one lands.
-    fn image_for(&self, page: usize, width: u32) -> Option<ImageId> {
-        if let Some(id) = self.images.get(&(page, width)) {
-            return Some(*id);
-        }
-        self.images
-            .iter()
-            .filter(|((p, _), _)| *p == page)
-            .max_by_key(|((_, w), _)| *w)
-            .map(|(_, id)| *id)
-    }
-
-    fn request(&mut self, page: usize, width: u32) {
-        let key = (page, width);
-        if self.images.contains_key(&key) || self.pending.contains(&key) || self.pending.len() >= 3
-        {
+    /// Start opening `path` in a new tab; a background thread reads the
+    /// file and `poll_open` swaps the result in as it arrives.
+    fn open_path(&mut self, path: PathBuf) {
+        // Opening a document from anywhere (empty screen, board) shows the
+        // document: the board gives way.
+        self.board_mode = false;
+        let already = self.tabs.iter().position(|t| {
+            t.viewer
+                .doc
+                .as_ref()
+                .and_then(|d| d.path.as_ref())
+                .is_some_and(|p| *p == path)
+        });
+        if let Some(i) = already {
+            self.activate_tab(i);
             return;
         }
-        let (Some(jobs), Some(path)) = (&self.jobs, &self.path) else {
-            return;
-        };
-        let job = Job {
-            generation: self.generation,
-            path: path.clone(),
-            page,
-            width,
-        };
-        if jobs.send(job).is_ok() {
-            self.pending.insert(key);
+        if let Some(cur) = self.tabs.get_mut(self.active) {
+            cur.viewer.pause_for_switch();
         }
-    }
-
-    /// Width of a page on screen, in points.
-    fn page_width(&self, screen_w: f32) -> f32 {
-        (screen_w - 32.0).clamp(240.0, 1100.0) * self.zoom
-    }
-
-    /// The scrolling column of pages.
-    fn pages(&mut self, ui: &mut Ui) {
-        // Android has no wheel: a finger drag scrolls the pages. A drag that
-        // starts on the bar leaves the bar alone.
-        #[cfg(target_os = "android")]
-        {
-            let (down, origin, delta) = {
-                let input = &ui.ctx.input;
-                (input.down, input.press_origin, input.delta)
-            };
-            if down && origin.y > BAR_BOTTOM {
-                let off = scroll_offset(ui, "pages");
-                set_scroll_offset(ui, "pages", off - delta);
-            }
-        }
-        let screen = ui.ctx.screen;
-        let ppp = ui.ctx.pixels_per_point;
-        let Some(doc) = self.doc.as_ref() else {
-            return;
-        };
-        let infos: Vec<(f32, f32)> = doc
-            .pages
-            .iter()
-            .map(|p| (p.width_pt, p.height_pt))
+        let mut tab = Tab::new(self.theme_mode, self.settings.render);
+        tab.gen = self.tabs.iter().map(|t| t.gen).max().unwrap_or(0) + 1;
+        tab.opening = Some(file_label(&path));
+        tab.opening_path = Some(path.clone());
+        tab.spot_keys = crate::storage::fingerprint(&path)
+            .into_iter()
+            .chain(std::iter::once(format!("path:{}", path.display())))
             .collect();
-        let w_pt = self.page_width(screen.width());
-        let content_w = (w_pt + 32.0).max(screen.width());
-        let heights: Vec<f32> = infos.iter().map(|(w, h)| w_pt * h / w.max(1.0)).collect();
-        let qw = quantize(w_pt * ppp);
+        tab.restore_page = self.settings.spot(&tab.spot_keys).filter(|&p| p > 0);
+        tab.open_rx = Some(loader::spawn(path, tab.gen));
+        self.status_message.clear();
+        self.tabs.push(tab);
+        self.active = self.tabs.len() - 1;
+    }
 
-        if let Some(target) = self.goto.take() {
-            let y: f32 = heights.iter().take(target).map(|h| h + GAP).sum();
-            set_scroll_offset(ui, "pages", vec2(0.0, y));
+    /// Bring tab `i` to the front, parking the one that was showing.
+    fn activate_tab(&mut self, i: usize) {
+        if i >= self.tabs.len() || i == self.active {
+            return;
         }
+        self.board_mode = false;
+        let budget = self.tile_budget();
+        if let Some(cur) = self.tabs.get_mut(self.active) {
+            cur.viewer.pause_for_switch();
+        }
+        self.active = i;
+        self.tabs[self.active].viewer.resume(budget);
+    }
 
-        let area = if content_w > screen.width() + 0.5 {
-            ScrollArea::both().content_width(content_w)
-        } else {
-            ScrollArea::new()
+    /// Close tab `i`; if it has unsaved ink, confirm first.
+    fn close_tab(&mut self, i: usize) {
+        let Some(tab) = self.tabs.get(i) else {
+            return;
         };
-        let near = screen.expand(screen.height() * 0.5);
-        let mid = screen.center().y;
-        let mut closest = (f32::MAX, self.page);
-        let mut wanted: Vec<usize> = Vec::new();
-        let whole = Rect::from_min_size(vec2(0.0, 0.0), vec2(1.0, 1.0));
+        if tab.viewer.has_unsaved_ink() {
+            if let Some(path) = tab.viewer.doc.as_ref().and_then(|d| d.path.clone()) {
+                self.exit_confirmation = Some(ConfirmTarget::Tab { path });
+                self.exit_error.clear();
+                return;
+            }
+        }
+        self.close_tab_now(i);
+    }
 
-        let this = &*self;
-        area.id("pages").insets(92.0, 40.0).show(ui, |ui| {
-            for (i, h) in heights.iter().enumerate() {
-                let slot = ui.allocate(vec2(content_w, h + GAP));
-                let page = Rect::from_min_size(
-                    vec2(slot.min.x + (content_w - w_pt) / 2.0, slot.min.y),
-                    vec2(w_pt, *h),
-                );
-                let d = (page.center().y - mid).abs();
-                if d < closest.0 {
-                    closest = (d, i);
+    /// Remember the page the active tab is on.
+    fn track_page(&mut self, now: f64) {
+        self.record_page(self.active, now);
+        if self
+            .pages_dirty_since
+            .is_some_and(|since| now - since >= 0.8)
+        {
+            self.flush_pages();
+        }
+    }
+
+    fn record_page(&mut self, i: usize, now: f64) {
+        let Some(tab) = self.tabs.get(i) else {
+            return;
+        };
+        if tab.opening.is_some()
+            || tab.restore_page.is_some()
+            || tab.spot_keys.is_empty()
+            || tab.viewer.doc.is_none()
+        {
+            return;
+        }
+        let page = tab.viewer.resume_page();
+        if self.settings.set_spot(&tab.spot_keys, page) {
+            self.pages_dirty_since = Some(now);
+        }
+    }
+
+    fn flush_pages(&mut self) {
+        if self.pages_dirty_since.take().is_some() {
+            self.settings.save();
+        }
+    }
+
+    /// Save the whiteboard a moment after it changes.
+    fn track_boards(&mut self, now: f64) {
+        if self.board.dirty {
+            self.boards_dirty_since = Some(now);
+            self.board.dirty = false;
+        }
+        if self
+            .boards_dirty_since
+            .is_some_and(|since| now - since >= 0.8)
+        {
+            self.flush_boards();
+        }
+    }
+
+    fn flush_boards(&mut self) {
+        if self.boards_dirty_since.take().is_some() {
+            if let Some(dir) = Self::data_dir() {
+                let _ = std::fs::create_dir_all(&dir);
+                if let Err(e) = self.board.save(&dir) {
+                    self.status_message = format!("Could not save the whiteboard: {e}");
                 }
-                if !overlaps(slot, near) {
+            }
+        }
+    }
+
+    /// Remove tab `i` outright, promoting its neighbour to the front.
+    fn close_tab_now(&mut self, i: usize) {
+        if i >= self.tabs.len() {
+            return;
+        }
+        self.record_page(i, 0.0);
+        self.flush_pages();
+        self.tabs.remove(i);
+        if self.tabs.is_empty() {
+            self.active = 0;
+        } else {
+            if i < self.active {
+                self.active -= 1;
+            }
+            self.active = self.active.min(self.tabs.len() - 1);
+            let budget = self.tile_budget();
+            self.tabs[self.active].viewer.resume(budget);
+        }
+    }
+
+    /// The tile budget the active tab may use right now.
+    fn tile_budget(&self) -> usize {
+        self.governor
+            .last
+            .as_ref()
+            .map(|r| r.budget)
+            .unwrap_or(memory::FALLBACK_TILE_BUDGET)
+    }
+
+    /// Handle loader answers for every tab that has one pending.
+    fn poll_open(&mut self, ctx: &mut Context) {
+        let mut failures: Vec<(usize, String)> = Vec::new();
+        let mut ink_error: Option<String> = None;
+        for i in 0..self.tabs.len() {
+            let Some(rx) = self.tabs[i].open_rx.clone() else {
+                continue;
+            };
+            while let Ok((generation, event)) = rx.try_recv() {
+                if generation != self.tabs[i].gen {
                     continue;
                 }
-                wanted.push(i);
-                let image = this.image_for(i, qw);
-                let mut p = ui.painter();
-                p.shadow(page, 6.0, 22.0, Color::rgba(0.0, 0.0, 0.0, 0.35));
-                match image {
-                    Some(id) => p.image(page, 6.0, id, whole, Color::WHITE),
-                    None => p.fill(page, 6.0, Color::WHITE),
+                match event {
+                    OpenEvent::First { doc, preview, ink } => {
+                        let workers = std::thread::available_parallelism()
+                            .map(|n| n.get().clamp(1, 2))
+                            .unwrap_or(2);
+                        let tab = &mut self.tabs[i];
+                        tab.viewer.open(ctx, doc, workers);
+                        for tile in preview {
+                            tab.viewer.cache.insert(tile);
+                        }
+                        match ink {
+                            Ok(strokes) => tab.viewer.load_ink(strokes),
+                            Err(e) => {
+                                tab.viewer.load_ink(Vec::new());
+                                ink_error =
+                                    Some(format!("Your saved drawings could not be loaded: {e}"));
+                            }
+                        }
+                        tab.sidebar.hits.clear();
+                        tab.sidebar.selected = None;
+                        tab.sidebar.last_query.clear();
+                        let name = tab
+                            .viewer
+                            .doc
+                            .as_ref()
+                            .map(|d| d.display_name())
+                            .unwrap_or_default();
+                        log::info!("glass: opened {} pages ({})", tab.viewer.page_count(), name);
+                        if let Some(path) = tab.opening_path.take() {
+                            let path_str = path.display().to_string();
+                            self.settings.recent.retain(|r| *r != path_str);
+                            self.settings.recent.insert(0, path_str);
+                            self.settings.recent.truncate(8);
+                            self.settings.last_dir = path.parent().map(|p| p.display().to_string());
+                            self.settings.save();
+                        }
+                        if let Some(page) = tab.restore_page.take() {
+                            if page < tab.viewer.page_count() {
+                                tab.viewer.jump_to_page_now(page);
+                            }
+                        }
+                        tab.opening = None;
+                    }
+                    OpenEvent::Pages(infos) => {
+                        self.tabs[i].viewer.set_page_infos(ctx, infos);
+                        self.tabs[i].open_rx = None;
+                    }
+                    OpenEvent::Failed(reason) => {
+                        if !failures.iter().any(|(j, _)| *j == i) {
+                            failures.push((i, reason));
+                        }
+                    }
                 }
             }
-        });
-        self.page = closest.1;
-        for i in wanted {
-            self.request(i, qw);
         }
+        // Removals shift indices, so failed tabs close from the end.
+        if !failures.is_empty() {
+            failures.sort_by_key(|&(i, _)| std::cmp::Reverse(i));
+            let mut names = Vec::with_capacity(failures.len());
+            let mut reasons = Vec::with_capacity(failures.len());
+            for (i, reason) in &failures {
+                let name = self
+                    .tabs
+                    .get(*i)
+                    .and_then(|t| t.opening.clone())
+                    .unwrap_or_else(|| "that file".into());
+                names.push(name);
+                reasons.push(reason.clone());
+            }
+            for (i, _) in &failures {
+                self.close_tab_now(*i);
+            }
+            let detail: Vec<String> = names
+                .into_iter()
+                .zip(reasons)
+                .map(|(n, r)| format!("Couldn't open {n}. {r}"))
+                .collect();
+            self.status_message = detail.join("  ");
+        }
+        if let Some(e) = ink_error {
+            self.status_message = e;
+        }
+    }
+
+    /// Collect the answer from the native open-file dialog, if any.
+    fn poll_dialog(&mut self) {
+        if let Some(d) = &self.dialog {
+            match d.poll() {
+                Ok(Some(path)) => {
+                    self.dialog = None;
+                    self.open_path(path);
+                }
+                Ok(None) => self.dialog = None, // cancelled
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.dialog = None,
+            }
+        }
+    }
+
+    /// Run (or schedule) the debounced find for every tab, and collect
+    /// finished searches.
+    fn poll_search(&mut self, dt: f64) {
+        for i in 0..self.tabs.len() {
+            if self.tabs[i].find_debounce > 0.0 {
+                self.tabs[i].find_debounce -= dt;
+                if self.tabs[i].find_debounce <= 0.0 {
+                    self.run_search(i);
+                }
+            }
+            let Some(rx) = self.tabs[i].find_rx.clone() else {
+                continue;
+            };
+            if let Ok(hits) = rx.try_recv() {
+                let first = hits.first().cloned();
+                self.tabs[i].sidebar.hits = hits;
+                self.tabs[i].find_rx = None;
+                if let Some(f) = first {
+                    self.select_hit(i, &f);
+                    self.tabs[i].sidebar.selected = Some(0);
+                }
+            }
+        }
+    }
+
+    fn run_search(&mut self, i: usize) {
+        let Some(doc) = self.tabs.get(i).and_then(|t| t.viewer.doc.clone()) else {
+            return;
+        };
+        let q = self.tabs[i].sidebar.query.trim().to_string();
+        self.tabs[i].sidebar.last_query = q.clone();
+        self.tabs[i].sidebar.hits.clear();
+        self.tabs[i].sidebar.selected = None;
+        if q.is_empty() {
+            self.tabs[i].viewer.set_hit(None, Vec::new());
+            return;
+        }
+        let path = doc.path.clone();
+        let (tx, rx) = flume::bounded::<Vec<search::SearchHit>>(1);
+        self.tabs[i].find_rx = Some(rx);
+        std::thread::spawn(move || {
+            let hits = path
+                .as_deref()
+                .and_then(|p| crate::core::document::engine_open(p).ok())
+                .map(|d| search::find_all(&d, &q))
+                .unwrap_or_default();
+            let _ = tx.send(hits);
+        });
+    }
+
+    fn select_hit(&mut self, i: usize, hit: &search::SearchHit) {
+        if let Some(tab) = self.tabs.get_mut(i) {
+            tab.viewer.scroll_to_page(hit.page, 600.0);
+        }
+        let Some(doc) = self.tabs.get(i).and_then(|t| t.viewer.doc.clone()) else {
+            return;
+        };
+        let Some(path) = doc.path.clone() else {
+            return;
+        };
+        let boxes = match crate::core::document::engine_open(&path) {
+            Ok(d) => match d.load_page(hit.page as i32) {
+                Ok(page) => {
+                    let pt = search::extract_page_text(&page, hit.page);
+                    search::hit_boxes(&pt, hit)
+                }
+                Err(_) => Vec::new(),
+            },
+            Err(_) => Vec::new(),
+        };
+        if let Some(tab) = self.tabs.get_mut(i) {
+            tab.viewer.set_hit(Some(hit.clone()), boxes);
+        }
+    }
+
+    /// Follow the memory governor.
+    fn apply_memory(&mut self, reading: memory::Reading) {
+        for (i, tab) in self.tabs.iter_mut().enumerate() {
+            if i == self.active {
+                tab.viewer.cache.set_budget(reading.budget);
+            } else if reading.pressure != Pressure::Panic {
+                tab.viewer.cache.trim_to(memory::BACKGROUND_TILE_BUDGET);
+            }
+            if reading.pressure == Pressure::Panic {
+                tab.viewer.cache.trim_to(memory::MIN_TILE_BUDGET / 2);
+            }
+        }
+    }
+
+    /// Switch the whole app to `mode` and remember it.
+    fn apply_theme(&mut self, mode: Mode) {
+        self.theme_mode = mode;
+        self.theme = Theme::new(mode);
+        self.theme_dirty = true;
+        self.settings.theme = Some(mode);
+        self.settings.dark = mode.is_dark();
+        self.settings.save();
+    }
+
+    /// Push the render switches into every viewer.
+    fn apply_render(&mut self) {
+        for tab in &mut self.tabs {
+            tab.viewer.render = self.settings.render;
+        }
+    }
+
+    /// Anything on screen still moving or loading?
+    fn needs_repaint_soon(&self) -> bool {
+        (self.board_mode && self.board.is_animating())
+            || self
+                .tab()
+                .is_some_and(|t| t.viewer.is_animating() || t.find_debounce > 0.0)
+            || self
+                .tabs
+                .iter()
+                .any(|t| t.open_rx.is_some() || t.find_rx.is_some())
+            || self.exit_confirmation.is_some()
+            || self.picker.is_open()
+            || self.dialog.is_some()
+    }
+
+    fn tick(&mut self, ctx: &mut Context) {
+        if self.theme_dirty {
+            theme::apply(ctx, &self.theme);
+            self.theme_dirty = false;
+        }
+        let dt = ctx.dt as f64;
+        self.poll_open(ctx);
+        self.poll_dialog();
+        self.poll_search(dt);
+        let now = ctx.time;
+        self.track_page(now);
+        self.track_boards(now);
+        let total_cache: usize = self.tabs.iter().map(|t| t.viewer.cache.bytes_used()).sum();
+        if let Some(reading) = self.governor.poll(now, total_cache) {
+            self.apply_memory(reading);
+        }
+
+        let mut floating: Vec<rust_glass::geometry::Rect> = Vec::new();
+        let screen = ctx.screen;
+
+        // Document tabs: the strip appears with the second open PDF.
+        if self.tabs.len() > 1 {
+            let strip = rust_glass::geometry::Rect::from_min_size(
+                screen.min,
+                rust_glass::geometry::vec2(screen.width(), TAB_BAR_HEIGHT),
+            );
+            let infos: Vec<crate::ui::tabs::TabInfo> = self
+                .tabs
+                .iter()
+                .map(|t| crate::ui::tabs::TabInfo {
+                    label: t
+                        .viewer
+                        .doc
+                        .as_ref()
+                        .map(|d| d.display_name())
+                        .or_else(|| t.opening.clone())
+                        .unwrap_or_else(|| "document".into()),
+                    loading: t.open_rx.is_some(),
+                    dirty: t.viewer.has_unsaved_ink(),
+                })
+                .collect();
+            if let Some(a) = tabs::show(ctx, strip, &self.theme, &infos, self.active) {
+                match a {
+                    TabAction::Activate(i) => self.activate_tab(i),
+                    TabAction::Close(i) => self.close_tab(i),
+                    TabAction::NewTab => self.apply_action(ctx, ToolbarAction::Open),
+                }
+            }
+        }
+        let top = if self.tabs.len() > 1 {
+            TAB_BAR_HEIGHT
+        } else {
+            0.0
+        };
+
+        // Phones: the find sidebar takes nearly the whole width instead
+        // of squeezing the page into a sliver.
+        let screen_w = screen.width();
+        let sidebar_w = if screen_w < 600.0 {
+            (screen_w - 48.0).max(200.0)
+        } else {
+            280.0
+        };
+        let mut sidebar_event = None;
+        if self.search_open && !self.board_mode {
+            let rect = rust_glass::geometry::Rect::from_min_size(
+                rust_glass::geometry::vec2(screen.min.x, screen.min.y + top),
+                rust_glass::geometry::vec2(sidebar_w, screen.height() - top),
+            );
+            if let Some(tab) = self.tabs.get_mut(self.active) {
+                tab.sidebar.searching = tab.find_rx.is_some();
+                let (ev, rects) = find::show(ctx, rect, &self.theme, &mut tab.sidebar);
+                sidebar_event = ev;
+                floating.extend(rects);
+            }
+        }
+        if let Some(ev) = sidebar_event {
+            match ev {
+                SidebarEvent::QueryChanged(_) => {
+                    if let Some(t) = self.tabs.get_mut(self.active) {
+                        t.find_debounce = 0.25;
+                    }
+                }
+                SidebarEvent::HitSelected(i) => {
+                    let hit = self
+                        .tabs
+                        .get(self.active)
+                        .and_then(|t| t.sidebar.hits.get(i).cloned());
+                    if let Some(h) = hit {
+                        self.select_hit(self.active, &h);
+                    }
+                    if screen_w < 600.0 {
+                        self.apply_action(ctx, ToolbarAction::SearchToggle(false));
+                    }
+                }
+                SidebarEvent::Close => {
+                    self.apply_action(ctx, ToolbarAction::SearchToggle(false));
+                }
+            }
+        }
+        let canvas_x = if self.search_open && !self.board_mode {
+            screen.min.x + sidebar_w
+        } else {
+            screen.min.x
+        };
+        let canvas = rust_glass::geometry::Rect::from_min_size(
+            rust_glass::geometry::vec2(canvas_x, screen.min.y + top),
+            rust_glass::geometry::vec2(
+                (screen.width() - sidebar_w).max(40.0),
+                screen.height() - top,
+            ),
+        );
+
+        let mut picked: Option<PathBuf> = None;
+        let mut empty_action: Option<EmptyAction> = None;
+        let mut ledge_actions: Vec<ToolbarAction> = Vec::new();
+        let mut ink_action: Option<InkBarAction> = None;
+        let title = if self.board_mode {
+            format!("Whiteboard {}", self.board.board_label())
+        } else {
+            match self.tabs.get(self.active) {
+                Some(t) if t.opening.is_some() => {
+                    format!(
+                        "Opening {}\u{2026}",
+                        t.opening.as_deref().unwrap_or_default()
+                    )
+                }
+                Some(t) => t
+                    .viewer
+                    .doc
+                    .as_ref()
+                    .map(|d| d.display_name())
+                    .unwrap_or_else(|| "ButterPDF".to_owned()),
+                None => "ButterPDF".to_owned(),
+            }
+        };
+        if self.picker.is_open() {
+            picked = self.picker.ui(ctx, canvas, &self.theme);
+        } else if self.board_mode {
+            let board = &mut self.board;
+            let theme = &self.theme;
+            region(ctx, "board-canvas", canvas, |ui| {
+                board.ui(ui, canvas, theme);
+            });
+            let hidden = self.ink_bar_hidden;
+            let board = &mut self.board;
+            let rects = board.show_ledge(ctx, canvas, &self.theme, hidden);
+            floating.extend(rects);
+        } else if self
+            .tabs
+            .get(self.active)
+            .is_none_or(|t| t.viewer.doc.is_none())
+        {
+            empty_action = empty_state(
+                ctx,
+                canvas,
+                &self.theme,
+                &self.settings.recent,
+                self.tabs
+                    .get(self.active)
+                    .and_then(|t| t.opening.as_deref()),
+            );
+        } else if let Some(tab) = self.tabs.get_mut(self.active) {
+            let viewer = &mut tab.viewer;
+            let theme = self.theme;
+            region(ctx, "page-canvas", canvas, |ui| {
+                viewer.ui(ui, canvas, &theme);
+            });
+            let view = LedgeView {
+                page: tab.viewer.current_page(600.0),
+                pages: tab.viewer.page_count(),
+                ink_on: tab.viewer.style.tool.draws(),
+                palette_open: tab.viewer.style.palette_open(),
+                ink_color: tab.viewer.style.color,
+                bar_hidden: self.ink_bar_hidden,
+            };
+            // Too narrow for the ledges (find sidebar open on a phone):
+            // leave them out rather than stack them.
+            if canvas.width() >= 160.0 {
+                let style = &mut tab.viewer.style;
+                let toolbar = &mut self.toolbar;
+                let (rects, ink) = ledge::show_ledge(
+                    ctx,
+                    canvas,
+                    &self.theme,
+                    toolbar,
+                    view,
+                    style,
+                    crate::ui::inkbar::Surface::Document,
+                    &mut |a| ledge_actions.push(a),
+                );
+                floating.extend(rects);
+                ink_action = ink;
+            }
+        }
+        match ink_action {
+            Some(InkBarAction::Clear) => {
+                if let Some(t) = self.tabs.get_mut(self.active) {
+                    t.viewer.clear_ink();
+                }
+            }
+            Some(InkBarAction::Done) => {
+                if let Some(t) = self.tabs.get_mut(self.active) {
+                    t.viewer.style.done();
+                }
+            }
+            None => {}
+        }
+        match empty_action {
+            Some(EmptyAction::Open) => self.apply_action(ctx, ToolbarAction::Open),
+            Some(EmptyAction::Recent(path)) => self.open_path(PathBuf::from(path)),
+            None => {}
+        }
+        if let Some(p) = picked {
+            self.open_path(p);
+        }
+
+        // With ink off, a tap on the page sends the ink bar away and the
+        // next tap brings it back.
+        let on_page = self.board_mode
+            || self
+                .tabs
+                .get(self.active)
+                .is_some_and(|t| t.viewer.doc.is_some());
+        let ink_active = if self.board_mode {
+            self.board.style.drawing_enabled()
+        } else {
+            self.tabs
+                .get(self.active)
+                .is_some_and(|t| t.viewer.style.tool.draws())
+        };
+        // The tool pill.
+        {
+            let chrome_hidden = (self.ink_bar_hidden && on_page && !ink_active)
+                || self.picker.is_open()
+                || self.settings_open
+                || self.search_open;
+            let pill = PillView {
+                title: &title,
+                st: crate::ui::toolbar::TopState {
+                    search_open: self.search_open,
+                    board_on: self.board_mode,
+                    can_undo: if self.board_mode {
+                        self.board.can_undo()
+                    } else {
+                        self.tab().is_some_and(|t| t.viewer.can_undo())
+                    },
+                    can_redo: if self.board_mode {
+                        self.board.can_redo()
+                    } else {
+                        self.tab().is_some_and(|t| t.viewer.can_redo())
+                    },
+                    can_zoom: self.board_mode || self.tab().is_some_and(|v| v.viewer.doc.is_some()),
+                },
+                zoom: if self.board_mode {
+                    self.board.zoom()
+                } else {
+                    self.tab().map(|t| t.viewer.zoom).unwrap_or(1.0)
+                },
+                has_doc: self.tab().is_some_and(|t| t.viewer.doc.is_some()) && !self.board_mode,
+            };
+            let st = &mut self.pill;
+            let (rects, swallowed) =
+                pill::show(ctx, &self.theme, !chrome_hidden, pill, st, &mut |a| {
+                    ledge_actions.push(a)
+                });
+            if swallowed {
+                self.swallow_until = now + 0.5;
+            }
+            floating.extend(rects);
+        }
+        for a in ledge_actions.drain(..) {
+            self.apply_action(ctx, a);
+        }
+
+        if ink_active {
+            self.ink_bar_hidden = false;
+        } else if on_page
+            && !self.picker.is_open()
+            && !self.settings_open
+            && self.exit_confirmation.is_none()
+        {
+            let tapped = ctx.input.pressed
+                && ctx
+                    .input
+                    .pointer
+                    .is_some_and(|p| canvas.contains(p) && !floating.iter().any(|r| r.contains(p)));
+            if tapped && now > self.swallow_until {
+                self.ink_bar_hidden = !self.ink_bar_hidden;
+            }
+        }
+
+        // The status banner.
+        if !self.status_message.is_empty() {
+            let drop_t = ctx.animate(Id::new("banner"), 1.0, Tuning::SMOOTH);
+            let banner_y = TOP_STRIP_HEIGHT + 20.0 - (1.0 - drop_t) * 40.0;
+            let width = (screen_w - 48.0).max(160.0);
+            let banner = rust_glass::geometry::Rect::from_center_size(
+                rust_glass::geometry::vec2(screen.center().x, banner_y + 24.0),
+                rust_glass::geometry::vec2(width, 56.0),
+            );
+            let mut dismissed = false;
+            let msg = self.status_message.clone();
+            let theme = &self.theme;
+            Panel::new("glass-banner", banner)
+                .order(Order::Modal)
+                .adaptive()
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing = 8.0;
+                        let layout = ui.layout_text(&msg, &TextStyle::new(15.0).wrap(width - 80.0));
+                        let at = ui.available().min;
+                        ui.painter().text(at, &layout, theme::gc(theme.bar_text));
+                        ui.reserve(vec2(0.0, layout.size.y));
+                        if icons::button(
+                            ui,
+                            theme,
+                            crate::ui::icons::Icon::Close,
+                            theme.bar_text,
+                            egui::Color32::TRANSPARENT,
+                            32.0,
+                            true,
+                            8.0,
+                        )
+                        .clicked()
+                        {
+                            dismissed = true;
+                        }
+                    });
+                });
+            floating.push(banner);
+            if dismissed {
+                self.status_message.clear();
+            }
+        }
+
+        // The settings page floats over whatever screen is showing.
+        if self.settings_open {
+            let render_before = self.settings.render;
+            let mut glass_switch = false;
+            let picked_mode = settings::show(
+                ctx,
+                &self.theme,
+                self.theme_mode,
+                &mut self.settings.render,
+                &mut self.settings_open,
+                &mut glass_switch,
+            );
+            if let Some(mode) = picked_mode {
+                self.apply_theme(mode);
+            }
+            if self.settings.render != render_before {
+                self.apply_render();
+                self.settings.save();
+            }
+            if glass_switch {
+                let files: Vec<PathBuf> = self
+                    .tabs
+                    .iter()
+                    .filter_map(|t| t.viewer.doc.as_ref().and_then(|d| d.path.clone()))
+                    .collect();
+                if crate::ui_mode::switch_to(crate::ui_mode::UiMode::Classic, &files) {
+                    ctx.host_commands.push(HostCommand::Close);
+                } else {
+                    self.set_status_message("Could not start the classic interface.".to_owned());
+                }
+            }
+        }
+
+        if let Some(target) = self.exit_confirmation.clone() {
+            self.confirm_dialog(ctx, &target);
+        }
+
+        // Publish this frame's floating-chrome rects to the viewer and the
+        // board (one frame late at worst on the very first paint).
+        let floating_eg: Vec<egui::Rect> = floating.iter().map(|r| theme::eg(*r)).collect();
+        if let Some(tab) = self.tabs.get_mut(self.active) {
+            tab.viewer.floating_rects = floating_eg.clone();
+        }
+        self.board.floating_rects = floating_eg;
+
+        self.shortcuts(ctx);
+    }
+
+    fn confirm_dialog(&mut self, ctx: &mut Context, target: &ConfirmTarget) {
+        let tab_index: Option<usize> = match target {
+            ConfirmTarget::Tab { path } => self
+                .tabs
+                .iter()
+                .position(|t| t.viewer.doc.as_ref().and_then(|d| d.path.as_ref()) == Some(path)),
+            ConfirmTarget::Exit => None,
+        };
+        if matches!(target, ConfirmTarget::Tab { .. }) && tab_index.is_none() {
+            self.exit_confirmation = None;
+            return;
+        }
+        let dirty_count = match target {
+            ConfirmTarget::Tab { .. } => 1,
+            ConfirmTarget::Exit => self
+                .tabs
+                .iter()
+                .filter(|t| t.viewer.has_unsaved_ink())
+                .count(),
+        };
+        let (body, save_label) = if dirty_count > 1 {
+            (
+                format!("You drew on {dirty_count} PDFs and have not saved yet."),
+                "Save all",
+            )
+        } else {
+            (
+                "You drew on this PDF and have not saved yet.\n\
+                 Save your drawings next to the PDF so they are here next time?"
+                    .to_owned(),
+                "Save",
+            )
+        };
+        let mut outcome: Option<Option<bool>> = None; // save?, don't save, keep editing
+        let error = self.exit_error.clone();
+        let theme = &self.theme;
+        let mut open = true;
+        modal(ctx, Id::new("glass-confirm"), &mut open, 420.0, |ui| {
+            ui.label(&body);
+            if !error.is_empty() {
+                ui.caption(&error);
+            }
+            ui.space(8.0);
+            ui.horizontal(|ui| {
+                ui.spacing = 8.0;
+                if icons::text_button(ui, crate::ui::icons::Icon::Save, save_label, theme, true)
+                    .clicked()
+                {
+                    outcome = Some(Some(true));
+                }
+                if icons::text_button(
+                    ui,
+                    crate::ui::icons::Icon::Close,
+                    "Don't save",
+                    theme,
+                    false,
+                )
+                .clicked()
+                {
+                    outcome = Some(Some(false));
+                }
+                if icons::text_button(
+                    ui,
+                    crate::ui::icons::Icon::Pen,
+                    "Keep editing",
+                    theme,
+                    false,
+                )
+                .clicked()
+                {
+                    outcome = Some(None);
+                }
+            });
+        });
+        if !open && outcome.is_none() {
+            outcome = Some(None);
+        }
+        if let Some(action) = outcome {
+            match action {
+                Some(save) => {
+                    if save {
+                        match target {
+                            ConfirmTarget::Exit => match self.save_all_annotations() {
+                                Ok(()) => {
+                                    self.exit_confirmation = None;
+                                    ctx.host_commands.push(HostCommand::Close);
+                                }
+                                Err(e) => self.exit_error = e,
+                            },
+                            ConfirmTarget::Tab { .. } => match tab_index {
+                                Some(i) => match self.save_tab_annotations(i) {
+                                    Ok(()) => {
+                                        self.exit_confirmation = None;
+                                        self.close_tab_now(i);
+                                    }
+                                    Err(e) => self.exit_error = e,
+                                },
+                                None => self.exit_confirmation = None,
+                            },
+                        }
+                    } else {
+                        self.exit_confirmation = None;
+                        match target {
+                            ConfirmTarget::Exit => {
+                                ctx.host_commands.push(HostCommand::Close);
+                            }
+                            ConfirmTarget::Tab { .. } => {
+                                if let Some(i) = tab_index {
+                                    self.close_tab_now(i);
+                                }
+                            }
+                        }
+                    }
+                }
+                None => {
+                    self.exit_confirmation = None;
+                    self.exit_error.clear();
+                }
+            }
+        }
+    }
+
+    /// Keyboard shortcuts, the classic set.
+    fn shortcuts(&mut self, ctx: &mut Context) {
+        let ctrl = ctx.input.modifiers.ctrl;
+        let shift = ctx.input.modifiers.shift;
+        let (f, o, b, comma, t, w, p, g, tab, plus, minus, z, y, esc, pgup, pgdn) = (
+            ctx.input.key(Key::Char('f')),
+            ctx.input.key(Key::Char('o')),
+            ctx.input.key(Key::Char('b')),
+            ctx.input.key(Key::Char(',')),
+            ctx.input.key(Key::Char('t')),
+            ctx.input.key(Key::Char('w')),
+            ctx.input.key(Key::Char('p')),
+            ctx.input.key(Key::Char('g')),
+            ctx.input.key(Key::Tab),
+            ctx.input.key(Key::Char('=')) || ctx.input.key(Key::Char('+')),
+            ctx.input.key(Key::Char('-')),
+            ctx.input.key(Key::Char('z')),
+            ctx.input.key(Key::Char('y')),
+            ctx.input.key(Key::Escape),
+            ctx.input.key(Key::PageUp),
+            ctx.input.key(Key::PageDown),
+        );
+        let mut digits = [false; 10];
+        for (slot, d) in digits.iter_mut().enumerate() {
+            *d = ctx.input.key(Key::Char(char::from(b'0' + slot as u8)));
+        }
+        if ctrl && f && !self.board_mode {
+            self.apply_action(ctx, ToolbarAction::SearchToggle(!self.search_open));
+        }
+        if ctrl && o {
+            self.open_file_dialog();
+        }
+        if ctrl && b {
+            self.apply_action(ctx, ToolbarAction::BoardToggle);
+        }
+        if ctrl && comma {
+            self.apply_action(ctx, ToolbarAction::Settings);
+        }
+        if ctrl && t {
+            self.apply_action(ctx, ToolbarAction::Open);
+        }
+        if ctrl && w {
+            self.close_tab(self.active);
+        }
+        if ctrl && p && !self.board_mode {
+            share_current(self);
+        }
+        if ctrl && g && !self.board_mode && self.tab().is_some() {
+            self.toolbar.open_keypad();
+        }
+        if self.tabs.len() > 1 && ctrl && tab {
+            let len = self.tabs.len();
+            let next = if shift {
+                (self.active + len - 1) % len
+            } else {
+                (self.active + 1) % len
+            };
+            self.activate_tab(next);
+        }
+        for (slot, pressed) in digits.iter().enumerate() {
+            if ctrl && *pressed && slot >= 1 && slot <= self.tabs.len() {
+                self.activate_tab(slot - 1);
+            }
+        }
+        if self.board_mode || self.tab().is_some_and(|t| t.viewer.doc.is_some()) {
+            if ctrl && plus {
+                self.apply_action(ctx, ToolbarAction::ZoomIn);
+            }
+            if ctrl && minus {
+                self.apply_action(ctx, ToolbarAction::ZoomOut);
+            }
+        }
+        if ctrl {
+            if y || (z && shift) {
+                self.apply_action(ctx, ToolbarAction::Redo);
+            } else if z {
+                self.apply_action(ctx, ToolbarAction::Undo);
+            }
+        }
+        if esc {
+            if self.settings_open {
+                self.settings_open = false;
+            } else if self.search_open {
+                self.search_open = false;
+            }
+        }
+        if pgup {
+            if self.board_mode {
+                self.board.prev_board();
+            } else if let Some(t) = self.tabs.get_mut(self.active) {
+                let h = t.viewer.canvas_height().max(1.0);
+                let p = t.viewer.current_page(h);
+                if p > 0 {
+                    t.viewer.scroll_to_page(p - 1, h);
+                }
+            }
+        }
+        if pgdn {
+            if self.board_mode {
+                self.board.next_board();
+            } else if let Some(t) = self.tabs.get_mut(self.active) {
+                let h = t.viewer.canvas_height().max(1.0);
+                let p = t.viewer.current_page(h);
+                if p + 1 < t.viewer.page_count() {
+                    t.viewer.scroll_to_page(p + 1, h);
+                }
+            }
+        }
+    }
+
+    /// Open the native "pick a PDF" dialog off the UI thread (desktop).
+    fn open_file_dialog(&mut self) {
+        self.dialog = Some(FileDialog::open());
+    }
+
+    /// Save the annotations of every tab with unsaved ink.
+    fn save_all_annotations(&mut self) -> Result<(), String> {
+        for i in 0..self.tabs.len() {
+            if self.tabs[i].viewer.has_unsaved_ink() {
+                self.save_tab_annotations(i)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Save one tab's annotations next to its PDF.
+    fn save_tab_annotations(&mut self, i: usize) -> Result<(), String> {
+        let path = self
+            .tabs
+            .get(i)
+            .and_then(|t| t.viewer.doc.as_ref())
+            .and_then(|doc| doc.path.clone())
+            .ok_or_else(|| "Cannot save annotations without a source PDF.".to_owned())?;
+        let ink = self.tabs[i].viewer.ink.clone();
+        crate::storage::save_annotations(&path, &ink)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        if let Some(t) = self.tabs.get_mut(i) {
+            t.viewer.mark_ink_saved();
+        }
+        Ok(())
+    }
+
+    fn apply_action(&mut self, _ctx: &mut Context, a: ToolbarAction) {
+        match a {
+            ToolbarAction::Open => {
+                if cfg!(target_os = "android") {
+                    // No native dialog reachable from a pure-native app:
+                    // use the in-app browser.
+                    let start = self
+                        .settings
+                        .last_dir
+                        .as_deref()
+                        .map(PathBuf::from)
+                        .unwrap_or_else(crate::storage::start_dir);
+                    self.picker.open(start);
+                } else {
+                    self.open_file_dialog();
+                }
+            }
+            ToolbarAction::Share => share_current(self),
+            ToolbarAction::SearchToggle(v) => {
+                self.search_open = v;
+                self.settings.sidebar_open = v;
+                self.settings.save();
+            }
+            ToolbarAction::Settings => {
+                self.settings_open = true;
+            }
+            ToolbarAction::BoardToggle => {
+                self.board_mode = !self.board_mode;
+                if !self.board_mode {
+                    self.board.style.done();
+                }
+            }
+            ToolbarAction::PageEnter(n) => {
+                if let Some(t) = self.tabs.get_mut(self.active) {
+                    t.viewer.scroll_to_page(n, 600.0);
+                }
+            }
+            ToolbarAction::PrevPage => {
+                if let Some(t) = self.tabs.get_mut(self.active) {
+                    let p = t.viewer.current_page(600.0);
+                    if p > 0 {
+                        t.viewer.scroll_to_page(p - 1, 600.0);
+                    }
+                }
+            }
+            ToolbarAction::NextPage => {
+                if let Some(t) = self.tabs.get_mut(self.active) {
+                    let p = t.viewer.current_page(600.0);
+                    if p + 1 < t.viewer.page_count() {
+                        t.viewer.scroll_to_page(p + 1, 600.0);
+                    }
+                }
+            }
+            ToolbarAction::ZoomIn => {
+                if self.board_mode {
+                    self.board.zoom_by(1.25);
+                } else if let Some(t) = self.tabs.get_mut(self.active) {
+                    let z = t.viewer.zoom * 1.25;
+                    t.viewer.set_zoom(z);
+                }
+            }
+            ToolbarAction::ZoomOut => {
+                if self.board_mode {
+                    self.board.zoom_by(1.0 / 1.25);
+                } else if let Some(t) = self.tabs.get_mut(self.active) {
+                    let z = t.viewer.zoom / 1.25;
+                    t.viewer.set_zoom(z);
+                }
+            }
+            ToolbarAction::ActualSize => {
+                if self.board_mode {
+                    self.board.set_zoom(1.0);
+                } else if let Some(t) = self.tabs.get_mut(self.active) {
+                    t.viewer.actual_size();
+                }
+            }
+            ToolbarAction::FitWidth => {
+                if let Some(t) = self.tabs.get_mut(self.active) {
+                    t.viewer.fit_width();
+                }
+            }
+            ToolbarAction::FitPage => {
+                if let Some(t) = self.tabs.get_mut(self.active) {
+                    t.viewer.fit_page();
+                }
+            }
+            ToolbarAction::InkClear => {
+                if self.board_mode {
+                    self.board.clear_ink();
+                } else if let Some(t) = self.tabs.get_mut(self.active) {
+                    t.viewer.clear_ink();
+                }
+            }
+            ToolbarAction::Undo => {
+                if self.board_mode {
+                    self.board.undo_ink();
+                } else if let Some(t) = self.tabs.get_mut(self.active) {
+                    t.viewer.undo_ink();
+                }
+            }
+            ToolbarAction::Redo => {
+                if self.board_mode {
+                    self.board.redo_ink();
+                } else if let Some(t) = self.tabs.get_mut(self.active) {
+                    t.viewer.redo_ink();
+                }
+            }
+            ToolbarAction::PenButton => {
+                if self.board_mode {
+                    self.board.style.pen_button();
+                } else if let Some(t) = self.tabs.get_mut(self.active) {
+                    t.viewer.style.pen_button();
+                }
+            }
+            ToolbarAction::InkDone => {
+                if self.board_mode {
+                    self.board.style.done();
+                } else if let Some(t) = self.tabs.get_mut(self.active) {
+                    t.viewer.style.done();
+                }
+            }
+        }
+    }
+}
+
+/// File name without the `.pdf` extension.
+fn file_label(path: &Path) -> String {
+    path.file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
+}
+
+/// The screen with no document: recent files first, then the open
+/// button — the classic empty screen, drawn in glass.
+fn empty_state(
+    ctx: &mut Context,
+    canvas: rust_glass::geometry::Rect,
+    theme: &Theme,
+    recent: &[String],
+    opening: Option<&str>,
+) -> Option<EmptyAction> {
+    let mut action = None;
+    let column = (canvas.width() - 32.0).clamp(240.0, 460.0);
+    let column_rect = rust_glass::geometry::Rect::from_center_size(
+        canvas.center(),
+        rust_glass::geometry::vec2(column, (canvas.height() - 32.0).max(200.0)),
+    );
+    region(ctx, "glass-empty", column_rect, |ui| {
+        ui.vertical(column, |ui| {
+            let stack = if opening.is_some() {
+                32.0 + 12.0 + 26.0
+            } else {
+                let mut h = 44.0 + 6.0 + 24.0 + 20.0 + 60.0;
+                if !recent.is_empty() {
+                    h += 28.0 + 20.0 + 4.0 + recent.len().min(5) as f32 * 52.0;
+                }
+                h
+            };
+            ui.space(((column_rect.height() - stack) * 0.5).max(0.0));
+            if let Some(name) = opening {
+                ui.spinner();
+                ui.space(12.0);
+                ui.secondary(&format!("Opening {name}\u{2026}"));
+                return;
+            }
+            let title =
+                ui.layout_text("Open a PDF", &TextStyle::new(34.0).weight(Weight::Semibold));
+            let at = ui.available().min;
+            let mut p = ui.painter();
+            p.text(at, &title, theme::gc(theme.bar_text));
+            drop(p);
+            ui.reserve(vec2(0.0, title.size.y + 6.0));
+            ui.secondary("Drop a file on this window, or choose one.");
+            ui.space(20.0);
+            if !recent.is_empty() {
+                ui.caption("Recent");
+                ui.space(4.0);
+                for path in recent.iter().take(5) {
+                    let p = Path::new(path);
+                    let label = ui.layout_text(&file_label(p), &TextStyle::new(17.0));
+                    let place = ui.layout_text(
+                        &p.parent()
+                            .map(|d| d.display().to_string())
+                            .unwrap_or_default(),
+                        &TextStyle::new(13.0),
+                    );
+                    let resp = ui
+                        .allocate_response(rust_glass::geometry::vec2(column, 52.0), Sense::Click);
+                    let mut p = ui.painter();
+                    if resp.hovered {
+                        p.fill(resp.rect, Corner::Radius(12.0), theme::gc(theme.bar_bg));
+                    }
+                    p.text(
+                        rust_glass::geometry::vec2(
+                            resp.rect.min.x + 14.0,
+                            resp.rect.center().y - 20.0,
+                        ),
+                        &label,
+                        theme::gc(theme.bar_text),
+                    );
+                    p.text(
+                        rust_glass::geometry::vec2(
+                            resp.rect.min.x + 14.0,
+                            resp.rect.center().y + 4.0,
+                        ),
+                        &place,
+                        theme::gc(theme.bar_text_muted),
+                    );
+                    if resp.clicked() {
+                        action = Some(EmptyAction::Recent(path.clone()));
+                    }
+                }
+                ui.space(20.0);
+            }
+            if icons::text_button(ui, crate::ui::icons::Icon::Open, "Open PDF", theme, true)
+                .clicked()
+            {
+                action = Some(EmptyAction::Open);
+            }
+        });
+    });
+    action
+}
+
+/// Share the open PDF.
+fn share_current(app: &mut GlassApp) {
+    let Some(p) = app
+        .tabs
+        .get(app.active)
+        .and_then(|t| t.viewer.doc.as_ref())
+        .and_then(|d| d.path.clone())
+    else {
+        return;
+    };
+    #[cfg(target_os = "android")]
+    {
+        if let Err(e) = crate::platform_android::share_pdf(&p) {
+            app.set_status_message(format!("Could not share: {e}"));
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let quoted = p.display().to_string().replace('\'', "''");
+        let ok = std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                &format!("Set-Clipboard -LiteralPath '{quoted}'"),
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .is_ok_and(|s| s.success());
+        app.set_status_message(if ok {
+            "File copied. Paste it into an email or a chat to share it.".to_owned()
+        } else {
+            "Could not copy the file to the clipboard.".to_owned()
+        });
+    }
+    #[cfg(not(any(target_os = "android", target_os = "windows")))]
+    {
+        let dir = p.parent().map(Path::to_path_buf).unwrap_or(p);
+        let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
     }
 }
 
 impl App for GlassApp {
-    fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
-        if !self.started {
-            self.started = true;
-            let (jobs, done) = spawn_worker(ctx.waker());
-            self.jobs = Some(jobs);
-            self.done = Some(done);
-            if let Some(first) = self.start.first().cloned() {
-                self.open(ctx, &first);
-            }
-        }
-        self.pump(ctx);
-
-        #[cfg(not(target_os = "android"))]
-        if let Some(dialog) = self.dialog.take() {
-            match dialog.poll() {
-                Ok(Some(path)) => self.open(ctx, &path),
-                Ok(None) | Err(TryRecvError::Disconnected) => {}
-                Err(TryRecvError::Empty) => {
-                    self.dialog = Some(dialog);
-                    ctx.request_repaint_after(Duration::from_millis(150));
-                }
-            }
-        }
-
-        // Something colourful for the glass to bend.
-        let screen = ctx.screen;
-        ctx.background().gradient(
-            screen.expand(64.0),
-            0.0,
-            Color::INDIGO,
-            Color::ORANGE,
-            vec2(0.5, 0.5),
-        );
-
-        let mut open_clicked = false;
-        let mut zoom_by = 1.0_f32;
-        let mut step: i32 = 0;
-        let mut classic = false;
-
-        if self.doc.is_some() {
-            region(ctx, "page-region", screen, |ui| self.pages(ui));
-
-            let width = (screen.width() - 24.0).min(600.0);
-            let bar =
-                Rect::from_center_size(vec2(screen.center().x, 14.0 + 28.0), vec2(width, 56.0));
-            let total = self.doc.as_ref().map_or(0, |d| d.pages.len());
-            let label = format!("{} / {}", self.page + 1, total);
-            let zoom_label = format!("{:.0}%", self.zoom * 100.0);
-            // Five icons, the two labels and "Classic" do not fit a narrow
-            // screen (a phone in portrait is ~390 points): the Classic
-            // button ended up off screen entirely. On narrow screens the
-            // labels go — the icons stay.
-            let narrow = screen.width() < 420.0;
-            Panel::new("glass-bar", bar).padding(8.0).show(ctx, |ui| {
-                ui.horizontal_centered(|ui| {
-                    if ui.icon_button(Icon::Folder).clicked() {
-                        open_clicked = true;
-                    }
-                    if ui.icon_button(Icon::Minus).clicked() {
-                        zoom_by = 0.8;
-                    }
-                    if !narrow {
-                        ui.label(&zoom_label);
-                    }
-                    if ui.icon_button(Icon::Plus).clicked() {
-                        zoom_by = 1.25;
-                    }
-                    if ui.icon_button(Icon::ChevronLeft).clicked() {
-                        step = -1;
-                    }
-                    if !narrow {
-                        ui.label(&label);
-                    }
-                    if ui.icon_button(Icon::ChevronRight).clicked() {
-                        step = 1;
-                    }
-                    let classic_button = ui.button("Classic");
-                    if classic_button.clicked() {
-                        classic = true;
-                    }
-                    log_rect("bar-classic", classic_button.rect);
-                });
-            });
-        } else {
-            let card = Rect::from_center_size(screen.center(), vec2(360.0, 230.0));
-            let note = self.message.clone();
-            let (mut open_rect, mut classic_rect) = (None, None);
-            Panel::new("welcome", card).padding(24.0).show(ctx, |ui| {
-                ui.heading("ButterPDF");
-                ui.secondary("Liquid Glass edition");
-                ui.space(14.0);
-                let open = ui.prominent_button("Open a PDF");
-                if open.clicked() {
-                    open_clicked = true;
-                }
-                open_rect = Some(open.rect);
-                let classic_button = ui.button("Classic interface");
-                if classic_button.clicked() {
-                    classic = true;
-                }
-                classic_rect = Some(classic_button.rect);
-                if let Some(n) = &note {
-                    ui.space(8.0);
-                    ui.caption(n);
-                }
-            });
-            if let (Some(o), Some(c)) = (open_rect, classic_rect) {
-                log_rect("open", o);
-                log_rect("welcome-classic", c);
-            }
-        }
-
-        if open_clicked {
-            #[cfg(target_os = "android")]
-            {
-                self.browser = Some(Browser::open());
-            }
-            #[cfg(not(target_os = "android"))]
-            if self.dialog.is_none() {
-                self.dialog = Some(FileDialog::open());
-                ctx.request_repaint_after(Duration::from_millis(150));
-            }
-        }
-
-        #[cfg(target_os = "android")]
-        {
-            let browser = self.browser.as_mut().map(|b| (b.show(ctx), b.closed()));
-            if let Some((picked, closed)) = browser {
-                if picked.is_some() || closed {
-                    if let Some(path) = picked {
-                        self.open(ctx, &path);
-                    }
-                    self.browser = None;
-                }
-            }
-        }
-
-        if (zoom_by - 1.0).abs() > f32::EPSILON {
-            self.zoom = (self.zoom * zoom_by).clamp(0.5, 4.0);
-        }
-        if step != 0 {
-            let last = self
-                .doc
-                .as_ref()
-                .map_or(0, |d| d.pages.len().saturating_sub(1));
-            let target = (self.page as i32 + step).clamp(0, last as i32) as usize;
-            self.goto = Some(target);
-        }
-        if classic {
-            let files: Vec<PathBuf> = self.path.iter().cloned().collect();
-            // On Android both interfaces are this process: remember the
-            // choice, bring the classic activity up, and end this one.
-            #[cfg(target_os = "android")]
-            {
-                ui_mode::switch_to(UiMode::Classic, &files);
-                ctx.host_commands.push(HostCommand::Close);
-            }
-            #[cfg(not(target_os = "android"))]
-            if ui_mode::switch_to(UiMode::Classic, &files) {
-                std::process::exit(0);
-            }
-            #[cfg(not(target_os = "android"))]
-            {
-                self.message =
-                    Some("The classic interface was not found next to this program.".into());
-            }
+    fn update(&mut self, ctx: &mut Context, _info: &FrameInfo) {
+        self.tick(ctx);
+        splash::paint(ctx, &self.theme);
+        if self.needs_repaint_soon() {
+            ctx.request_repaint_after(Duration::from_millis(16));
         }
     }
 
-    fn file_dropped(&mut self, ctx: &mut Context, path: &Path) {
-        self.open(ctx, path);
+    fn file_dropped(&mut self, _ctx: &mut Context, path: &Path) {
+        self.open_path(path.to_path_buf());
+    }
+
+    fn close_requested(&mut self, _ctx: &mut Context) -> bool {
+        self.flush_pages();
+        self.flush_boards();
+        if self.tabs.iter().any(|t| t.viewer.has_unsaved_ink()) && self.exit_confirmation.is_none()
+        {
+            self.exit_confirmation = Some(ConfirmTarget::Exit);
+            self.exit_error.clear();
+            return false;
+        }
+        true
     }
 
     fn renderer_reset(&mut self, ctx: &mut Context) {
         // The renderer's textures died with it: forget the rendered pages
-        // and let the pages ask the worker for them again.
-        self.clear_images(ctx);
+        // and let the pages ask the pool for them again.
+        for tab in &mut self.tabs {
+            tab.viewer.drop_images(ctx);
+        }
     }
 }
 
@@ -545,8 +1610,8 @@ pub fn run(files: Vec<PathBuf>, options: Options) -> Result<(), String> {
     rust_glass::run(options, GlassApp::new(files))
 }
 
-/// Runs the interface inside `android_main`. On Android the event loop must
-/// be built from the AndroidApp the framework passes in, which only
+/// Runs the interface inside `android_main`. On Android the event loop
+/// must be built from the AndroidApp the framework passes in, which only
 /// `rust_glass::run_android` can do.
 #[cfg(target_os = "android")]
 pub fn run_android(

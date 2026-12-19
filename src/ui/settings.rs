@@ -141,10 +141,9 @@ pub fn show(
                                     ui,
                                     theme,
                                     "Liquid Glass interface",
-                                    "A glass look drawn on the GPU (experimental). It reads and \
-                                     zooms PDFs; ink, tabs and the whiteboard stay in the \
-                                     classic interface, one tap away. Needs Vulkan (Android), \
-                                     DirectX 12 or Metal. The app restarts.",
+                                    "The same app drawn as liquid glass on the GPU: \
+                                     every feature, the same layout. Needs Vulkan \
+                                     (Android), DirectX 12 or Metal. The app restarts.",
                                     &mut on,
                                 );
                                 if on {

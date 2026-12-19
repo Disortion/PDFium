@@ -13,9 +13,9 @@ use std::path::PathBuf;
 /// The two interfaces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UiMode {
-    /// The egui interface: tabs, ink, whiteboard, everything.
+    /// The egui interface.
     Classic,
-    /// The Liquid Glass interface (experimental).
+    /// The Liquid Glass interface: the same features, glass chrome.
     Glass,
 }
 

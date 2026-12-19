@@ -150,6 +150,14 @@ def mean_diff(a: tuple[tuple[int, int], bytes], b: tuple[tuple[int, int], bytes]
     return total / n
 
 
+def screen_size() -> tuple[int, int]:
+    """The emulator's screen in pixels."""
+    size = shell("wm size")
+    m = re.search(r"Physical size: (\d+)x(\d+)", size)
+    assert m, f"cannot read the screen size from {size!r}"
+    return int(m.group(1)), int(m.group(2))
+
+
 def scale_factor() -> float:
     size = shell("wm size")
     density = shell("wm density")
@@ -289,18 +297,19 @@ def main() -> int:
     require(d < 2.0, f"the glass welcome screen changed across a suspend cycle (diff {d:.2f}) — "
                       "text or widgets were lost")
 
-    print("== 4. open a PDF through the glass browser, by tapping ==")
+    print("== 4. open a PDF through the glass file browser, by tapping ==")
     shell(f"appops set {APP} MANAGE_EXTERNAL_STORAGE allow")
     push_smoke_pdf()
-    # A tap can land while the sheet is still settling (the software
-    # renderer of the emulator is slow at the glass blur); a user would
-    # simply tap again, so the smoke does too.
+    # The pill's Open button opens the in-app browser, which scans the
+    # device for PDFs in the background; a tap can land while the glass
+    # is still settling (the emulator's software renderer is slow at the
+    # blur) — a user would simply tap again, so the smoke does too.
     for attempt in range(1, 4):
         try:
             row = browser_row(PDF_NAME)
             print(f"    attempt {attempt}: the browser lists {PDF_NAME}")
         except AssertionError:
-            tap(latest_rect("open"), "Open a PDF")
+            tap(latest_rect("open"), "Open")
             sleep(6)
             try:
                 row = browser_row(PDF_NAME)
@@ -325,12 +334,32 @@ def main() -> int:
     print(f"    resume diff {d:.2f}")
     require(d < 2.0, f"the open document changed across a suspend cycle (diff {d:.2f})")
 
-    print("== 6. switch to the classic interface from the glass bar ==")
-    # The rect must be read before the logcat below is cleared: an idle app
-    # draws nothing, so no new rect lines would appear after it.
-    bar_classic = latest_rect("bar-classic")
+    print("== 6. switch to the classic interface through the pill's settings ==")
+    # The switch lives in the settings sheet: pill More -> Settings ->
+    # the "Classic interface" toggle. The sheet scrolls on a small screen,
+    # so a swipe may be needed before the row's rect is on screen.
+    tap(latest_rect("more"), "More")
+    sleep(2)
+    tap(latest_rect("more-settings"), "Settings")
+    sleep(3)
     adb("logcat", "-c")
-    tap(bar_classic, "Classic")
+    height = screen_size()[1]
+    switch = None
+    for attempt in range(4):
+        try:
+            row = latest_rect("glass-switch")
+        except AssertionError as e:
+            print(f"    attempt {attempt}: {e}")
+            break
+        if row[1] + row[3] <= height - 8.0:
+            switch = row
+            break
+        print(f"    attempt {attempt}: the switch is below the fold; scrolling")
+        shell(f"input swipe {int(screen_size()[0] / 2)} {int(height * 3 / 4)} "
+              f"{int(screen_size()[0] / 2)} {int(height / 4)} 300")
+        sleep(1.5)
+    require(switch is not None, "the settings sheet showed the interface switch")
+    tap(switch, "Classic interface switch")
     sleep(12)
     require(bool(pidof()), "switch: the process is up")
     require("android_main" in logcat(), "switch: a fresh activity started (android_main again)")

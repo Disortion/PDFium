@@ -56,7 +56,7 @@ pub enum SortDir {
 }
 
 impl SortDir {
-    fn flipped(self) -> Self {
+    pub fn flipped(self) -> Self {
         match self {
             SortDir::Asc => SortDir::Desc,
             SortDir::Desc => SortDir::Asc,
@@ -65,7 +65,7 @@ impl SortDir {
 }
 
 /// The direction people expect first for each key: A to Z, newest, largest.
-fn default_dir(key: SortKey) -> SortDir {
+pub fn default_dir(key: SortKey) -> SortDir {
     match key {
         SortKey::Name => SortDir::Asc,
         SortKey::Date | SortKey::Size => SortDir::Desc,
@@ -73,7 +73,7 @@ fn default_dir(key: SortKey) -> SortDir {
 }
 
 /// The words on the direction button.
-fn dir_label(key: SortKey, dir: SortDir) -> &'static str {
+pub fn dir_label(key: SortKey, dir: SortDir) -> &'static str {
     match (key, dir) {
         (SortKey::Name, SortDir::Asc) => "A to Z",
         (SortKey::Name, SortDir::Desc) => "Z to A",
@@ -124,7 +124,7 @@ pub fn sort_entries(v: &mut [Entry], key: SortKey, dir: SortDir, dirs_first: boo
 }
 
 /// Hard stop for the device-wide scan, so a huge disk cannot stall the list.
-const SCAN_LIMIT: usize = 20_000;
+pub const SCAN_LIMIT: usize = 20_000;
 const SCAN_DEPTH: usize = 8;
 
 /// Every `.pdf` under `root` (hidden folders and symlinks skipped).

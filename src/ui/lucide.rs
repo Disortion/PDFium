@@ -13,7 +13,7 @@
 use super::icons::Icon;
 
 /// Icon geometry, in the 24px Lucide viewBox.
-pub(super) fn paths(icon: Icon) -> &'static [&'static [(f32, f32)]] {
+pub fn paths(icon: Icon) -> &'static [&'static [(f32, f32)]] {
     match icon {
         Icon::Open => &[&[
             (6.0, 14.0),
