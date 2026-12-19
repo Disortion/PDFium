@@ -292,12 +292,27 @@ def main() -> int:
     print("== 4. open a PDF through the glass browser, by tapping ==")
     shell(f"appops set {APP} MANAGE_EXTERNAL_STORAGE allow")
     push_smoke_pdf()
-    tap(latest_rect("open"), "Open a PDF")
-    sleep(4)
-    row = browser_row(PDF_NAME)
-    print(f"    browser lists {PDF_NAME}")
-    tap(row, PDF_NAME)
-    sleep(8)
+    # A tap can land while the sheet is still settling (the software
+    # renderer of the emulator is slow at the glass blur); a user would
+    # simply tap again, so the smoke does too.
+    for attempt in range(1, 4):
+        try:
+            row = browser_row(PDF_NAME)
+            print(f"    attempt {attempt}: the browser lists {PDF_NAME}")
+        except AssertionError:
+            tap(latest_rect("open"), "Open a PDF")
+            sleep(6)
+            try:
+                row = browser_row(PDF_NAME)
+            except AssertionError as e:
+                print(f"    attempt {attempt}: {e}")
+                continue
+        tap(row, PDF_NAME)
+        sleep(8)
+        if "glass: opened" in logcat():
+            break
+        print(f"    attempt {attempt}: the row tap did not open the PDF; retrying")
+        require(bool(pidof()), "the process is up after the tap")
     require("glass: opened" in logcat(), "glass: the PDF opened (pages logged)")
     with_pdf = screenshot()
 

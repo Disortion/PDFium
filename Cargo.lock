@@ -3080,7 +3080,7 @@ dependencies = [
 [[package]]
 name = "rust-glass"
 version = "0.4.0"
-source = "git+https://github.com/Disortion/butterpdf.git?branch=rust-glass-0.4-android#42fdf3265061b48d74b039591463bcf7092b7396"
+source = "git+https://github.com/Disortion/butterpdf.git?branch=rust-glass-0.4-android#13760ce97ee1291b27ebab8e381838320fdbcaa0"
 dependencies = [
  "accesskit",
  "accesskit_winit",

@@ -193,7 +193,10 @@ impl GlassApp {
                 self.zoom = 1.0;
                 self.message = None;
             }
-            Err(e) => self.message = Some(format!("Could not open that file: {e}")),
+            Err(e) => {
+                log::warn!("glass: could not open {}: {e}", path.display());
+                self.message = Some(format!("Could not open that file: {e}"));
+            }
         }
     }
 

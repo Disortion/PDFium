@@ -32,6 +32,12 @@ impl Browser {
             closed: false,
         };
         browser.rescan();
+        log::info!(
+            "glass: browser opened in {} — {} entries, storage access {}",
+            browser.dir.display(),
+            browser.entries.len(),
+            crate::storage::has_access()
+        );
         browser
     }
 
