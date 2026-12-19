@@ -50,8 +50,20 @@ choice (`ui_mode`, in the app's private storage) names it, or when the
 launch intent carries `--es ui glass` — handy for trying it out:
 `adb shell am start -n io.github.disortion.butterpdf/android.app.NativeActivity --es ui glass`.
 Settings → "Liquid Glass interface" saves the choice and relaunches the
-app into the other face; glass's "Classic" button goes back the same way.
-Both interfaces never run at once — the app is one or the other.
+app into the other face; glass's "Classic" button goes back the same way
+(an explicit launcher intent into this package with
+`FLAG_ACTIVITY_CLEAR_TASK`, so the current activity finishes and a fresh
+one starts — an implicit MAIN/LAUNCHER intent resolves to nothing and the
+app would just exit). Both interfaces never run at once — the app is one
+or the other.
+
+The emulator smoke test (`scripts/smoke.py`, in the `install-smoke` CI
+job) drives the app like a user: classic launch, glass launch (after a
+force-stop — a plain `am start` while the activity is on top only
+delivers the intent, `android_main` never runs again), a suspend cycle
+(text must survive), opening a PDF through the glass browser by tapping
+the buttons whose rectangles the app logs as `glass rect …`, and the
+switch back to classic.
 
 ## Building
 

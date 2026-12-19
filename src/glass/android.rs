@@ -146,7 +146,16 @@ impl Browser {
                                 } else {
                                     Button::new(&e.name)
                                 };
-                                if ui.add(button).clicked() {
+                                let row = ui.add(button);
+                                log::info!(
+                                    "glass rect browser-row {:.0},{:.0},{:.0},{:.0} {}",
+                                    row.rect.min.x,
+                                    row.rect.min.y,
+                                    row.rect.width(),
+                                    row.rect.height(),
+                                    e.name
+                                );
+                                if row.clicked() {
                                     if e.is_dir {
                                         enter = Some(e.path.clone());
                                     } else {

@@ -105,6 +105,19 @@ fn quantize(width_px: f32) -> u32 {
     (w.div_ceil(128) * 128).min(MAX_RENDER_W)
 }
 
+/// Where a widget sits, for logcat: the Android smoke test reads these
+/// and taps (`x,y,w,h` in points; a native window exposes no widget tree
+/// to uiautomator). Latest line wins — it is the settled layout.
+fn log_rect(what: &str, r: Rect) {
+    log::info!(
+        "glass rect {what} {:.0},{:.0},{:.0},{:.0}",
+        r.min.x,
+        r.min.y,
+        r.width(),
+        r.height()
+    );
+}
+
 fn overlaps(a: Rect, b: Rect) -> bool {
     a.intersects(&b)
 }
@@ -167,6 +180,11 @@ impl GlassApp {
     fn open(&mut self, ctx: &mut Context, path: &Path) {
         match Document::open(path) {
             Ok(doc) => {
+                log::info!(
+                    "glass: opened {} pages from {}",
+                    doc.pages.len(),
+                    path.display()
+                );
                 self.clear_images(ctx);
                 self.doc = Some(doc);
                 self.path = Some(path.to_path_buf());
@@ -406,29 +424,40 @@ impl App for GlassApp {
                     if ui.icon_button(Icon::ChevronRight).clicked() {
                         step = 1;
                     }
-                    if ui.button("Classic").clicked() {
+                    let classic_button = ui.button("Classic");
+                    if classic_button.clicked() {
                         classic = true;
                     }
+                    log_rect("bar-classic", classic_button.rect);
                 });
             });
         } else {
             let card = Rect::from_center_size(screen.center(), vec2(360.0, 230.0));
             let note = self.message.clone();
+            let (mut open_rect, mut classic_rect) = (None, None);
             Panel::new("welcome", card).padding(24.0).show(ctx, |ui| {
                 ui.heading("ButterPDF");
                 ui.secondary("Liquid Glass edition");
                 ui.space(14.0);
-                if ui.prominent_button("Open a PDF").clicked() {
+                let open = ui.prominent_button("Open a PDF");
+                if open.clicked() {
                     open_clicked = true;
                 }
-                if ui.button("Classic interface").clicked() {
+                open_rect = Some(open.rect);
+                let classic_button = ui.button("Classic interface");
+                if classic_button.clicked() {
                     classic = true;
                 }
+                classic_rect = Some(classic_button.rect);
                 if let Some(n) = &note {
                     ui.space(8.0);
                     ui.caption(n);
                 }
             });
+            if let (Some(o), Some(c)) = (open_rect, classic_rect) {
+                log_rect("open", o);
+                log_rect("welcome-classic", c);
+            }
         }
 
         if open_clicked {
@@ -490,6 +519,12 @@ impl App for GlassApp {
 
     fn file_dropped(&mut self, ctx: &mut Context, path: &Path) {
         self.open(ctx, path);
+    }
+
+    fn renderer_reset(&mut self, ctx: &mut Context) {
+        // The renderer's textures died with it: forget the rendered pages
+        // and let the pages ask the worker for them again.
+        self.clear_images(ctx);
     }
 }
 

@@ -677,7 +677,7 @@ fn launch_extra(app: &android_activity::AndroidApp) -> Option<String> {
 
 /// Bring up a fresh activity of this app — the launcher intent — so the
 /// interface the user just picked can take over while the caller's own
-/// activity finishes (see `ui_mode::switch_to`).
+/// activity finishes under the new one (see `ui_mode::switch_to`).
 pub fn restart_activity() {
     let Some(app) = current_app() else {
         return;
@@ -701,20 +701,41 @@ pub fn restart_activity() {
                 jni_sig!("(Ljava/lang/String;)Landroid/content/Intent;"),
                 &[(&category).into()],
             )?;
-            // FLAG_ACTIVITY_NEW_TASK
+            // An implicit MAIN/LAUNCHER intent resolves to nothing here:
+            // startActivity adds CATEGORY_DEFAULT, which no launcher
+            // activity declares, so the call throws
+            // ActivityNotFoundException and tapping the button just exits
+            // the app. With the package set it resolves to exactly this
+            // app's own launcher activity.
+            let package = env.new_string(PACKAGE)?;
+            env.call_method(
+                &intent,
+                jni_str!("setPackage"),
+                jni_sig!("(Ljava/lang/String;)Landroid/content/Intent;"),
+                &[(&package).into()],
+            )?;
+            // FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_CLEAR_TASK: the task
+            // this activity lives in is cleared — finishing the interface
+            // being switched away from — and the fresh activity starts in
+            // it, so android_main runs again for the picked interface.
             env.call_method(
                 &intent,
                 jni_str!("addFlags"),
                 jni_sig!("(I)Landroid/content/Intent;"),
-                &[0x1000_0000i32.into()],
+                &[(0x1000_0000 | 0x0000_8000i32).into()],
             )?;
-            env.call_method(
+            let started = env.call_method(
                 activity,
                 jni_str!("startActivity"),
                 jni_sig!("(Landroid/content/Intent;)V"),
                 &[(&intent).into()],
-            )?;
-            Ok(())
+            );
+            if started.is_err() {
+                // Leave no Java exception pending: the next JNI call on
+                // this thread would abort the process.
+                let _ = env.exception_clear();
+            }
+            started.map(|_| ())
         })
         .is_ok();
     if !started {
