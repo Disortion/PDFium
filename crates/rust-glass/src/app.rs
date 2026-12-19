@@ -20,7 +20,7 @@ use crate::context::{Context, Cursor, HostCommand, Waker};
 use crate::geometry::{Rect, vec2};
 pub use crate::gpu::{FrameStats, Quality};
 use crate::gpu::{Gpu, Renderer};
-use crate::input::{Event, Key, Modifiers};
+use crate::input::{Event, FingerPhase, Key, Modifiers};
 
 /// Timings of recent frames, passed to [`App::update`].
 ///
@@ -866,16 +866,36 @@ fn surface_format(caps: &wgpu::SurfaceCapabilities) -> wgpu::TextureFormat {
 ///
 /// A touch the system cancels must not click: it ends as the pointer
 /// leaving, which drops the hover highlight too.
+///
+/// Every touch also reports itself as a `Finger` event, so canvases that
+/// need more than the first finger (pinch zoom, two-finger pans) can see
+/// them all through [`Input::fingers`](crate::Input::fingers).
 fn touch_events(t: &winit::event::Touch, ppp: f64) -> Vec<Event> {
     let p = t.location.to_logical::<f32>(ppp);
-    let mut events = vec![Event::PointerMoved(vec2(p.x, p.y))];
+    let pos = vec2(p.x, p.y);
+    let mut events = vec![Event::PointerMoved(pos)];
+    let force = t
+        .force
+        .map(|f| match f {
+            winit::event::Force::Calibrated { force, .. } => force,
+            winit::event::Force::Normalized(n) => n,
+        })
+        .map(|n| n as f32);
+    let finger = |phase| Event::Finger { id: t.id, phase, pos, force };
     match t.phase {
-        winit::event::TouchPhase::Started => events.push(Event::PointerDown),
-        winit::event::TouchPhase::Moved => {}
-        winit::event::TouchPhase::Ended => events.push(Event::PointerUp),
+        winit::event::TouchPhase::Started => {
+            events.push(Event::PointerDown);
+            events.push(finger(FingerPhase::Down));
+        }
+        winit::event::TouchPhase::Moved => events.push(finger(FingerPhase::Move)),
+        winit::event::TouchPhase::Ended => {
+            events.push(Event::PointerUp);
+            events.push(finger(FingerPhase::Up));
+        }
         winit::event::TouchPhase::Cancelled => {
             events.push(Event::PointerUp);
             events.push(Event::PointerLeft);
+            events.push(finger(FingerPhase::Cancel));
         }
     }
     events
@@ -931,17 +951,18 @@ mod tests {
     /// The regression of the dead Android buttons: a tap's release used to
     /// carry `PointerLeft`, which cleared the pointer, and with it hover,
     /// so `interact` never saw a click. The release of a touch that ended
-    /// must leave the pointer in place.
+    /// must leave the pointer in place. (The trailing `Finger` event rides
+    /// along for the multi-touch canvases; the pointer tests ignore it.)
     #[test]
     fn a_touch_that_ends_does_not_take_the_pointer_with_it() {
         let down = touch_events(&touch(winit::event::TouchPhase::Started, (80.0, 40.0)), 2.0);
-        assert!(matches!(&down[..], [Event::PointerMoved(_), Event::PointerDown]));
+        assert!(matches!(&down[..], [Event::PointerMoved(_), Event::PointerDown, Event::Finger { .. }]));
         let up = touch_events(&touch(winit::event::TouchPhase::Ended, (80.0, 40.0)), 2.0);
         // The release lands where the finger was, in points, and the
         // pointer is not taken away with it.
         assert!(matches!(
             &up[..],
-            [Event::PointerMoved(p), Event::PointerUp] if *p == vec2(40.0, 20.0)
+            [Event::PointerMoved(p), Event::PointerUp, Event::Finger { .. }] if *p == vec2(40.0, 20.0)
         ));
     }
 
@@ -951,6 +972,57 @@ mod tests {
     #[test]
     fn a_cancelled_touch_ends_as_the_pointer_leaving() {
         let up = touch_events(&touch(winit::event::TouchPhase::Cancelled, (80.0, 40.0)), 2.0);
-        assert!(matches!(&up[..], [_, Event::PointerUp, Event::PointerLeft]));
+        assert!(matches!(&up[..], [_, Event::PointerUp, Event::PointerLeft, Event::Finger { .. }]));
+    }
+}
+
+#[cfg(test)]
+mod finger_tests {
+    use super::*;
+    use crate::input::{Event, FingerPhase};
+
+    fn touch(phase: winit::event::TouchPhase, id: u64, at: (f64, f64)) -> winit::event::Touch {
+        winit::event::Touch {
+            device_id: winit::event::DeviceId::dummy(),
+            phase,
+            location: at.into(),
+            force: None,
+            id,
+        }
+    }
+
+    /// The pointer stream and the finger stream report the same touch: the
+    /// first finger drives the pointer (buttons, clicks), and every finger
+    /// reports itself so pinch-zoom canvases can see them all.
+    #[test]
+    fn a_touch_feeds_the_pointer_and_the_fingers() {
+        let down = touch_events(&touch(winit::event::TouchPhase::Started, 3, (80.0, 40.0)), 2.0);
+        assert!(matches!(
+            &down[..],
+            [_, Event::PointerDown, Event::Finger { id: 3, phase: FingerPhase::Down, .. }]
+        ));
+        let up = touch_events(&touch(winit::event::TouchPhase::Ended, 3, (80.0, 40.0)), 2.0);
+        assert!(matches!(
+            &up[..],
+            [_, Event::PointerUp, Event::Finger { id: 3, phase: FingerPhase::Up, .. }]
+        ));
+        // A second finger moves: pointer follows it, and the finger stream
+        // says which one moved.
+        let moved = touch_events(&touch(winit::event::TouchPhase::Moved, 7, (10.0, 10.0)), 2.0);
+        assert!(matches!(
+            &moved[..],
+            [Event::PointerMoved(_), Event::Finger { id: 7, phase: FingerPhase::Move, .. }]
+        ));
+    }
+
+    /// A cancelled touch ends the pointer without a click, and the finger
+    /// stream carries the cancel so gestures can abort their strokes.
+    #[test]
+    fn a_cancelled_touch_reports_itself_as_cancelled() {
+        let cancelled = touch_events(&touch(winit::event::TouchPhase::Cancelled, 1, (5.0, 5.0)), 1.0);
+        assert!(matches!(
+            &cancelled[..],
+            [_, Event::PointerUp, Event::PointerLeft, Event::Finger { phase: FingerPhase::Cancel, .. }]
+        ));
     }
 }

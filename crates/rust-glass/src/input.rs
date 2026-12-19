@@ -73,6 +73,34 @@ pub enum Event {
     Preedit(String, Option<(usize, usize)>),
     /// A request from assistive technology, such as a screen reader.
     Access(Id, Action),
+    /// One finger on a touchscreen: which, what it did and where. The
+    /// single-pointer stream (`PointerMoved` and friends) follows the
+    /// first finger; canvases that need every finger (pinch zoom,
+    /// two-finger pans) read [`Input::fingers`].
+    Finger {
+        /// Which finger, as the touchscreen numbered it.
+        id: u64,
+        /// What it did.
+        phase: FingerPhase,
+        /// Where it is, in points.
+        pos: Vec2,
+        /// Pressure, if the device reports it.
+        force: Option<f32>,
+    },
+}
+
+/// What one finger did this frame. See [`Event::Finger`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FingerPhase {
+    /// Landed on the screen.
+    Down,
+    /// Moved.
+    Move,
+    /// Lifted; the gesture it was part of may carry on.
+    Up,
+    /// The system took the finger away (a palm, a phone call): gestures
+    /// treat what it was doing as aborted, not finished.
+    Cancel,
 }
 
 /// Text an input method is composing, shown at the caret of the focused
@@ -117,6 +145,10 @@ pub struct Input {
     pub focused: bool,
     /// Text an input method is composing. Persists across frames.
     pub preedit: Option<Preedit>,
+    /// Every finger that reported this frame, in order. The pointer
+    /// stream follows the first finger; pinch zooms and two-finger pans
+    /// live here.
+    pub fingers: Vec<(u64, FingerPhase, Vec2, Option<f32>)>,
     last_press: f64,
     /// A press and its release in the same frame: the release waits one frame.
     deferred_up: bool,
@@ -138,6 +170,7 @@ impl Input {
         self.scroll = Vec2::ZERO;
         self.keys.clear();
         self.text.clear();
+        self.fingers.clear();
         if std::mem::take(&mut self.deferred_up) {
             self.released = true;
             self.down = false;
@@ -181,6 +214,9 @@ impl Input {
                     self.preedit = (!t.is_empty()).then(|| Preedit { text: t.clone(), cursor: *c });
                 }
                 Event::Access(..) => {}
+                Event::Finger { id, phase, pos, force } => {
+                    self.fingers.push((*id, *phase, *pos, *force));
+                }
                 Event::Modifiers(m) => self.modifiers = *m,
                 Event::Focus(f) => {
                     self.focused = *f;
