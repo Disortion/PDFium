@@ -9,8 +9,10 @@
   for IT-managed rollouts. End users should grab the Inno Setup exe or the
   portable zip instead.
 
-  The MuPDF engine is compiled into butterpdf.exe; the package carries the
-  executable, its licenses and nothing else.
+  The MuPDF engine is compiled into the executables; the package carries
+  both programs — the classic interface (butterpdf.exe) and the experimental
+  Liquid Glass one (butterpdf-glass.exe, reached from Settings) — plus their
+  licenses and nothing else.
 
   Build (see .github/workflows/release.yml):
     wix build -arch x64 -d Version=1.0.0 -d BinDir=dist/bin \
@@ -70,6 +72,13 @@
                   WorkingDirectory="INSTALLFOLDER"
                   Advertise="yes"
                   Icon="AppIcon.exe" />
+      </Component>
+      <!-- The Liquid Glass interface ships beside the classic program; it is
+           reached from Settings, so it gets no shortcut of its own. The
+           release workflow builds it (cargo build, features: glass) before
+           WiX runs, so the file is always present in dist\bin. -->
+      <Component Id="ButterPDFGlassExe" Guid="*">
+        <File Id="ButterPDFGlassExeFile" Source="$(var.BinDir)\butterpdf-glass.exe" KeyPath="yes" />
       </Component>
       <!-- One file per component: WiX only auto-generates component GUIDs
            (Guid="*") for single-file components whose keypath is unversioned
