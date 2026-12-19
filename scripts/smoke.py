@@ -326,8 +326,11 @@ def main() -> int:
     require(d < 2.0, f"the open document changed across a suspend cycle (diff {d:.2f})")
 
     print("== 6. switch to the classic interface from the glass bar ==")
+    # The rect must be read before the logcat below is cleared: an idle app
+    # draws nothing, so no new rect lines would appear after it.
+    bar_classic = latest_rect("bar-classic")
     adb("logcat", "-c")
-    tap(latest_rect("bar-classic"), "Classic")
+    tap(bar_classic, "Classic")
     sleep(12)
     require(bool(pidof()), "switch: the process is up")
     require("android_main" in logcat(), "switch: a fresh activity started (android_main again)")
@@ -345,6 +348,7 @@ if __name__ == "__main__":
         sys.exit(main())
     except AssertionError as e:
         print(f"SMOKE FAILED: {e}")
+        dump_logcat()
         sys.exit(1)
     except Exception as e:  # noqa: BLE001 — dump the logcat on any surprise
         print(f"SMOKE ERROR: {e!r}")
