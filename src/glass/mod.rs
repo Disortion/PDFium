@@ -408,6 +408,11 @@ impl App for GlassApp {
             let total = self.doc.as_ref().map_or(0, |d| d.pages.len());
             let label = format!("{} / {}", self.page + 1, total);
             let zoom_label = format!("{:.0}%", self.zoom * 100.0);
+            // Five icons, the two labels and "Classic" do not fit a narrow
+            // screen (a phone in portrait is ~390 points): the Classic
+            // button ended up off screen entirely. On narrow screens the
+            // labels go — the icons stay.
+            let narrow = screen.width() < 420.0;
             Panel::new("glass-bar", bar).padding(8.0).show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
                     if ui.icon_button(Icon::Folder).clicked() {
@@ -416,14 +421,18 @@ impl App for GlassApp {
                     if ui.icon_button(Icon::Minus).clicked() {
                         zoom_by = 0.8;
                     }
-                    ui.label(&zoom_label);
+                    if !narrow {
+                        ui.label(&zoom_label);
+                    }
                     if ui.icon_button(Icon::Plus).clicked() {
                         zoom_by = 1.25;
                     }
                     if ui.icon_button(Icon::ChevronLeft).clicked() {
                         step = -1;
                     }
-                    ui.label(&label);
+                    if !narrow {
+                        ui.label(&label);
+                    }
                     if ui.icon_button(Icon::ChevronRight).clicked() {
                         step = 1;
                     }
