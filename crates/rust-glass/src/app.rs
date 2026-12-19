@@ -751,6 +751,10 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 _ => dirty = false,
             },
             WindowEvent::Touch(t) => {
+                // Every touch, for logcat: the Android smoke test (and bug
+                // reports from real devices) can then see which phases
+                // arrived and where.
+                log::info!("touch {:?} at {:.0},{:.0}", t.phase, t.location.x, t.location.y);
                 self.events.extend(touch_events(&t, ppp));
             }
             WindowEvent::MouseWheel { delta, .. } => {

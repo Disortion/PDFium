@@ -800,3 +800,55 @@ fn state_outlives_many_frames_of_a_busy_window() {
     rig.frame(&[], &mut |ctx: &mut Context| kept.set(ctx.try_get::<u32>(id)));
     assert_eq!(kept.get(), Some(42));
 }
+
+#[test]
+fn a_row_in_a_modal_sheet_over_a_scrim_clicks() {
+    // The Android file browser is exactly this: a full-screen scrim on a
+    // Modal layer, then a Modal panel holding a scroll area of file rows.
+    // A tap on the welcome screen behind it opened the sheet on a real
+    // device, but a tap on a row in the sheet never clicked (v0.0.7 smoke).
+    let mut rig = Rig::new();
+    let picked = Cell::new(false);
+    let row = Cell::new(rect(0.0, 0.0, 0.0, 0.0));
+    let behind = Cell::new(false);
+    let mut ui = |ctx: &mut Context| {
+        region(ctx, "welcome", rect(0.0, 0.0, 800.0, 600.0), |ui| {
+            if ui.prominent_button("Open a PDF").clicked() {
+                behind.set(true);
+            }
+        });
+        let layer = ctx.layer(Id::new("glass-browser"), Order::Modal);
+        ctx.interact(Id::new("glass-browser-block"), ctx.screen, Rect::EVERYTHING, layer, Sense::Click);
+        Panel::new("glass-browser-panel", rect(12.0, 56.0, 776.0, 532.0))
+            .order(Order::Modal)
+            .padding(12.0)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.strong("Download");
+                });
+                ui.space(4.0);
+                ScrollArea::new().id("browser-list").show(ui, |ui| {
+                    ui.vertical(ui.available_width(), |ui| {
+                        let r = ui.add(Button::new("file.pdf"));
+                        row.set(r.rect);
+                        if r.clicked() {
+                            picked.set(true);
+                        }
+                        for name in ["two", "three", "four", "five"] {
+                            ui.add(Button::new(name));
+                        }
+                    })
+                });
+            });
+    };
+    rig.idle(3, &mut ui);
+    let center = row.get().center();
+    // A tap on the sheet's row.
+    rig.click(center, &mut ui);
+    rig.idle(3, &mut ui);
+    assert!(picked.get(), "the row in the sheet must click");
+    // A tap on the button behind the scrim must not reach it.
+    rig.click(vec2(400.0, 30.0), &mut ui);
+    rig.idle(3, &mut ui);
+    assert!(!behind.get(), "the scrim must keep the sheet's back closed");
+}
