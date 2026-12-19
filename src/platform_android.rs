@@ -89,14 +89,13 @@ fn android_main(app: android_activity::AndroidApp) {
         }
     };
 
-    let mut options = app::native_options();
-    options.android_app = Some(app);
     let start_files = start_file.into_iter().collect::<Vec<PathBuf>>();
 
     // The Liquid Glass interface: when the user chose it in Settings, or
     // asked for it on the launch intent (`am start --es ui glass` — also how
     // the CI smoke test reaches it). It renders through wgpu on Vulkan; if
-    // it cannot start, fall through to the classic interface below.
+    // it cannot start, fall through to the classic interface below. This
+    // runs before `app` moves into eframe's options.
     #[cfg(feature = "glass")]
     {
         if crate::ui_mode::saved() == crate::ui_mode::UiMode::Glass
@@ -116,6 +115,9 @@ fn android_main(app: android_activity::AndroidApp) {
             }
         }
     }
+
+    let mut options = app::native_options();
+    options.android_app = Some(app);
 
     if let Err(err) = eframe::run_native(
         "ButterPDF",
