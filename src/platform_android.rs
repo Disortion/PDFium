@@ -733,7 +733,7 @@ pub fn restart_activity() {
             if started.is_err() {
                 // Leave no Java exception pending: the next JNI call on
                 // this thread would abort the process.
-                let _ = env.exception_clear();
+                env.exception_clear();
             }
             started.map(|_| ())
         })
