@@ -2,7 +2,7 @@
 """Fetch/generate the binary assets the build needs, so the repository stays
 text-only (small clone) while `cargo build` works with zero manual steps.
 
-  1. Fonts  — Noto Sans + Noto Sans Arabic from the official Noto repo
+  1. Fonts  — Source Sans 3 + Source Serif 4 (Adobe) and Noto Sans Arabic
               (embedded into the exe for UI Arabic via include_bytes!)
   2. Icons  — PNG sizes + Windows .ico rendered from assets/icons/icon.svg
   3. Fixture — tests/fixtures/arabic.pdf used by the integration test
@@ -27,34 +27,29 @@ ROOT = os.path.dirname(HERE)
 FONT_DIR = os.path.join(ROOT, "assets", "fonts")
 ICON_DIR = os.path.join(ROOT, "assets", "icons")
 
-# Official Noto fonts repository — stable raw URLs.
+# Source Sans 3 / Source Serif 4 (Adobe, SIL OFL) for the Latin UI and titles;
+# Noto Sans Arabic (Noto project, SIL OFL) for Arabic. All stable raw URLs to
+# static TTFs (egui cannot pick weights out of variable fonts).
+_ADOBE = "https://raw.githubusercontent.com/adobe-fonts/"
+_NOTO = "https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/"
 FONT_URLS = {
-    "NotoSans-Regular.ttf": (
-        "https://raw.githubusercontent.com/notofonts/notofonts.github.io/"
-        "main/fonts/NotoSans/hinted/ttf/NotoSans-Regular.ttf"
-    ),
-    "NotoSans-SemiBold.ttf": (
-        "https://raw.githubusercontent.com/notofonts/notofonts.github.io/"
-        "main/fonts/NotoSans/hinted/ttf/NotoSans-SemiBold.ttf"
-    ),
-    "NotoSansArabic-Regular.ttf": (
-        "https://raw.githubusercontent.com/notofonts/notofonts.github.io/"
-        "main/fonts/NotoSansArabic/hinted/ttf/NotoSansArabic-Regular.ttf"
-    ),
-    "NotoSansArabic-Bold.ttf": (
-        "https://raw.githubusercontent.com/notofonts/notofonts.github.io/"
-        "main/fonts/NotoSansArabic/hinted/ttf/NotoSansArabic-Bold.ttf"
-    ),
+    "SourceSans3-Regular.ttf": _ADOBE + "source-sans/release/TTF/SourceSans3-Regular.ttf",
+    "SourceSans3-Semibold.ttf": _ADOBE + "source-sans/release/TTF/SourceSans3-Semibold.ttf",
+    "SourceSerif4-Semibold.ttf": _ADOBE + "source-serif/release/TTF/SourceSerif4-Semibold.ttf",
+    "NotoSansArabic-Regular.ttf": _NOTO + "NotoSansArabic/hinted/ttf/NotoSansArabic-Regular.ttf",
+    "NotoSansArabic-Bold.ttf": _NOTO + "NotoSansArabic/hinted/ttf/NotoSansArabic-Bold.ttf",
 }
 
-# OFL license text for the fonts above (SIL requires it for redistribution).
-# The notofonts.github.io copy 404s today; google/fonts hosts the family
-# directory together with its OFL.txt (verified working), so try that first.
-FONT_LICENSE_URLS = [
-    "https://raw.githubusercontent.com/google/fonts/main/ofl/notosansarabic/OFL.txt",
-    "https://raw.githubusercontent.com/notofonts/notofonts.github.io/"
-    "main/fonts/NotoSansArabic/OFL.txt",
-]
+# License texts shipped alongside (SIL OFL requires it for redistribution).
+# Each entry is (local file name, candidate URLs tried in order).
+FONT_LICENSES = {
+    "OFL.txt": [
+        "https://raw.githubusercontent.com/google/fonts/main/ofl/notosansarabic/OFL.txt",
+        _NOTO + "NotoSansArabic/OFL.txt",
+    ],
+    "OFL-SourceSans3.txt": [_ADOBE + "source-sans/main/LICENSE.md"],
+    "OFL-SourceSerif4.txt": [_ADOBE + "source-serif/main/LICENSE.md"],
+}
 
 
 def fetch_fonts(force: bool) -> None:
@@ -72,23 +67,25 @@ def fetch_fonts(force: bool) -> None:
             raise SystemExit(f"{name}: suspiciously small download ({len(data)} bytes)")
         with open(dest, "wb") as fh:
             fh.write(data)
-    # Ship the font license alongside (OFL requires it for redistribution).
-    lic = os.path.join(FONT_DIR, "OFL.txt")
-    if not os.path.isfile(lic):
+    # Ship the font licenses alongside (OFL requires it for redistribution).
+    for local, urls in FONT_LICENSES.items():
+        lic = os.path.join(FONT_DIR, local)
+        if os.path.isfile(lic):
+            continue
         data = None
-        for url in FONT_LICENSE_URLS:
+        for url in urls:
             try:
                 req = urllib.request.Request(url, headers={"User-Agent": "butterpdf-setup"})
                 with urllib.request.urlopen(req, timeout=60) as resp:
                     data = resp.read()
                 break
             except Exception as exc:  # noqa: BLE001
-                print(f"note: OFL.txt not at {url} ({exc}); trying next source")
+                print(f"note: {local} not at {url} ({exc}); trying next source")
         if data:
             with open(lic, "wb") as fh:
                 fh.write(data)
         else:
-            print("note: could not fetch OFL.txt; obtain it when redistributing fonts")
+            print(f"note: could not fetch {local}; obtain it when redistributing fonts")
 
 
 def gen_icons(force: bool) -> None:

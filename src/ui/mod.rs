@@ -17,7 +17,8 @@
 //! * [`osk`] — the on-screen Arabic / Latin keyboard: the phone keyboard
 //!   never delivers Arabic to a native-activity app, so the fields carry
 //!   their own keys.
-//! * [`font`] — font loading incl. Noto Sans Arabic for RTL UI strings.
+//! * [`font`] — Source Sans 3 (UI), Source Serif 4 (titles) and Noto Sans
+//!   Arabic for RTL UI strings.
 //! * [`viewer`] — the PDF canvas: scroll, zoom, tile scheduling, ink.
 //! * [`whiteboard`] — the writing surfaces: infinite boards, no PDF
 //!   behind them, arrows to travel between them.

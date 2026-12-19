@@ -14,8 +14,9 @@ use std::process::Command;
 fn fonts_present() -> bool {
     Path::new("assets/fonts/NotoSansArabic-Regular.ttf").is_file()
         && Path::new("assets/fonts/NotoSansArabic-Bold.ttf").is_file()
-        && Path::new("assets/fonts/NotoSans-Regular.ttf").is_file()
-        && Path::new("assets/fonts/NotoSans-SemiBold.ttf").is_file()
+        && Path::new("assets/fonts/SourceSans3-Regular.ttf").is_file()
+        && Path::new("assets/fonts/SourceSans3-Semibold.ttf").is_file()
+        && Path::new("assets/fonts/SourceSerif4-Semibold.ttf").is_file()
 }
 
 fn bootstrap_assets() {

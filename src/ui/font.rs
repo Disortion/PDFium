@@ -1,35 +1,45 @@
-//! Font setup: default egui fonts for Latin, plus Noto Sans Arabic so
-//! *UI strings* (snippets, tooltips, About) with Arabic render with proper
-//! joined forms. Page content itself is rasterized by MuPDF, which does
-//! its own font handling, so this only affects chrome text.
+//! Font setup for the app's own text (chrome, file names, dialogs):
+//!
+//! * **Source Sans 3**: the UI face. A warm humanist sans with generous
+//!   x-height, easy to read from across a classroom.
+//! * **Source Serif 4 Semibold**: titles ("Open a PDF", "Settings", empty
+//!   screens), which gives the app a calmer, more editorial voice than a
+//!   sans title would.
+//! * **Noto Sans Arabic**: every Arabic glyph, in the weight that matches the
+//!   Latin face around it. Page content itself is rasterized by MuPDF, which
+//!   does its own font handling, so this only affects chrome text.
 //!
 //! egui's built-in shaper already applies Arabic joining when the font has
 //! the glyph variants (Noto Sans Arabic does); this module just makes the
-//! face available and first in the fallback chain after the default.
+//! faces available and puts Arabic first in the fallback chain after the
+//! default.
 
-use std::sync::Arc;
-
-pub const LATIN_REGULAR: &[u8] = include_bytes!("../../assets/fonts/NotoSans-Regular.ttf");
-pub const LATIN_SEMIBOLD: &[u8] = include_bytes!("../../assets/fonts/NotoSans-SemiBold.ttf");
+pub const LATIN_REGULAR: &[u8] = include_bytes!("../../assets/fonts/SourceSans3-Regular.ttf");
+pub const LATIN_SEMIBOLD: &[u8] = include_bytes!("../../assets/fonts/SourceSans3-Semibold.ttf");
+pub const DISPLAY_SEMIBOLD: &[u8] = include_bytes!("../../assets/fonts/SourceSerif4-Semibold.ttf");
 pub const ARABIC_REGULAR: &[u8] = include_bytes!("../../assets/fonts/NotoSansArabic-Regular.ttf");
 pub const ARABIC_BOLD: &[u8] = include_bytes!("../../assets/fonts/NotoSansArabic-Bold.ttf");
 
-/// Family for numerals and short headings that need more weight than body
-/// text (the page dial): Noto Sans SemiBold, then Arabic Bold as fallback.
+/// Family for numerals and short labels that need more weight than body
+/// text (the zoom readout, the chosen tab): Source Sans 3 Semibold, with
+/// Arabic Bold behind it for Arabic names.
 pub fn semibold() -> egui::FontFamily {
     egui::FontFamily::Name("semibold".into())
 }
 
+/// Family for titles: Source Serif 4 Semibold, then Arabic Bold.
+pub fn display() -> egui::FontFamily {
+    egui::FontFamily::Name("display".into())
+}
+
 /// Install the UI faces into the given egui font definitions.
 ///
-/// Latin and Arabic come from the same design family (Noto Sans / Noto Sans
-/// Arabic), so mixed file names such as "كتاب Physics 12" keep one weight and
-/// one x-height instead of two fonts arguing on one line.
 /// Call once at startup before the first frame.
 pub fn install(fonts: &mut egui::FontDefinitions) {
     for (name, bytes) in [
-        ("Noto Sans", LATIN_REGULAR),
-        ("Noto Sans SemiBold", LATIN_SEMIBOLD),
+        ("Source Sans 3", LATIN_REGULAR),
+        ("Source Sans 3 Semibold", LATIN_SEMIBOLD),
+        ("Source Serif 4 Semibold", DISPLAY_SEMIBOLD),
         ("Noto Sans Arabic", ARABIC_REGULAR),
         ("Noto Sans Arabic Bold", ARABIC_BOLD),
     ] {
@@ -38,28 +48,32 @@ pub fn install(fonts: &mut egui::FontDefinitions) {
             std::sync::Arc::new(egui::FontData::from_static(bytes)),
         );
     }
-    // Prepend to every family so Arabic glyph fallback resolves immediately.
+    // Arabic glyph fallback resolves right after the Latin face.
     for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
         if let Some(list) = fonts.families.get_mut(&family) {
-            // Bold variant right after the regular one keeps weight matching
-            // simple: egui picks the last face containing the glyph, so put
-            // Bold first for Proportional to bias toward it? No — regular
-            // first; egui bolding is synthetic and acceptable.
             list.insert(1, "Noto Sans Arabic".to_owned());
             list.push("Noto Sans Arabic Bold".to_owned());
         }
     }
-    // Noto Sans leads the proportional family; egui's bundled face stays
-    // behind it for symbols Noto does not carry.
+    // Source Sans 3 leads the proportional family; egui's bundled face stays
+    // behind it for symbols the Source faces do not carry.
     if let Some(list) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
-        list.insert(0, "Noto Sans".to_owned());
+        list.insert(0, "Source Sans 3".to_owned());
     }
     fonts.families.insert(
         semibold(),
         vec![
-            "Noto Sans SemiBold".to_owned(),
+            "Source Sans 3 Semibold".to_owned(),
             "Noto Sans Arabic Bold".to_owned(),
-            "Noto Sans".to_owned(),
+            "Source Sans 3".to_owned(),
+        ],
+    );
+    fonts.families.insert(
+        display(),
+        vec![
+            "Source Serif 4 Semibold".to_owned(),
+            "Noto Sans Arabic Bold".to_owned(),
+            "Source Sans 3 Semibold".to_owned(),
         ],
     );
 }
@@ -67,7 +81,13 @@ pub fn install(fonts: &mut egui::FontDefinitions) {
 /// Face size probe used by tests — real assertion happens through egui, so
 /// here we just sanity check the TTF parses with ttf-parser.
 pub fn faces_parse() -> bool {
-    for bytes in [LATIN_REGULAR, LATIN_SEMIBOLD, ARABIC_REGULAR, ARABIC_BOLD] {
+    for bytes in [
+        LATIN_REGULAR,
+        LATIN_SEMIBOLD,
+        DISPLAY_SEMIBOLD,
+        ARABIC_REGULAR,
+        ARABIC_BOLD,
+    ] {
         if ttf_parser::Face::parse(bytes, 0).is_err() {
             return false;
         }

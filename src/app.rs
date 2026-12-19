@@ -1023,10 +1023,12 @@ impl App {
             // hangs over the page while the chrome is showing and goes away
             // with a tap on the page; with no page open it always shows.
             {
-                // Out of the way of the file picker and the settings sheet.
+                // Out of the way of the file picker, the settings sheet and the
+                // find panel (which has its own close button).
                 let chrome_hidden = (self.ink_bar_hidden && on_page && !ink_active)
                     || self.picker.is_open()
-                    || self.settings_open;
+                    || self.settings_open
+                    || self.search_open;
                 // Handled right below, in the frame the pill is drawn.
                 let mut pill_actions: Vec<ToolbarAction> = Vec::new();
                 let mut on_action = |a: ToolbarAction| pill_actions.push(a);
@@ -1311,7 +1313,7 @@ impl App {
             self.close_tab(self.active);
         }
         if ctrl && ctx.input(|i| i.key_pressed(egui::Key::P)) && !self.board_mode {
-            print_current(self);
+            share_current(self);
         }
         if ctrl
             && ctx.input(|i| i.key_pressed(egui::Key::G))
@@ -1471,7 +1473,7 @@ impl App {
                     self.open_file_dialog();
                 }
             }
-            ToolbarAction::Print => print_current(self),
+            ToolbarAction::Share => share_current(self),
             ToolbarAction::SearchToggle(v) => {
                 self.search_open = v;
                 self.settings.sidebar_open = v;
@@ -1687,30 +1689,53 @@ fn empty_state(
     action
 }
 
-fn print_current(app: &mut App) {
-    if let Some(p) = app
+/// Share the open PDF.
+///
+/// * Android: the system share sheet (Gmail, WhatsApp, Drive...).
+/// * Windows: the file goes on the clipboard, ready to paste into an
+///   email or chat (a native share sheet needs a window handle we do not
+///   have here).
+/// * Elsewhere: the file's folder opens in the file manager.
+fn share_current(app: &mut App) {
+    let Some(p) = app
         .tabs
         .get(app.active)
         .and_then(|t| t.viewer.doc.as_ref())
         .and_then(|d| d.path.clone())
+    else {
+        return;
+    };
+    #[cfg(target_os = "android")]
     {
-        // CREATE_NO_WINDOW: the helper must never flash a console. The
-        // app itself is a GUI-subsystem binary in every build (see
-        // main.rs), so a spawned `cmd`-hosted tool would otherwise be
-        // the one visible window it leaves behind.
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            let _ = std::process::Command::new("rundll32")
-                .args(["mshtml.dll,PrintHTML", &p.display().to_string()])
-                .creation_flags(CREATE_NO_WINDOW)
-                .spawn();
+        if let Err(e) = crate::platform_android::share_pdf(&p) {
+            app.set_status_message(format!("Could not share: {e}"));
         }
-        #[cfg(not(target_os = "windows"))]
-        {
-            let _ = std::process::Command::new("lp").arg(&p).spawn();
-        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        // CREATE_NO_WINDOW: the helper must never flash a console.
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let quoted = p.display().to_string().replace('\'', "''");
+        let ok = std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                &format!("Set-Clipboard -LiteralPath '{quoted}'"),
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .is_ok_and(|s| s.success());
+        app.set_status_message(if ok {
+            "File copied. Paste it into an email or a chat to share it.".to_owned()
+        } else {
+            "Could not copy the file to the clipboard.".to_owned()
+        });
+    }
+    #[cfg(not(any(target_os = "android", target_os = "windows")))]
+    {
+        let dir = p.parent().map(std::path::Path::to_path_buf).unwrap_or(p);
+        let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
     }
 }
 

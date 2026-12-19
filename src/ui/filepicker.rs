@@ -408,7 +408,7 @@ impl FilePicker {
                             ui.add(
                                 egui::Label::new(
                                     RichText::new(title)
-                                        .font(FontId::new(22.0, uifont::semibold()))
+                                        .font(FontId::new(24.0, uifont::display()))
                                         .color(theme.bar_text),
                                 )
                                 .truncate(),
@@ -784,7 +784,7 @@ fn empty_state(
         ui.add_space(12.0);
         ui.label(
             RichText::new(title)
-                .font(FontId::new(18.0, uifont::semibold()))
+                .font(FontId::new(20.0, uifont::display()))
                 .color(theme.bar_text),
         );
         ui.add_space(2.0);

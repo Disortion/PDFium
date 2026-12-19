@@ -406,12 +406,13 @@ fn more_card(
     )
     .is_some()
     {
+        // The card stays up so the switch can be watched glide, and flipped
+        // back.
         on_action(ToolbarAction::BoardToggle);
-        *menu = Menu::None;
     }
     ui.add_space(6.0);
-    if menu_row(ui, theme, Icon::Print, "Print", view.has_doc) {
-        on_action(ToolbarAction::Print);
+    if menu_row(ui, theme, Icon::Share, "Share", view.has_doc) {
+        on_action(ToolbarAction::Share);
         *menu = Menu::None;
     }
     if menu_row(ui, theme, Icon::Settings, "Settings", true) {

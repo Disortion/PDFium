@@ -26,7 +26,7 @@ pub enum Icon {
     Search,
     Close,
     Settings,
-    Print,
+    Share,
     // The whiteboard surface.
     Board,
     Palette,

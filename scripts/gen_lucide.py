@@ -32,7 +32,7 @@ ICONS: list[tuple[str, str]] = [
     ("Search", "search"),
     ("Close", "x"),
     ("Settings", "settings"),
-    ("Print", "printer"),
+    ("Share", "share"),
     # The whiteboard surface.
     ("Board", "presentation"),
     ("Palette", "palette"),

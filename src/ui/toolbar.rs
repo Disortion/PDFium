@@ -35,7 +35,7 @@ const LEDGE_GAP: f32 = 16.0;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ToolbarAction {
     Open,
-    Print,
+    Share,
     SearchToggle(bool),
     /// Open the settings page (themes, rendering switches).
     Settings,
@@ -249,8 +249,8 @@ pub fn show_top(
                     {
                         act(ToolbarAction::SearchToggle(!search_open));
                     }
-                    icon_button(ui, theme, Icon::Print, "Print", btn, has_doc, || {
-                        act(ToolbarAction::Print);
+                    icon_button(ui, theme, Icon::Share, "Share", btn, has_doc, || {
+                        act(ToolbarAction::Share);
                     });
                     icon_button(ui, theme, Icon::Settings, "Settings", btn, true, || {
                         act(ToolbarAction::Settings);
@@ -358,12 +358,12 @@ pub fn show_top(
             icon_button(
                 ui,
                 theme,
-                Icon::Print,
-                "Print (Ctrl+P)",
+                Icon::Share,
+                "Share (Ctrl+P)",
                 btn,
                 has_doc,
                 || {
-                    act(ToolbarAction::Print);
+                    act(ToolbarAction::Share);
                 },
             );
             // Find only makes sense on a document; the board has no text

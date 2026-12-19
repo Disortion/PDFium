@@ -387,6 +387,169 @@ pub fn request_storage_access() {
     start_settings("android.settings.APPLICATION_DETAILS_SETTINGS");
 }
 
+/// Share a PDF with other apps (Gmail, WhatsApp, Drive...).
+///
+/// This APK has no Java, so there is no FileProvider to hand out a
+/// `content://` URI. Instead the file is copied into the shared Downloads
+/// collection through MediaStore (Android 10+), which returns a URI other
+/// apps may read, and that URI goes out in a standard ACTION_SEND chooser.
+pub fn share_pdf(path: &std::path::Path) -> Result<(), String> {
+    use std::io::Read;
+
+    if sdk_int().unwrap_or(0) < 29 {
+        return Err("sharing needs Android 10 or newer".into());
+    }
+    let app = current_app().ok_or("no active screen")?;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "document.pdf".to_owned());
+    let mut file = std::fs::File::open(path).map_err(|e| format!("cannot read the file: {e}"))?;
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    let activity = app.activity_as_ptr() as jobject;
+    let mut problem: Option<String> = None;
+
+    let result = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
+        let activity = unsafe { env.as_cast_raw::<JObject>(&activity)? };
+        let activity = activity.as_ref();
+        let resolver = env
+            .call_method(
+                activity,
+                jni_str!("getContentResolver"),
+                jni_sig!("()Landroid/content/ContentResolver;"),
+                &[],
+            )?
+            .l()?;
+        // ContentValues: name, type, and a folder of our own in Downloads.
+        let values = env.new_object(
+            jni_str!("android/content/ContentValues"),
+            jni_sig!("()V"),
+            &[],
+        )?;
+        for (key, value) in [
+            ("_display_name", name.as_str()),
+            ("mime_type", "application/pdf"),
+            ("relative_path", "Download/ButterPDF"),
+        ] {
+            let key = env.new_string(key)?;
+            let value = env.new_string(value)?;
+            env.call_method(
+                &values,
+                jni_str!("put"),
+                jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V"),
+                &[(&key).into(), (&value).into()],
+            )?;
+        }
+        let collection = env
+            .get_static_field(
+                jni_str!("android/provider/MediaStore$Downloads"),
+                jni_str!("EXTERNAL_CONTENT_URI"),
+                jni_sig!("Landroid/net/Uri;"),
+            )?
+            .l()?;
+        let uri = env
+            .call_method(
+                &resolver,
+                jni_str!("insert"),
+                jni_sig!("(Landroid/net/Uri;Landroid/content/ContentValues;)Landroid/net/Uri;"),
+                &[(&collection).into(), (&values).into()],
+            )?
+            .l()?;
+        if uri.is_null() {
+            problem = Some("the system would not create a shareable copy".into());
+            return Ok(());
+        }
+        let out = env
+            .call_method(
+                &resolver,
+                jni_str!("openOutputStream"),
+                jni_sig!("(Landroid/net/Uri;)Ljava/io/OutputStream;"),
+                &[(&uri).into()],
+            )?
+            .l()?;
+        if out.is_null() {
+            problem = Some("the shareable copy could not be written".into());
+            return Ok(());
+        }
+        let mut buf = vec![0u8; 256 * 1024];
+        loop {
+            let n = match file.read(&mut buf) {
+                Ok(n) => n,
+                Err(e) => {
+                    problem = Some(format!("cannot read the file: {e}"));
+                    break;
+                }
+            };
+            if n == 0 {
+                break;
+            }
+            let chunk = env.byte_array_from_slice(&buf[..n])?;
+            env.call_method(
+                &out,
+                jni_str!("write"),
+                jni_sig!("([B)V"),
+                &[(&chunk).into()],
+            )?;
+        }
+        env.call_method(&out, jni_str!("close"), jni_sig!("()V"), &[])?;
+        if problem.is_some() {
+            return Ok(());
+        }
+
+        // ACTION_SEND with the copy as EXTRA_STREAM, wrapped in a chooser.
+        let action = env.new_string("android.intent.action.SEND")?;
+        let intent = env.new_object(
+            jni_str!("android/content/Intent"),
+            jni_sig!("(Ljava/lang/String;)V"),
+            &[(&action).into()],
+        )?;
+        let mime = env.new_string("application/pdf")?;
+        env.call_method(
+            &intent,
+            jni_str!("setType"),
+            jni_sig!("(Ljava/lang/String;)Landroid/content/Intent;"),
+            &[(&mime).into()],
+        )?;
+        let extra = env.new_string("android.intent.extra.STREAM")?;
+        env.call_method(
+            &intent,
+            jni_str!("putExtra"),
+            jni_sig!("(Ljava/lang/String;Landroid/os/Parcelable;)Landroid/content/Intent;"),
+            &[(&extra).into(), (&uri).into()],
+        )?;
+        // FLAG_GRANT_READ_URI_PERMISSION
+        env.call_method(
+            &intent,
+            jni_str!("addFlags"),
+            jni_sig!("(I)Landroid/content/Intent;"),
+            &[1i32.into()],
+        )?;
+        let title = env.new_string("Share PDF")?;
+        let chooser = env
+            .call_static_method(
+                jni_str!("android/content/Intent"),
+                jni_str!("createChooser"),
+                jni_sig!(
+                    "(Landroid/content/Intent;Ljava/lang/CharSequence;)Landroid/content/Intent;"
+                ),
+                &[(&intent).into(), (&title).into()],
+            )?
+            .l()?;
+        env.call_method(
+            activity,
+            jni_str!("startActivity"),
+            jni_sig!("(Landroid/content/Intent;)V"),
+            &[(&chooser).into()],
+        )?;
+        Ok(())
+    });
+    match (result, problem) {
+        (_, Some(p)) => Err(p),
+        (Err(e), None) => Err(e.to_string()),
+        (Ok(()), None) => Ok(()),
+    }
+}
+
 fn sdk_int() -> Option<i32> {
     let app = current_app()?;
     let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };

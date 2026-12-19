@@ -140,7 +140,7 @@ fn header(ui: &mut Ui, theme: &Theme, open: &mut bool) {
     ui.horizontal(|ui| {
         ui.label(
             RichText::new("Settings")
-                .font(FontId::new(24.0, uifont::semibold()))
+                .font(FontId::new(26.0, uifont::display()))
                 .color(theme.bar_text),
         );
         ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
