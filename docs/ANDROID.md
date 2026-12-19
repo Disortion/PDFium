@@ -42,6 +42,17 @@ The PDF engine needs no runtime loading on Android: MuPDF is compiled into
 `libbutterpdf.so` (via `mupdf-sys`), and the crate installs an Android font
 loader that resolves fallback fonts from `/system/fonts`.
 
+The APK also carries the **Liquid Glass interface** (`--features glass`,
+what `scripts/make_apk.py` enables): the same MuPDF pages, drawn with
+`rust-glass` on wgpu over **Vulkan** (the classic egui interface renders
+through EGL/GLES). `android_main` starts glass when the saved interface
+choice (`ui_mode`, in the app's private storage) names it, or when the
+launch intent carries `--es ui glass` — handy for trying it out:
+`adb shell am start -n io.github.disortion.butterpdf/android.app.NativeActivity --es ui glass`.
+Settings → "Liquid Glass interface" saves the choice and relaunches the
+app into the other face; glass's "Classic" button goes back the same way.
+Both interfaces never run at once — the app is one or the other.
+
 ## Building
 
 You need: Rust (stable) with the Android targets, the Android SDK, an NDK

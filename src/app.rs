@@ -177,9 +177,10 @@ impl Settings {
 }
 
 /// The app's persistent private directory on Android (set once from
-/// `android_main`, before any settings load).
+/// `android_main`, before any settings load). `ui_mode` keeps its saved
+/// interface choice here as well.
 #[cfg(target_os = "android")]
-fn android_data_dir() -> Option<std::path::PathBuf> {
+pub(crate) fn android_data_dir() -> Option<std::path::PathBuf> {
     ANDROID_DATA_DIR.get().cloned()
 }
 

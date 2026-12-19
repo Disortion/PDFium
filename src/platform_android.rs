@@ -92,6 +92,31 @@ fn android_main(app: android_activity::AndroidApp) {
     let mut options = app::native_options();
     options.android_app = Some(app);
     let start_files = start_file.into_iter().collect::<Vec<PathBuf>>();
+
+    // The Liquid Glass interface: when the user chose it in Settings, or
+    // asked for it on the launch intent (`am start --es ui glass` — also how
+    // the CI smoke test reaches it). It renders through wgpu on Vulkan; if
+    // it cannot start, fall through to the classic interface below.
+    #[cfg(feature = "glass")]
+    {
+        if crate::ui_mode::saved() == crate::ui_mode::UiMode::Glass
+            || launch_extra(&app).as_deref() == Some("glass")
+        {
+            match crate::glass::run_android(app.clone(), start_files.clone()) {
+                Ok(()) => {
+                    if let Some(activities) = APP.get() {
+                        activities
+                            .lock()
+                            .unwrap()
+                            .retain(|activity| activity.activity_as_ptr() != activity_ptr);
+                    }
+                    return;
+                }
+                Err(e) => log::error!("the glass interface could not start: {e}"),
+            }
+        }
+    }
+
     if let Err(err) = eframe::run_native(
         "ButterPDF",
         options,
@@ -605,6 +630,94 @@ fn start_settings(action: &str) -> bool {
         Ok(())
     })
     .is_ok()
+}
+
+/// The launch intent's `ui` string extra, if any (`am start --es ui glass`
+/// starts the Liquid Glass interface this way).
+#[cfg(feature = "glass")]
+fn launch_extra(app: &android_activity::AndroidApp) -> Option<String> {
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    let activity = app.activity_as_ptr() as jobject;
+    vm.attach_current_thread(
+        |env| -> Result<Option<String>, Box<dyn std::error::Error>> {
+            let activity = unsafe { env.as_cast_raw::<JObject>(&activity)? };
+            let activity = activity.as_ref();
+            let intent = env
+                .call_method(
+                    activity,
+                    jni_str!("getIntent"),
+                    jni_sig!("()Landroid/content/Intent;"),
+                    &[],
+                )?
+                .l()?;
+            if intent.is_null() {
+                return Ok(None);
+            }
+            let name = env.new_string("ui")?;
+            let value = env
+                .call_method(
+                    &intent,
+                    jni_str!("getStringExtra"),
+                    jni_sig!("(Ljava/lang/String;)Ljava/lang/String;"),
+                    &[(&name).into()],
+                )?
+                .l()?;
+            if value.is_null() {
+                return Ok(None);
+            }
+            let value = unsafe { env.as_cast_raw::<JString>(&value)? };
+            Ok(Some(value.try_to_string(env)?.to_string()))
+        },
+    )
+    .ok()
+    .flatten()
+}
+
+/// Bring up a fresh activity of this app — the launcher intent — so the
+/// interface the user just picked can take over while the caller's own
+/// activity finishes (see `ui_mode::switch_to`).
+pub fn restart_activity() {
+    let Some(app) = current_app() else {
+        return;
+    };
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    let activity = app.activity_as_ptr() as jobject;
+    let started = vm
+        .attach_current_thread(|env| -> Result<(), jni::errors::Error> {
+            let activity = unsafe { env.as_cast_raw::<JObject>(&activity)? };
+            let activity = activity.as_ref();
+            let action = env.new_string("android.intent.action.MAIN")?;
+            let intent = env.new_object(
+                jni_str!("android/content/Intent"),
+                jni_sig!("(Ljava/lang/String;)V"),
+                &[(&action).into()],
+            )?;
+            let category = env.new_string("android.intent.category.LAUNCHER")?;
+            env.call_method(
+                &intent,
+                jni_str!("addCategory"),
+                jni_sig!("(Ljava/lang/String;)Landroid/content/Intent;"),
+                &[(&category).into()],
+            )?;
+            // FLAG_ACTIVITY_NEW_TASK
+            env.call_method(
+                &intent,
+                jni_str!("addFlags"),
+                jni_sig!("(I)Landroid/content/Intent;"),
+                &[0x1000_0000i32.into()],
+            )?;
+            env.call_method(
+                activity,
+                jni_str!("startActivity"),
+                jni_sig!("(Landroid/content/Intent;)V"),
+                &[(&intent).into()],
+            )?;
+            Ok(())
+        })
+        .is_ok();
+    if !started {
+        log::warn!("could not restart the activity; the choice applies on the next launch");
+    }
 }
 
 fn current_app() -> Option<android_activity::AndroidApp> {

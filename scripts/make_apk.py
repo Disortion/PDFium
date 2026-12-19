@@ -7,8 +7,9 @@ Pipeline (each step uses a stock SDK command; no AndroidX, no Java sources):
      workflow passes the tag's version, so releases version themselves
      from the tag; Cargo.toml only versions local builds.
   2. cargo build --release --target aarch64-linux-android --no-default-features
-     (produces target/aarch64-linux-android/release/libbutterpdf.so — MuPDF
-     and everything else compiled in; it is the only native library).
+     --features glass (produces target/aarch64-linux-android/release/
+     libbutterpdf.so — MuPDF, the classic interface and the Liquid Glass
+     one compiled in; it is the only native library).
   3. zip: unaligned APK -> zipalign -f 4096 (16 KB pages, Android 15+)
   4. apksigner sign (release keystore from ANDROID_KEYSTORE or a generated
      debug one).
@@ -148,7 +149,17 @@ def main() -> int:
     print(f"building ButterPDF {vstr} (versionCode {vcode}) for {rust_target} [{profile}]")
 
     # 1. cargo build --------------------------------------------------
-    cmd = ["cargo", "build", f"--target={rust_target}", "--no-default-features"]
+    # --features glass compiles the Liquid Glass interface (wgpu/Vulkan)
+    # into the same .so; android_main starts whichever interface the saved
+    # choice names, so the APK carries both.
+    cmd = [
+        "cargo",
+        "build",
+        f"--target={rust_target}",
+        "--no-default-features",
+        "--features",
+        "glass",
+    ]
     if not args.debug:
         cmd.append("--release")
     print("+", " ".join(cmd))

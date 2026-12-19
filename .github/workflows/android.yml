@@ -89,8 +89,14 @@ jobs:
         run: cargo fmt --all -- --check
       - name: clippy (arm64, no default features)
         run: cargo clippy --target aarch64-linux-android --no-default-features -- -D warnings
+      # The Liquid Glass interface ships inside the same APK (the release
+      # build enables it — see scripts/make_apk.py), so lint it for the
+      # Android target too; this is the step that catches rust-glass and
+      # wgpu-on-Android problems, which the desktop CI never sees.
+      - name: clippy (arm64, glass)
+        run: cargo clippy --target aarch64-linux-android --no-default-features --features glass -- -D warnings
       - name: check (x86_64 emulator target)
-        run: cargo check --target x86_64-linux-android --no-default-features
+        run: cargo check --target x86_64-linux-android --no-default-features --features glass
 
   apk:
     name: Release APK (arm64)
@@ -319,3 +325,17 @@ jobs:
             cat /tmp/butterpdf.crash
             test -s /tmp/butterpdf.pid
             echo "installed and running (pid $(cat /tmp/butterpdf.pid))"
+            # The Liquid Glass interface: launch it through the "ui" intent
+            # extra (the same door a user gets via Settings). The process
+            # must stay alive whether the emulator's GPU gave glass a Vulkan
+            # surface or glass handed control back to the classic
+            # interface; either way the logcat above shows which one.
+            adb logcat -c
+            adb shell am start -n io.github.disortion.butterpdf/android.app.NativeActivity --es ui glass
+            sleep 10
+            adb shell pidof io.github.disortion.butterpdf > /tmp/butterpdf-glass.pid || true
+            adb logcat -d -s ButterPDF:* AndroidRuntime:* DEBUG:* libc:* > /tmp/butterpdf-glass.logcat || true
+            echo "===== logcat: glass launch ====="
+            cat /tmp/butterpdf-glass.logcat
+            test -s /tmp/butterpdf-glass.pid
+            echo "glass interface ran (pid $(cat /tmp/butterpdf-glass.pid))"

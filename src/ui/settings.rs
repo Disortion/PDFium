@@ -124,9 +124,10 @@ pub fn show(
                                 &mut render.prefetch,
                             );
                         });
-                    // The Liquid Glass interface ships as a second program beside
-                    // this one; the row appears only when it is installed.
-                    #[cfg(not(target_os = "android"))]
+                    // The Liquid Glass interface: on the desktop a second
+                    // program beside this one (the row appears only when it
+                    // is installed); on Android both interfaces are inside
+                    // this app and releases carry glass.
                     if crate::ui_mode::available(crate::ui_mode::UiMode::Glass) {
                         ui.add_space(10.0);
                         section_label(ui, theme, "Interface");
@@ -142,8 +143,8 @@ pub fn show(
                                     "Liquid Glass interface",
                                     "A glass look drawn on the GPU (experimental). It reads and \
                                      zooms PDFs; ink, tabs and the whiteboard stay in the \
-                                     classic interface, one tap away. Needs Vulkan, DirectX 12 \
-                                     or Metal. The app restarts.",
+                                     classic interface, one tap away. Needs Vulkan (Android), \
+                                     DirectX 12 or Metal. The app restarts.",
                                     &mut on,
                                 );
                                 if on {

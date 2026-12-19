@@ -28,8 +28,10 @@ desktop-bin = []
 # `cargo test --features fixture-pdfs` enables integration tests that need
 # the sample PDFs in tests/fixtures.
 fixture-pdfs = []
-# The Liquid Glass interface (a second program, `butterpdf-glass`, drawn with
-# rust-glass on wgpu). Desktop only: never enabled for the Android build.
+# The Liquid Glass interface (drawn with rust-glass on wgpu). On the desktop
+# it is the `butterpdf-glass` program; on Android it is compiled into the one
+# `libbutterpdf.so` (release APKs enable it — see scripts/make_apk.py) and
+# android_main starts whichever interface the saved choice names.
 glass = ["dep:rust-glass"]
 
 [[bin]]
@@ -40,7 +42,9 @@ required-features = ["desktop-bin"]
 [[bin]]
 name = "butterpdf-glass"
 path = "src/glass_main.rs"
-required-features = ["glass"]
+# desktop-bin too: the Android build enables glass without desktop-bin, and
+# the desktop-only entry point (env_logger, argv) would not compile there.
+required-features = ["glass", "desktop-bin"]
 
 [dependencies]
 # --- PDF engine: MuPDF, statically linked into the binary ----------------
@@ -142,6 +146,13 @@ egui = { git = "https://github.com/Disortion/butterpdf.git", branch = "egui-0.38
 epaint = { git = "https://github.com/Disortion/butterpdf.git", branch = "egui-0.38.1-rtl" }
 ecolor = { git = "https://github.com/Disortion/butterpdf.git", branch = "egui-0.38.1-rtl" }
 emath = { git = "https://github.com/Disortion/butterpdf.git", branch = "egui-0.38.1-rtl" }
+# ---- Liquid Glass on Android ----
+# rust-glass 0.4 has no Android support: run() cannot take the AndroidApp
+# that android_main receives, fontdb loads no fonts there, and arboard does
+# not compile at all. The branch in this repository adds run_android(), an
+# /system/fonts load and an Android-safe clipboard; on the desktop it runs
+# the unchanged 0.4.0 code.
+rust-glass = { git = "https://github.com/Disortion/butterpdf.git", branch = "rust-glass-0.4-android" }
 
 [build-dependencies]
 # Embed icon + version resource into the .exe (Windows). Other platforms: no-op.

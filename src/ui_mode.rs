@@ -1,10 +1,12 @@
 //! Which interface starts: the classic egui one, or the Liquid Glass one.
 //!
-//! The two interfaces are separate programs that ship side by side
-//! (`butterpdf` and `butterpdf-glass`). The choice is a tiny file in the
-//! user's config folder; switching saves it and starts the other program
-//! with the same files. Glass needs a GPU with Vulkan, DirectX 12 or Metal,
-//! so if it cannot start it hands control back to the classic interface.
+//! On the desktop the two are separate programs that ship side by side
+//! (`butterpdf` and `butterpdf-glass`); switching saves the choice and
+//! starts the other program with the same files. On Android both interfaces
+//! live inside the one `libbutterpdf.so`, so switching saves the choice and
+//! brings up a new activity running the other one. Glass needs a GPU with
+//! Vulkan (what the Android build renders through), DirectX 12 or Metal, so
+//! if it cannot start it hands control back to the classic interface.
 
 use std::path::PathBuf;
 
@@ -18,7 +20,9 @@ pub enum UiMode {
 }
 
 impl UiMode {
-    /// File name of this interface's program, next to the running one.
+    /// File name of this interface's program, next to the running one
+    /// (the desktop; Android has one program, not two).
+    #[cfg(not(target_os = "android"))]
     pub fn exe_name(self) -> &'static str {
         match (self, cfg!(windows)) {
             (UiMode::Classic, true) => "butterpdf.exe",
@@ -36,8 +40,18 @@ impl UiMode {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn pref_path() -> Option<PathBuf> {
     directories::ProjectDirs::from("", "", "ButterPDF").map(|d| d.config_dir().join("ui_mode"))
+}
+
+#[cfg(target_os = "android")]
+fn pref_path() -> Option<PathBuf> {
+    // NativeActivity sets no HOME, so the desktop per-user lookup has no
+    // path to offer here. `android_main` registered the app's private
+    // storage in `app::set_android_data_dir` — the same place the settings
+    // live.
+    crate::app::android_data_dir().map(|d| d.join("ui_mode"))
 }
 
 /// The interface the user chose last (classic when nothing is saved).
@@ -59,6 +73,7 @@ pub fn save(mode: UiMode) {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 /// The program of `mode`, if it sits next to the running one.
 pub fn sibling(mode: UiMode) -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
@@ -67,13 +82,22 @@ pub fn sibling(mode: UiMode) -> Option<PathBuf> {
 }
 
 /// Is the other interface installed? (The settings only offer it when so.)
+#[cfg(not(target_os = "android"))]
 pub fn available(mode: UiMode) -> bool {
     sibling(mode).is_some()
+}
+
+/// On Android both interfaces are compiled into the one app; glass is
+/// available whenever the build carries the feature (release APKs do).
+#[cfg(target_os = "android")]
+pub fn available(mode: UiMode) -> bool {
+    matches!(mode, UiMode::Classic) || cfg!(feature = "glass")
 }
 
 /// Save `mode` and start its program with `files`. Returns `false` (and
 /// leaves the saved choice alone) when it could not be started; the caller
 /// closes its own window only on `true`.
+#[cfg(not(target_os = "android"))]
 pub fn switch_to(mode: UiMode, files: &[PathBuf]) -> bool {
     let Some(exe) = sibling(mode) else {
         return false;
@@ -85,13 +109,32 @@ pub fn switch_to(mode: UiMode, files: &[PathBuf]) -> bool {
     started
 }
 
+/// On Android both interfaces share this process: remember the choice and
+/// bring up a new activity running the other interface. The caller then
+/// ends its own loop and its activity finishes under the new one. The
+/// choice is saved even when the activity could not be started, so the
+/// next launch lands in the picked interface either way.
+#[cfg(target_os = "android")]
+pub fn switch_to(mode: UiMode, _files: &[PathBuf]) -> bool {
+    save(mode);
+    crate::platform_android::restart_activity();
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(not(target_os = "android"))]
     #[test]
     fn programs_have_distinct_names() {
         assert_ne!(UiMode::Classic.exe_name(), UiMode::Glass.exe_name());
         assert!(UiMode::Glass.exe_name().starts_with("butterpdf-glass"));
+    }
+
+    #[test]
+    fn words_round_trip() {
+        assert_eq!(Some("glass"), Some(UiMode::Glass.word()));
+        assert_eq!(Some("classic"), Some(UiMode::Classic.word()));
     }
 }

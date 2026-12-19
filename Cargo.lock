@@ -3080,11 +3080,11 @@ dependencies = [
 [[package]]
 name = "rust-glass"
 version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3d2c51fdb7faa82a44e4829121ad8a3c378ff8daa7ad926c8f4bb770b0b04a5e"
+source = "git+https://github.com/Disortion/butterpdf.git?branch=rust-glass-0.4-android#b769e0f0199621ecc54e216c787730b2d9c2efe9"
 dependencies = [
  "accesskit",
  "accesskit_winit",
+ "android-activity",
  "arboard",
  "bytemuck",
  "cosmic-text",
