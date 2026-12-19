@@ -2,7 +2,7 @@
 name = "butterpdf"
 version = "8.4.0"
 edition = "2021"
-rust-version = "1.89"
+rust-version = "1.90"
 description = "ButterPDF — a fast, lightweight, MuPDF-powered PDF viewer with an Edge-inspired interface, built for touch screens (StarBoard and other Windows IWBs), with full RTL/Arabic support"
 license = "AGPL-3.0"
 repository = "https://github.com/Disortion/butterpdf"
@@ -28,11 +28,19 @@ desktop-bin = []
 # `cargo test --features fixture-pdfs` enables integration tests that need
 # the sample PDFs in tests/fixtures.
 fixture-pdfs = []
+# The Liquid Glass interface (a second program, `butterpdf-glass`, drawn with
+# rust-glass on wgpu). Desktop only: never enabled for the Android build.
+glass = ["dep:rust-glass"]
 
 [[bin]]
 name = "butterpdf"
 path = "src/main.rs"
 required-features = ["desktop-bin"]
+
+[[bin]]
+name = "butterpdf-glass"
+path = "src/glass_main.rs"
+required-features = ["glass"]
 
 [dependencies]
 # --- PDF engine: MuPDF, statically linked into the binary ----------------
@@ -86,6 +94,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 directories = "6"            # per-user config/cache dirs (no admin needed)
 thiserror = "2"
+# Liquid Glass UI toolkit (MIT OR Apache-2.0), used only by `butterpdf-glass`.
+rust-glass = { version = "0.4", optional = true }
 parking_lot = "0.13"         # lighter mutexes for the tile cache
 log = "0.4"
 

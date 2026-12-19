@@ -16,6 +16,7 @@ pub mod search;
 pub mod storage;
 pub mod text;
 pub mod ui;
+pub mod ui_mode;
 
 /// Semantic version reported in the About dialog and logs.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

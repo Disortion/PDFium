@@ -193,6 +193,39 @@ pub fn render_tile(
     })
 }
 
+/// Render one whole page, `width_px` wide, to RGBA. Returns the size and the
+/// pixels. The Liquid Glass frontend shows a page as one image; the classic
+/// viewer renders tiles instead.
+pub fn render_page_rgba(
+    doc: &mupdf::Document,
+    page_index: usize,
+    width_px: u32,
+) -> Result<(u32, u32, Vec<u8>), String> {
+    let page = doc
+        .load_page(page_index as i32)
+        .map_err(|e| format!("page {page_index}: {e}"))?;
+    let bounds = page.bounds().map_err(|e| format!("bounds: {e}"))?;
+    let bw = bounds.width().max(1.0);
+    let bh = bounds.height().max(1.0);
+    let w = width_px.max(1);
+    let h = ((w as f32) * bh / bw).round().max(1.0) as u32;
+    let ctm = Matrix::new_scale(w as f32 / bw, h as f32 / bh);
+    let cs = Colorspace::device_rgb();
+    let rect = IRect {
+        x0: 0,
+        y0: 0,
+        x1: w as i32,
+        y1: h as i32,
+    };
+    let mut pix = Pixmap::new_with_rect(&cs, rect, false).map_err(|e| format!("pixmap: {e}"))?;
+    pix.clear_with(0xff).map_err(|e| format!("clear: {e}"))?;
+    {
+        let dev = Device::from_pixmap(&pix).map_err(|e| format!("device: {e}"))?;
+        page.run(&dev, &ctm).map_err(|e| format!("render: {e}"))?;
+    }
+    Ok((w, h, rgb_to_rgba(&pix, w, h)))
+}
+
 /// Widen a pixmap's interleaved RGB samples into RGBA rows.
 fn rgb_to_rgba(pix: &Pixmap, w: u32, h: u32) -> Vec<u8> {
     let n = pix.n() as usize;

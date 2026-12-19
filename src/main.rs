@@ -24,6 +24,15 @@ fn main() -> eframe::Result {
         .skip(1)
         .map(std::path::PathBuf::from)
         .collect();
+    // The user chose the Liquid Glass interface last time: hand over to it
+    // (if it is installed beside this program). Set BUTTERPDF_CLASSIC=1 to
+    // force this interface once.
+    if butterpdf::ui_mode::saved() == butterpdf::ui_mode::UiMode::Glass
+        && std::env::var_os("BUTTERPDF_CLASSIC").is_none()
+        && butterpdf::ui_mode::switch_to(butterpdf::ui_mode::UiMode::Glass, &start_files)
+    {
+        return Ok(());
+    }
     eframe::run_native(
         "ButterPDF",
         app::native_options(),

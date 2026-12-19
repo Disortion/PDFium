@@ -1155,6 +1155,24 @@ impl App {
                     self.apply_render();
                     self.settings.save();
                 }
+                // The Liquid Glass switch: restart into the other interface with
+                // every open document.
+                let switch =
+                    ctx.data_mut(|d| d.remove_temp::<bool>(crate::ui::settings::glass_switch_id()));
+                if switch.unwrap_or(false) {
+                    let files: Vec<std::path::PathBuf> = self
+                        .tabs
+                        .iter()
+                        .filter_map(|t| t.viewer.doc.as_ref().and_then(|d| d.path.clone()))
+                        .collect();
+                    if crate::ui_mode::switch_to(crate::ui_mode::UiMode::Glass, &files) {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    } else {
+                        self.set_status_message(
+                            "Could not start the Liquid Glass interface.".to_owned(),
+                        );
+                    }
+                }
             }
 
             if let Some(target) = self.exit_confirmation.clone() {

@@ -32,6 +32,10 @@ jobs:
       - name: Release build
         run: cargo build --release --workspace
 
+      # The Liquid Glass interface ships beside the classic one.
+      - name: Release build (glass interface)
+        run: cargo build --release --features glass --bin butterpdf-glass
+
       - name: Compose dist layout + portable zip
         shell: pwsh
         run: |
@@ -39,6 +43,7 @@ jobs:
           Write-Host "packaging version $v"
           New-Item -Force -ItemType Directory dist/bin, dist/portable | Out-Null
           Copy-Item target/release/butterpdf.exe dist/bin/
+          Copy-Item target/release/butterpdf-glass.exe dist/bin/
           # Licenses for everything we ship (AGPL app, MuPDF AGPL, Noto OFL).
           Copy-Item LICENSE dist/bin/LICENSE.txt
           Copy-Item LICENSE.mupdf.txt dist/bin/
@@ -131,12 +136,16 @@ jobs:
       - name: Release build
         run: cargo build --release --workspace
 
+      - name: Release build (glass interface)
+        run: cargo build --release --features glass --bin butterpdf-glass
+
       - name: Compose dist layout + portable tar.gz
         run: |
           v="${GITHUB_REF_NAME#v}"
           echo "packaging version $v"
           mkdir -p dist/portable
           cp target/release/butterpdf dist/portable/
+          cp target/release/butterpdf-glass dist/portable/
           cp LICENSE dist/portable/LICENSE.txt
           cp LICENSE.mupdf.txt dist/portable/
           cp README.md dist/portable/

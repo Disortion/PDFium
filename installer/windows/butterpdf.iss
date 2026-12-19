@@ -59,6 +59,7 @@ ChangesAssociations=yes
 
 [Files]
 Source: "..\..\dist\bin\butterpdf.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\dist\bin\butterpdf-glass.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\..\LICENSE.mupdf.txt"; DestDir: "{app}"; Flags: ignoreversion
 

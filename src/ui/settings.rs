@@ -20,6 +20,12 @@ use crate::ui::icons::{self, Icon};
 use crate::ui::theme::{Mode, Theme};
 use crate::ui::viewer::RenderOpts;
 
+/// Set (in egui's temp data) when the user flips the Liquid Glass switch; the
+/// app reads and clears it, then restarts into the other interface.
+pub fn glass_switch_id() -> egui::Id {
+    egui::Id::unique("settings-switch-glass")
+}
+
 /// The settings sheet. Returns the theme the user picked, if any: applying
 /// it (rebuilding tokens, repainting, saving) is the app's job.
 ///
@@ -118,6 +124,33 @@ pub fn show(
                                 &mut render.prefetch,
                             );
                         });
+                    // The Liquid Glass interface ships as a second program beside
+                    // this one; the row appears only when it is installed.
+                    #[cfg(not(target_os = "android"))]
+                    if crate::ui_mode::available(crate::ui_mode::UiMode::Glass) {
+                        ui.add_space(10.0);
+                        section_label(ui, theme, "Interface");
+                        egui::Frame::new()
+                            .fill(theme.bar_bg)
+                            .stroke(Stroke::new(1.0, theme.hairline))
+                            .corner_radius(16)
+                            .show(ui, |ui| {
+                                let mut on = false;
+                                toggle(
+                                    ui,
+                                    theme,
+                                    "Liquid Glass interface",
+                                    "A glass look drawn on the GPU (experimental). It reads and \
+                                     zooms PDFs; ink, tabs and the whiteboard stay in the \
+                                     classic interface, one tap away. Needs Vulkan, DirectX 12 \
+                                     or Metal. The app restarts.",
+                                    &mut on,
+                                );
+                                if on {
+                                    ctx.data_mut(|d| d.insert_temp(glass_switch_id(), true));
+                                }
+                            });
+                    }
                     ui.add_space(6.0);
                     ui.add(
                         egui::Label::new(
