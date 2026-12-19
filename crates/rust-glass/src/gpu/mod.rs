@@ -1216,6 +1216,13 @@ impl Renderer {
         );
     }
 
+    /// The renderer's textures are still valid, but it will present to a
+    /// fresh surface, whose content starts undefined: draw the whole
+    /// screen again instead of only what changed.
+    pub fn invalidate(&mut self) {
+        self.damage.valid = false;
+    }
+
     /// Uploads new glyphs, and follows the atlas when it grew or was emptied.
     pub fn upload_atlas(&mut self, text: &mut TextEngine) {
         if std::mem::take(&mut text.atlas_reset) {

@@ -90,6 +90,12 @@ impl Peaks {
 pub trait App {
     /// Called once, before the first frame. Load images here.
     fn setup(&mut self, _ctx: &mut Context) {}
+    /// Called after the renderer had to be built anew — its GPU textures
+    /// are empty, so images added through [`Context::add_image`] are gone
+    /// and must be added again (the glyph atlas re-rasterizes on its own).
+    /// This only happens when a rebuilt window needs another surface
+    /// format; an Android suspend keeps the renderer, and its images.
+    fn renderer_reset(&mut self, _ctx: &mut Context) {}
     /// Describes the whole interface for this frame. Runs only when something
     /// changed or an animation is running.
     fn update(&mut self, ctx: &mut Context, info: &FrameInfo);
@@ -221,14 +227,29 @@ pub(crate) fn run_ui(
 
 struct Live {
     window: Arc<Window>,
-    gpu: Gpu,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
-    renderer: Renderer,
     cursor: Cursor,
     access: accesskit_winit::Adapter,
     /// Caret rectangle given to the input method, `None` while no field has focus.
     ime: Option<Rect>,
+}
+
+/// The GPU device and the renderer, which outlive the window.
+///
+/// Android tears the window and its surface down when the app is suspended
+/// and hands back a fresh one on resume, but the device and the renderer's
+/// textures — the glyph atlas, the images apps uploaded — are still valid.
+/// Rebuilding them would throw that state away: the atlas cache holds its
+/// rasterized glyphs and never re-uploads them into the new renderer, so
+/// text would stop drawing, and every `ImageId` would dangle. [`Live`]
+/// holds what dies with the window; this holds what survives it.
+struct Core {
+    gpu: Gpu,
+    renderer: Renderer,
+    /// The surface format the renderer was built for; a window whose
+    /// surface needs another format gets a new renderer.
+    format: wgpu::TextureFormat,
 }
 
 /// The system clipboard. arboard has no Android backend — the crate does
@@ -275,6 +296,7 @@ struct Host<A: App> {
     app: A,
     ctx: Context,
     options: Options,
+    core: Option<Core>,
     live: Option<Live>,
     proxy: EventLoopProxy<HostEvent>,
     events: Vec<Event>,
@@ -331,6 +353,7 @@ fn run_with(el: EventLoop<HostEvent>, options: Options, app: impl App + 'static)
         app,
         ctx: Context::new(),
         options,
+        core: None,
         live: None,
         proxy: el.create_proxy(),
         events: Vec::new(),
@@ -354,7 +377,12 @@ fn run_with(el: EventLoop<HostEvent>, options: Options, app: impl App + 'static)
 }
 
 impl<A: App> Host<A> {
-    fn create(&mut self, el: &ActiveEventLoop) -> Result<Live, String> {
+    /// Builds the window and its surface. The GPU device and the renderer
+    /// from a previous window are kept when the new surface speaks the
+    /// format they were built for (the normal case after an Android
+    /// suspend). Returns the `Live` window state and whether the renderer
+    /// had to be built anew — when it was, its textures are empty.
+    fn create(&mut self, el: &ActiveEventLoop) -> Result<(Live, bool), String> {
         let o = &self.options;
         let attrs = Window::default_attributes()
             .with_title(&o.title)
@@ -382,16 +410,30 @@ impl<A: App> Host<A> {
         // Android has no monitors to fit into; the window is the screen.
         #[cfg(not(target_os = "android"))]
         fit_on_screen(&window);
-        let instance = Gpu::instance();
+        let instance = self.core.as_ref().map_or_else(Gpu::instance, |c| c.gpu.instance.clone());
         let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
-        let gpu = Gpu::new(instance, Some(&surface), o.low_power)?;
-        let caps = surface.get_capabilities(&gpu.adapter);
-        let format = caps
-            .formats
-            .iter()
-            .copied()
-            .find(|f| matches!(f, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm))
-            .unwrap_or(caps.formats[0]);
+        let (gpu, renderer, format, kept) = match self.core.take() {
+            Some(core) => {
+                let Core { gpu, mut renderer, format: old } = core;
+                let format = surface_format(&surface.get_capabilities(&gpu.adapter));
+                if format == old {
+                    // The device and renderer outlived the window: the
+                    // atlas and the images are still there. The surface is
+                    // new, so nothing of the last frame carries over.
+                    renderer.invalidate();
+                    (gpu, renderer, format, true)
+                } else {
+                    let rebuilt = Renderer::new(&gpu, format);
+                    (gpu, rebuilt, format, false)
+                }
+            }
+            None => {
+                let gpu = Gpu::new(instance, Some(&surface), o.low_power)?;
+                let format = surface_format(&surface.get_capabilities(&gpu.adapter));
+                let renderer = Renderer::new(&gpu, format);
+                (gpu, renderer, format, false)
+            }
+        };
         let size = window.inner_size();
         let mut config = surface
             .get_default_config(&gpu.adapter, size.width.max(1), size.height.max(1))
@@ -401,13 +443,18 @@ impl<A: App> Host<A> {
             if o.vsync { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync };
         config.desired_maximum_frame_latency = 1;
         surface.configure(&gpu.device, &config);
-        let renderer = Renderer::new(&gpu, format);
-        log::info!("rendering on {}", gpu.describe());
-        Ok(Live { window, gpu, surface, config, renderer, cursor: Cursor::Default, access, ime: None })
+        if kept {
+            log::info!("window rebuilt; renderer and its textures were kept");
+        } else {
+            log::info!("rendering on {}", gpu.describe());
+        }
+        self.core = Some(Core { gpu, renderer, format });
+        Ok((Live { window, surface, config, cursor: Cursor::Default, access, ime: None }, !kept))
     }
 
     fn frame(&mut self) {
         let Some(live) = &mut self.live else { return };
+        let Some(core) = &mut self.core else { return };
         let PhysicalSize { width, height } = live.window.inner_size();
         if width == 0 || height == 0 {
             return;
@@ -415,7 +462,7 @@ impl<A: App> Host<A> {
         if (width, height) != (live.config.width, live.config.height) {
             live.config.width = width;
             live.config.height = height;
-            live.surface.configure(&live.gpu.device, &live.config);
+            live.surface.configure(&core.gpu.device, &live.config);
         }
         let now = Instant::now();
         let mut interval = 0.0;
@@ -430,7 +477,7 @@ impl<A: App> Host<A> {
         self.last = now;
         self.wake_at = None;
 
-        let stats = live.renderer.poll_stats();
+        let stats = core.renderer.poll_stats();
         self.ctx.apply_stats(stats);
         let ppp = live.window.scale_factor() as f32;
         let size = vec2(width as f32, height as f32) / ppp;
@@ -462,13 +509,13 @@ impl<A: App> Host<A> {
         self.info.ui_ms = smooth(self.info.ui_ms, ui_ms);
 
         for u in self.ctx.uploads.drain(..) {
-            let id = live.renderer.add_image(u.w, u.h, &u.rgba);
+            let id = core.renderer.add_image(u.w, u.h, &u.rgba);
             debug_assert_eq!(id, u.id);
         }
         for id in self.ctx.removed_images.drain(..) {
-            live.renderer.remove_image(id);
+            core.renderer.remove_image(id);
         }
-        live.renderer.upload_atlas(&mut self.ctx.text);
+        core.renderer.upload_atlas(&mut self.ctx.text);
 
         use wgpu::CurrentSurfaceTexture as C;
         let frame = match live.surface.get_current_texture() {
@@ -479,7 +526,7 @@ impl<A: App> Host<A> {
                 t
             }
             C::Outdated | C::Lost => {
-                live.surface.configure(&live.gpu.device, &live.config);
+                live.surface.configure(&core.gpu.device, &live.config);
                 self.redraw = true;
                 return;
             }
@@ -490,12 +537,12 @@ impl<A: App> Host<A> {
         };
         let enc = Instant::now();
         let view = frame.texture.create_view(&Default::default());
-        live.renderer.render(&self.ctx.paint.data, &view, width, height);
+        core.renderer.render(&self.ctx.paint.data, &view, width, height);
         live.window.pre_present_notify();
-        live.gpu.queue.present(frame);
+        core.gpu.queue.present(frame);
         let encode_ms = enc.elapsed().as_secs_f32() * 1000.0;
         self.info.encode_ms = smooth(self.info.encode_ms, encode_ms);
-        self.info.gpu = live.renderer.frame_stats;
+        self.info.gpu = core.renderer.frame_stats;
         let last = FrameTimes { ui_ms, encode_ms, gpu_ms: self.info.gpu.gpu_ms_last, interval_ms: interval };
         self.info.last = last;
         self.info.peak = self.peaks.add(time, last);
@@ -632,7 +679,14 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             return;
         }
         match self.create(el) {
-            Ok(l) => {
+            Ok((l, renderer_new)) => {
+                if renderer_new {
+                    // The renderer was built anew, so its textures are
+                    // empty: the glyphs must be rasterized and uploaded
+                    // again, and the app's `ImageId`s are dead.
+                    self.ctx.text.atlas_lost();
+                    self.app.renderer_reset(&mut self.ctx);
+                }
                 self.app.window_created(&l.window);
                 self.live = Some(l);
                 self.app.setup(&mut self.ctx);
@@ -654,7 +708,8 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
 
     fn suspended(&mut self, _: &ActiveEventLoop) {
         // Android drops the window while the app is suspended; `resumed`
-        // builds it again. Drop the stale surface before it is gone.
+        // builds it again. The GPU and renderer are kept, so the glyph
+        // atlas and the uploaded images survive the suspend.
         self.live = None;
     }
 
@@ -696,16 +751,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 _ => dirty = false,
             },
             WindowEvent::Touch(t) => {
-                let p = t.location.to_logical::<f32>(ppp);
-                self.events.push(Event::PointerMoved(vec2(p.x, p.y)));
-                match t.phase {
-                    winit::event::TouchPhase::Started => self.events.push(Event::PointerDown),
-                    winit::event::TouchPhase::Moved => {}
-                    _ => {
-                        self.events.push(Event::PointerUp);
-                        self.events.push(Event::PointerLeft);
-                    }
-                }
+                self.events.extend(touch_events(&t, ppp));
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let d = match delta {
@@ -769,6 +815,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         self.run_commands(el);
         let Some(live) = &mut self.live else { return };
+        let Some(core) = &mut self.core else { return };
         let now = Instant::now();
         if self.wake_at.is_some_and(|at| at <= now) {
             self.wake_at = None;
@@ -781,8 +828,8 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
         }
         // Nothing to draw, but measurements may still be on their way.
         let mut until = self.wake_at;
-        if live.renderer.stats_pending() {
-            let stats = live.renderer.poll_stats();
+        if core.renderer.stats_pending() {
+            let stats = core.renderer.poll_stats();
             if self.ctx.apply_stats(stats) {
                 live.window.request_redraw();
             }
@@ -794,6 +841,40 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             None => ControlFlow::Wait,
         });
     }
+}
+
+/// The 8-bit format the renderer prefers for the surfaces of `caps`.
+fn surface_format(caps: &wgpu::SurfaceCapabilities) -> wgpu::TextureFormat {
+    caps.formats
+        .iter()
+        .copied()
+        .find(|f| matches!(f, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm))
+        .unwrap_or(caps.formats[0])
+}
+
+/// The input events a touch turns into.
+///
+/// A touch that ends is a click: the pointer stays where the finger was,
+/// so the widget that was pressed still has hover when the release lands
+/// on it this frame — hover is what turns a release into a click, and a
+/// mouse leaves where a finger does not. Sending `PointerLeft` here (the
+/// way a mouse leaving does) made every tap land on no widget at all.
+///
+/// A touch the system cancels must not click: it ends as the pointer
+/// leaving, which drops the hover highlight too.
+fn touch_events(t: &winit::event::Touch, ppp: f64) -> Vec<Event> {
+    let p = t.location.to_logical::<f32>(ppp);
+    let mut events = vec![Event::PointerMoved(vec2(p.x, p.y))];
+    match t.phase {
+        winit::event::TouchPhase::Started => events.push(Event::PointerDown),
+        winit::event::TouchPhase::Moved => {}
+        winit::event::TouchPhase::Ended => events.push(Event::PointerUp),
+        winit::event::TouchPhase::Cancelled => {
+            events.push(Event::PointerUp);
+            events.push(Event::PointerLeft);
+        }
+    }
+    events
 }
 
 /// Center the window on its monitor, smaller if it would not fit.
@@ -826,5 +907,46 @@ fn open_url(u: &str) {
     let r = std::process::Command::new("xdg-open").arg(u).spawn();
     if let Err(e) = r {
         log::warn!("could not open {u}: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn touch(phase: winit::event::TouchPhase, at: (f64, f64)) -> winit::event::Touch {
+        winit::event::Touch {
+            device_id: winit::event::DeviceId::dummy(),
+            phase,
+            location: at.into(),
+            force: None,
+            id: 0,
+        }
+    }
+
+    /// The regression of the dead Android buttons: a tap's release used to
+    /// carry `PointerLeft`, which cleared the pointer, and with it hover,
+    /// so `interact` never saw a click. The release of a touch that ended
+    /// must leave the pointer in place.
+    #[test]
+    fn a_touch_that_ends_does_not_take_the_pointer_with_it() {
+        let down = touch_events(&touch(winit::event::TouchPhase::Started, (80.0, 40.0)), 2.0);
+        assert!(matches!(&down[..], [Event::PointerMoved(_), Event::PointerDown]));
+        let up = touch_events(&touch(winit::event::TouchPhase::Ended, (80.0, 40.0)), 2.0);
+        // The release lands where the finger was, in points, and the
+        // pointer is not taken away with it.
+        assert!(matches!(
+            &up[..],
+            [Event::PointerMoved(p), Event::PointerUp] if *p == vec2(40.0, 20.0)
+        ));
+    }
+
+    /// The system cancelling a touch (a call, a palm) ends the press
+    /// without a click: the pointer goes with it, so no widget stays
+    /// hovered either.
+    #[test]
+    fn a_cancelled_touch_ends_as_the_pointer_leaving() {
+        let up = touch_events(&touch(winit::event::TouchPhase::Cancelled, (80.0, 40.0)), 2.0);
+        assert!(matches!(&up[..], [_, Event::PointerUp, Event::PointerLeft]));
     }
 }

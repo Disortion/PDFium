@@ -534,6 +534,13 @@ impl TextEngine {
     pub(crate) fn needs_rebuild(&self) -> bool {
         self.full
     }
+
+    /// The renderer's atlas texture was lost — a new renderer was built.
+    /// The next frame clears the cache and rasterizes everything it draws,
+    /// so the new texture is filled again.
+    pub(crate) fn atlas_lost(&mut self) {
+        self.full = true;
+    }
 }
 
 #[cfg(test)]
